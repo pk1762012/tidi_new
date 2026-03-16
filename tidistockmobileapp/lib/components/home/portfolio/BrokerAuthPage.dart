@@ -9,6 +9,8 @@ import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'ReviewBrokerRecordsSheet.dart';
+
 /// Handles OAuth / publisher-login broker connections via WebView.
 ///
 /// Broker-specific flows:
@@ -218,7 +220,11 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
           onPageFinished: (url) {
             if (_isCallbackUrl(url)) {
               _handleAuthCallback(url);
+              return;
             }
+            // Detect JSON error responses rendered as plain text by the broker
+            // (e.g. Zerodha returns {"status":"error","message":"Invalid or expired..."})
+            _checkForJsonErrorPage();
           },
           onWebResourceError: (error) {
             if (error.url != null && _isCallbackUrl(error.url!)) {
@@ -228,6 +234,44 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
         ),
       )
       ..loadRequest(Uri.parse(url));
+  }
+
+  /// Check if the loaded page is a raw JSON error response from the broker.
+  /// Some brokers (Zerodha, etc.) return JSON instead of an HTML login page
+  /// when the session is expired or invalid.
+  void _checkForJsonErrorPage() async {
+    try {
+      final bodyText = await _webViewController.runJavaScriptReturningResult(
+        'document.body ? document.body.innerText : ""',
+      );
+      final text = bodyText is String
+          ? bodyText.replaceAll(RegExp(r'^"|"$'), '') // strip wrapping quotes
+          : bodyText.toString();
+      if (text.isEmpty) return;
+
+      // Check if the page content looks like a JSON error
+      final trimmed = text.trim();
+      if (trimmed.startsWith('{') && trimmed.contains('"status"') && trimmed.contains('"error"')) {
+        try {
+          final data = jsonDecode(trimmed);
+          if (data is Map && data['status'] == 'error') {
+            final msg = data['message'] ?? 'Authentication failed.';
+            debugPrint('[BrokerAuth] Detected JSON error page: $msg');
+            if (mounted) {
+              setState(() {
+                _status = 'error';
+                _errorMessage = msg.toString();
+              });
+            }
+          }
+        } catch (_) {
+          // Not valid JSON, ignore
+        }
+      }
+    } catch (e) {
+      // JS execution failed, ignore
+      debugPrint('[BrokerAuth] _checkForJsonErrorPage JS error: $e');
+    }
   }
 
   bool _isCallbackUrl(String url) {
@@ -597,6 +641,8 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
   Future<void> _onConnectionSuccess() async {
     CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
     AqApiService.instance.invalidateUserCache();
+    // Clear "no broker" preference since user just connected one
+    AqApiService.instance.setNoBrokerPreference(false);
     await BrokerSessionService.instance.saveSessionTime(widget.brokerName);
     AqApiService.instance.changeBrokerModelPortfolio(
       email: widget.email,
@@ -604,6 +650,15 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     ).catchError((_) {});
     setState(() => _status = 'success');
     await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
+
+    // Show broker records migration sheet (matching prod ReviewBrokerRecordsModal)
+    await ReviewBrokerRecordsSheet.show(
+      context,
+      userEmail: widget.email,
+      newBroker: widget.brokerName,
+    );
+
     if (mounted) Navigator.pop(context, true);
   }
 

@@ -314,8 +314,12 @@ class _CurrentHoldingsPreviewPageState
         }
       }
 
-      // For each model holding, cap at broker's actual quantity
-      // (matching prod lines 350-364)
+      // For each model holding, take min(model qty, broker qty).
+      // Matches prod RebalanceCard.js handleCheckStatus (line 359):
+      //   finalQty = Math.min(modelQty, brokerQty)
+      // user_net_pf_model tracks model-specific execution history.
+      // Broker may hold more shares from other models/manual trades.
+      // min() ensures only model-specific quantity is shown.
       for (final stock in _stocks) {
         final sym = stock.symbol.toUpperCase();
         final exch = stock.exchange.toUpperCase();

@@ -203,8 +203,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           '(success=${newResults.where((r) => r.isSuccess).length}, '
           'failed=${newResults.where((r) => r.isFailed).length}, '
           'pending=${newResults.where((r) => !r.isSuccess && !r.isFailed).length})');
-      results = newResults;
-      completedCount = newResults.length;
+
+      // Guard: don't overwrite current execution results with stale poll data.
+      // If current results are ALL failed (e.g. "Market Closed"), but the poll
+      // returns old successful results from a previous execution, skip the update.
+      final currentAllFailed = results.isNotEmpty && results.every((r) => r.isFailed);
+      final pollAllSuccess = newResults.every((r) => r.isSuccess);
+      if (currentAllFailed && pollAllSuccess) {
+        debugPrint('[ExecutionStatus] Skipping poll update — current execution failed, '
+            'poll returned stale success data from previous execution');
+      } else {
+        results = newResults;
+        completedCount = newResults.length;
+      }
     }
 
     if (mounted) setState(() {});

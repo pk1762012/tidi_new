@@ -70,18 +70,12 @@ class PortfolioRebalanceStatus {
     // If no connected broker info, fall back to raw status
     if (connectedBroker == null || connectedBroker.isEmpty) return rawState;
 
-    // If execution broker is empty/null/DummyBroker, the broker doesn't affect state
+    // If execution broker is empty/null/DummyBroker, the broker doesn't affect state.
+    // Matching prod: DummyBroker execution is a valid execution — if status is
+    // "executed", show as executed (user chose "Continue without broker").
     if (executionBroker == null ||
         executionBroker.isEmpty ||
         executionBroker == 'DummyBroker') {
-      // DummyBroker execution with status 'executed' should still show as pending
-      // because the user hasn't executed with a real broker
-      if (executionBroker == 'DummyBroker' &&
-          (rawState == RebalanceCardState.executed ||
-           rawState == RebalanceCardState.partiallyExecuted ||
-           rawState == RebalanceCardState.pendingVerification)) {
-        return RebalanceCardState.pending;
-      }
       return rawState;
     }
 

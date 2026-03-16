@@ -37,8 +37,12 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
           await AqApiService.instance.getConnectedBrokers(widget.email);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        final all = BrokerConnection.parseApiResponse(data);
         setState(() {
-          connectedBrokers = BrokerConnection.parseApiResponse(data);
+          // Only show brokers that are actually connected (filter out disconnected/DummyBroker)
+          connectedBrokers = all
+              .where((b) => b.isConnected && b.broker != 'DummyBroker')
+              .toList();
           loading = false;
         });
       } else {
@@ -58,42 +62,28 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
       .where((config) => !_connectedBrokerNames.contains(config.name.toLowerCase()))
       .toList();
 
+  /// Switch to a different broker by going through the full auth flow.
+  /// Matching prod behaviour: switching requires re-authentication so that
+  /// the user document's user_broker + credentials are updated via
+  /// PUT connect-broker, then changeBrokerModelPortfolio is called in
+  /// BrokerAuthPage/BrokerCredentialPage._onConnectionSuccess().
   Future<void> _switchPrimary(BrokerConnection broker) async {
     HapticFeedback.mediumImpact();
-    setState(() => _actionBroker = broker.broker);
-
-    try {
-      final resp = await AqApiService.instance.switchPrimaryBroker(
-        email: widget.email,
-        broker: broker.broker,
-      );
-      debugPrint('[ManageBrokers] switchPrimary ${broker.broker} status=${resp.statusCode} body=${resp.body}');
-      if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
-        await _fetchBrokers();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('${broker.broker} is now your active broker')),
-          );
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to switch broker (${resp.statusCode})')),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('[ManageBrokers] switchPrimary error: $e');
+    final config = BrokerRegistry.getByName(broker.broker);
+    if (config == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Network error. Please try again.')),
+          SnackBar(content: Text('Unknown broker: ${broker.broker}')),
         );
       }
-    } finally {
-      setState(() => _actionBroker = null);
+      return;
     }
+    // Navigate to broker auth flow — same as reconnect / new connection.
+    // _onConnectionSuccess inside the auth page handles:
+    //   1. PUT connect-broker (updates user credentials + user_broker)
+    //   2. POST change_broker_model_pf (updates model portfolios)
+    //   3. ReviewBrokerRecordsSheet (migrate records from old broker)
+    await _navigateToBrokerAuth(config);
   }
 
   Future<void> _removeBroker(BrokerConnection broker) async {
@@ -130,21 +120,36 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
         broker: broker.broker,
       );
       debugPrint('[ManageBrokers] disconnect ${broker.broker} status=${resp.statusCode} body=${resp.body}');
-      if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
-        await _fetchBrokers();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${broker.broker} disconnected')),
-          );
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to remove broker (${resp.statusCode})')),
-          );
-        }
+
+      // Invalidate all caches regardless of response — the disconnect
+      // fires multiple API calls internally, some may succeed even if
+      // the final changeBrokerModelPortfolio returns non-200.
+      CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+      AqApiService.instance.invalidateUserCache();
+
+      // Remove the broker from local state immediately so the UI updates
+      setState(() {
+        connectedBrokers.removeWhere(
+            (b) => b.broker.toLowerCase() == broker.broker.toLowerCase());
+      });
+
+      // If no connected brokers left, save local "no broker" preference
+      // so _ensureBrokerConnected() gates rebalance properly
+      if (connectedBrokers.isEmpty) {
+        await AqApiService.instance.setNoBrokerPreference(true);
       }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${broker.broker} disconnected'),
+            backgroundColor: Colors.green.shade700,
+          ),
+        );
+      }
+
+      // Refresh from server to sync
+      await _fetchBrokers();
     } catch (e) {
       debugPrint('[ManageBrokers] disconnect error: $e');
       if (mounted) {
@@ -196,8 +201,77 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
 
     if (result == true) {
       CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+      // Clear "no broker" preference since user just connected one
+      AqApiService.instance.setNoBrokerPreference(false);
       _fetchBrokers();
     }
+  }
+
+  bool _withoutBrokerLoading = false;
+
+  /// Handle "Continue without connecting broker" — matching prod AllBrokerList.js
+  Future<void> _handleContinueWithoutBroker() async {
+    setState(() => _withoutBrokerLoading = true);
+    try {
+      await AqApiService.instance.saveNoBrokerRequired(widget.email);
+      await AqApiService.instance.changeBrokerModelPortfolio(
+        email: widget.email,
+        broker: 'DummyBroker',
+      );
+      await AqApiService.instance.setNoBrokerPreference(true);
+      AqApiService.instance.invalidateUserCache();
+      CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Preference saved. You can execute trades manually.'),
+          ),
+        );
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red.shade700),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _withoutBrokerLoading = false);
+    }
+  }
+
+  Widget _continueWithoutBrokerButton() {
+    return GestureDetector(
+      onTap: _withoutBrokerLoading ? null : _handleContinueWithoutBroker,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.grey.shade300, width: 1.5),
+        ),
+        child: Center(
+          child: _withoutBrokerLoading
+              ? SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.grey.shade700,
+                  ),
+                )
+              : Text(
+                  "Continue without connecting broker",
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -226,6 +300,10 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
           ...connectedBrokers.map((broker) => _connectedBrokerCard(broker)),
           const SizedBox(height: 24),
         ],
+
+        // ── Continue without broker option ──
+        _continueWithoutBrokerButton(),
+        const SizedBox(height: 24),
 
         // ── Available Brokers Section ──
         _sectionHeader("Add New Broker", Icons.add_circle_outline, Colors.blue.shade700),
@@ -435,12 +513,18 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
                     style:
                         TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               ),
-            IconButton(
+            TextButton(
               onPressed: () => _removeBroker(broker),
-              icon: const Icon(Icons.close, size: 18),
-              color: Colors.red.shade400,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              style: TextButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                foregroundColor: Colors.red.shade600,
+              ),
+              child: const Text("Disconnect",
+                  style:
+                      TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ),
           ],
         ],

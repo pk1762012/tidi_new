@@ -7,6 +7,7 @@ import 'package:tidistockmobileapp/models/portfolio_stock.dart';
 import 'package:tidistockmobileapp/models/rebalance_entry.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/service/OrderExecutionService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'BrokerSelectionPage.dart';
@@ -135,7 +136,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   /// Initialize editable data for DummyBroker mode
-  /// (matching alphab2b UpdateRebalanceModal.js editableData initialization)
+  /// Matching prod UpdateRebalanceModal.js: editableQty = item.qty (line 210)
+  /// Uses server quantity directly — no defaulting to 1.
   void _initEditableData() {
     _editableData = actions.asMap().entries.map((entry) {
       final action = entry.value;
@@ -145,7 +147,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         'exchange': action.exchange,
         'orderType': action.type == _ActionType.buy ? 'BUY' : 'SELL',
         'editablePrice': action.price,
-        'editableQty': action.quantity > 0 ? action.quantity : 1,
+        'editableQty': action.quantity,
         'token': action.token ?? '',
         'isCaPending': action.isCaPending,
         'zerodhaTradeId': action.zerodhaTradeId ?? '',
@@ -158,11 +160,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// to /rebalance/calculate (matching alphab2b flow).
   Future<void> _prefetchBroker() async {
     try {
+      // First check user-level status (matching prod refreshBrokerStatus)
+      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+      final currentBroker = userDetails?['user_broker'];
+      final brokerStatus = userDetails?['connect_broker_status'];
+
+      // If user has no broker or is disconnected, don't prefetch
+      if (currentBroker == null ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected') {
+        return;
+      }
+
       final brokerResp = await AqApiService.instance.getConnectedBrokers(widget.email);
       if (brokerResp.statusCode == 200) {
         final brokerData = jsonDecode(brokerResp.body);
         final connections = BrokerConnection.parseApiResponse(brokerData);
-        final connected = connections.where((b) => b.isEffectivelyConnected).toList();
+        final connected = connections
+            .where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker')
+            .toList();
         if (connected.isNotEmpty) {
           // Prefer primary broker
           _connectedBroker = connected.firstWhere(
@@ -566,14 +582,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       final inPrevious = previousStocks.containsKey(symbol);
 
       if (inLatest && !inPrevious) {
-        // New stock → BUY
-        computed.add(_RebalanceAction(
-          symbol: symbol,
-          exchange: latestMap[symbol]!.exchange ?? 'NSE',
-          type: _ActionType.buy,
-          quantity: 0,
-          price: latestMap[symbol]!.price ?? 0,
-        ));
+        // New stock → BUY (skip if already held from partial execution)
+        final alreadyHeld = widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
+        if (!alreadyHeld) {
+          computed.add(_RebalanceAction(
+            symbol: symbol,
+            exchange: latestMap[symbol]!.exchange ?? 'NSE',
+            type: _ActionType.buy,
+            quantity: 0,
+            price: latestMap[symbol]!.price ?? 0,
+          ));
+        }
       } else if (!inLatest && inPrevious) {
         // Removed stock → SELL
         computed.add(_RebalanceAction(
@@ -590,13 +609,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
         if (neverExecuted && newWeight > 0) {
           // User never executed → they need to BUY everything in the portfolio
-          computed.add(_RebalanceAction(
-            symbol: symbol,
-            exchange: latestMap[symbol]!.exchange ?? 'NSE',
-            type: _ActionType.buy,
-            quantity: 0,
-            price: latestMap[symbol]!.price ?? 0,
-          ));
+          // BUT skip stocks they already hold from a partial previous execution
+          final alreadyHeld = widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
+          if (!alreadyHeld) {
+            computed.add(_RebalanceAction(
+              symbol: symbol,
+              exchange: latestMap[symbol]!.exchange ?? 'NSE',
+              type: _ActionType.buy,
+              quantity: 0,
+              price: latestMap[symbol]!.price ?? 0,
+            ));
+          }
         } else if (weightDiff > 0.01) {
           computed.add(_RebalanceAction(
             symbol: symbol,
@@ -696,7 +719,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   Future<void> _executeRebalance() async {
-    if (!termsAccepted) return;
+    if (!termsAccepted || _alreadyExecuted) return;
 
     // --- DummyBroker mode: skip broker check, go directly to confirmation ---
     if (_isDummyBrokerMode) {
@@ -767,10 +790,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
 
     // Generate orders from actions.
+    // Matching prod: quantities come from /rebalance/calculate (NET = target - current).
+    // Frontend uses them as-is — no defaulting to 1.
     final orders = <Map<String, dynamic>>[];
 
     for (final action in execActions) {
-      final qty = action.quantity > 0 ? action.quantity : (_serverCalculated ? 0 : 1);
+      final qty = action.quantity;
       if (qty <= 0) continue;
 
       orders.add({
@@ -790,7 +815,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     if (orders.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("No trades required for this rebalance.")),
+          SnackBar(
+            content: Text(!_serverCalculated
+                ? 'Could not calculate quantities. Please try again during market hours.'
+                : 'No trades required for this rebalance.'),
+            backgroundColor: !_serverCalculated ? Colors.orange.shade700 : null,
+          ),
         );
       }
       return;
@@ -1000,6 +1030,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Check broker connection before execution. Returns a connected broker or null.
   Future<BrokerConnection?> _checkBrokerConnection() async {
     try {
+      // ── Step 1: Check user-level broker status (matching prod refreshBrokerStatus) ──
+      AqApiService.instance.invalidateUserCache();
+      final userDetails = await AqApiService.instance
+          .getUserDetails(widget.email)
+          .timeout(const Duration(seconds: 10));
+
+      final currentBroker = userDetails?['user_broker'];
+      final brokerStatus = userDetails?['connect_broker_status'];
+
+      // Matching prod: if broker undefined or status !== "connected" → show modal
+      if (currentBroker == null ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected') {
+        if (!mounted) return null;
+        final result = await BrokerSelectionPage.show(context, email: widget.email);
+        return result;
+      }
+
+      // ── Step 2: Fetch actual broker credentials ──
       CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
       final response = await AqApiService.instance.getConnectedBrokers(widget.email);
       if (response.statusCode == 200) {
@@ -1015,7 +1064,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         }
         final connected = brokerList
             .map((e) => BrokerConnection.fromJson(e))
-            .where((b) => b.isEffectivelyConnected)
+            .where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker')
             .toList();
 
         if (connected.isNotEmpty) {
@@ -1190,7 +1239,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   /// Execute orders in DummyBroker mode (matching alphab2b DummyBrokerHoldingConfirmation.js)
-  /// User manually places trades and confirms here with editable prices/quantities.
+  /// Uses OrderExecutionService.executeDummyBrokerOrders which calls:
+  ///   1. POST /rebalance/process-trade (user_broker: "DummyBroker")
+  ///   2. PUT  /rebalance/update/subscriber-execution
+  ///   3. POST /rebalance/add-user/status-check-queue
+  /// Does NOT navigate to ExecutionStatusPage — trades are just recorded.
   Future<void> _executeDummyBrokerOrders() async {
     final orders = <Map<String, dynamic>>[];
 
@@ -1228,19 +1281,49 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
     modelId ??= widget.portfolio.id;
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ExecutionStatusPage(
-          portfolio: widget.portfolio,
-          email: widget.email,
-          orders: orders,
-          modelId: modelId,
-          modelName: widget.portfolio.modelName,
-          advisor: widget.portfolio.advisor,
-        ),
-      ),
-    );
+    // Show loading
+    if (mounted) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    try {
+      await OrderExecutionService.instance.executeDummyBrokerOrders(
+        orders: orders,
+        email: widget.email,
+        modelName: widget.portfolio.modelName,
+        modelId: modelId ?? '',
+        advisor: widget.portfolio.advisor,
+        onOrderUpdate: (completed, total, result) {
+          debugPrint('[RebalanceReview] DummyBroker order $completed/$total: ${result.status}');
+        },
+      );
+
+      if (mounted) {
+        Navigator.pop(context); // dismiss loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Trades recorded successfully! Execute them manually in your broker app."),
+            duration: Duration(seconds: 4),
+          ),
+        );
+        Navigator.pop(context); // go back from RebalanceReviewPage
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] DummyBroker execution error: $e');
+      if (mounted) {
+        Navigator.pop(context); // dismiss loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error recording trades: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
   }
 
   /// Show token expired dialog (matching alphab2b setOpenTokenExpireModel)
@@ -1470,9 +1553,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: termsAccepted ? _executeRebalance : null,
+                        onPressed: _alreadyExecuted
+                            ? null
+                            : termsAccepted
+                                ? _executeRebalance
+                                : null,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2E7D32),
+                          backgroundColor: _alreadyExecuted
+                              ? Colors.grey.shade400
+                              : const Color(0xFF2E7D32),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           elevation: 0,
                         ),

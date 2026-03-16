@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_stock.dart';
+import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
@@ -35,7 +37,17 @@ class _InvestmentModalState extends State<InvestmentModal>
   @override
   void initState() {
     super.initState();
-    _amountController.text = widget.portfolio.minInvestment.toString();
+    // Use totalInvestmentValue from latest rebalance if available (this is the
+    // recommended investment amount to buy all stocks at proper weights).
+    // Fall back to minInvestment if not available.
+    final latestRebalance = widget.portfolio.rebalanceHistory.isNotEmpty
+        ? widget.portfolio.rebalanceHistory.last
+        : null;
+    final recommendedAmount = latestRebalance?.totalInvestmentValue;
+    final defaultAmount = (recommendedAmount != null && recommendedAmount > 0)
+        ? recommendedAmount.ceil()
+        : widget.portfolio.minInvestment;
+    _amountController.text = defaultAmount.toString();
     _calculateAllocation();
     _amountController.addListener(_calculateAllocation);
   }
@@ -107,7 +119,7 @@ class _InvestmentModalState extends State<InvestmentModal>
   int get _totalStocksWithQty =>
       allocations.where((a) => a.estimatedQty > 0).length;
 
-  void _proceedToReview() {
+  void _proceedToReview() async {
     final validAllocations = allocations.where((a) => a.estimatedQty > 0).toList();
     if (validAllocations.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -115,6 +127,34 @@ class _InvestmentModalState extends State<InvestmentModal>
       );
       return;
     }
+
+    // Save subscription amount to backend (matching web app's insert-user-doc call).
+    // This is critical: without it, /rebalance/calculate can't compute quantities
+    // and re-rebalance won't know the user's investment amount.
+    final investmentAmount = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+    try {
+      final modelId = widget.portfolio.rebalanceHistory.isNotEmpty
+          ? widget.portfolio.rebalanceHistory.last.modelId
+          : widget.portfolio.id;
+      await AqApiService.instance.insertUserDoc(
+        email: widget.email,
+        model: widget.portfolio.modelName,
+        advisor: widget.portfolio.advisor,
+        broker: widget.brokerName ?? 'DummyBroker',
+        modelId: modelId,
+        subscriptionAmountRaw: [
+          {
+            'amount': investmentAmount,
+            'dateTime': DateTime.now().toUtc().toIso8601String(),
+          },
+        ],
+      );
+      debugPrint('[InvestmentModal] Saved subscription amount: $investmentAmount');
+    } catch (e) {
+      debugPrint('[InvestmentModal] insertUserDoc failed (non-fatal): $e');
+    }
+
+    if (!mounted) return;
 
     Navigator.push(
       context,

@@ -21,6 +21,10 @@ class BrokerSelectionPage extends StatefulWidget {
   /// When false (default), renders as a full page with CustomScaffold.
   final bool asModal;
 
+  /// ScrollController from DraggableScrollableSheet — MUST be attached to the
+  /// inner scrollable so the sheet can coordinate gestures properly.
+  final ScrollController? scrollController;
+
   /// When true, shows "Continue without connecting broker" option
   /// matching AllBrokerList.js withoutBrokerModal behaviour.
   final bool showContinueWithoutBroker;
@@ -33,6 +37,7 @@ class BrokerSelectionPage extends StatefulWidget {
     required this.email,
     this.portfolio,
     this.asModal = false,
+    this.scrollController,
     this.showContinueWithoutBroker = true,
     this.onContinueWithoutBroker,
   });
@@ -54,6 +59,7 @@ class BrokerSelectionPage extends StatefulWidget {
           email: email,
           portfolio: portfolio,
           asModal: true,
+          scrollController: scrollController,
         ),
       ),
     );
@@ -107,37 +113,23 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     HapticFeedback.mediumImpact();
     final connection = _getConnection(brokerConfig.name);
 
+    // If already connected with valid token — return it to the caller
     if (connection != null && connection.isEffectivelyConnected) {
-      // Connected with valid token — proceed to investment or return
-      if (widget.portfolio != null) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => InvestmentModal(
-              portfolio: widget.portfolio!,
-              email: widget.email,
-            ),
-          ),
-        );
-      } else {
-        Navigator.pop(context, connection);
-      }
+      if (!mounted) return;
+      Navigator.pop(context, connection);
       return;
     }
 
-    // If connected but token expired, show reconnect message
+    // If connected but token expired, log it and proceed to reconnect
     if (connection != null && connection.isConnected && connection.isTokenExpired) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${brokerConfig.name} session expired. Please reconnect.'),
-            backgroundColor: Colors.orange.shade700,
-          ),
-        );
-      }
+      debugPrint('[BrokerSelection] ${brokerConfig.name} session expired, proceeding to reconnect');
     }
 
-    // Route based on auth type (for new connection or reconnect)
+    if (!mounted) return;
+
+    // Push auth page ON TOP of the modal — it renders above the bottom sheet.
+    // Do NOT pop the modal first: the caller awaits BrokerSelectionPage.show()
+    // and needs a BrokerConnection result to continue the rebalance flow.
     bool? result;
     if (brokerConfig.authType == BrokerAuthType.oauth) {
       result = await Navigator.push<bool>(
@@ -161,42 +153,46 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
       );
     }
 
+    // Auth page returned — we're back in the modal
     if (result == true) {
+      // Broker connected successfully — clear "no broker" preference
+      AqApiService.instance.setNoBrokerPreference(false);
+      // Refresh and return the connection
       await _fetchConnectedBrokers();
-      if (widget.portfolio != null && mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => InvestmentModal(
-              portfolio: widget.portfolio!,
-              email: widget.email,
-            ),
-          ),
-        );
-      } else if (mounted) {
-        final connected = connectedBrokers.where((b) =>
-            b.broker.toLowerCase() == brokerConfig.name.toLowerCase() && b.isConnected).toList();
-        if (connected.isNotEmpty) {
-          Navigator.pop(context, connected.first);
-        } else {
-          final anyConnected = connectedBrokers.where((b) => b.isConnected).toList();
-          if (anyConnected.isNotEmpty) {
-            Navigator.pop(context, anyConnected.first);
-          }
+      if (!mounted) return;
+      final newConnection = connectedBrokers.where((b) =>
+          b.broker.toLowerCase() == brokerConfig.name.toLowerCase() &&
+          b.isConnected).firstOrNull;
+      if (newConnection != null) {
+        Navigator.pop(context, newConnection);
+      } else {
+        // Fallback: return any connected broker
+        final any = connectedBrokers.where((b) => b.isConnected).firstOrNull;
+        if (any != null) {
+          Navigator.pop(context, any);
         }
       }
     }
+    // If result != true (user cancelled auth), stay in modal so they can pick another broker
   }
 
   /// Handle "Continue without connecting broker" — saves DummyBroker preference.
-  /// Matching AllBrokerList.js handleContinueWithoutBrokerSave logic.
+  /// Matching prod AllBrokerList.js handleContinueWithoutBrokerSave +
+  /// connectBroker.js handleContinueWithoutBroker logic:
+  ///   1. PUT comms/no-broker-required/save
+  ///   2. POST rebalance/change_broker_model_pf → DummyBroker
   Future<void> _handleContinueWithoutBroker() async {
     setState(() => _withoutBrokerLoading = true);
     try {
+      // Step 1: Mark user as not needing a broker (matching prod)
+      await AqApiService.instance.saveNoBrokerRequired(widget.email);
+      // Step 2: Switch model portfolios to DummyBroker
       await AqApiService.instance.changeBrokerModelPortfolio(
         email: widget.email,
         broker: 'DummyBroker',
       );
+      // Step 3: Save local preference so rebalance gate works
+      await AqApiService.instance.setNoBrokerPreference(true);
       if (widget.onContinueWithoutBroker != null) {
         widget.onContinueWithoutBroker!();
       } else if (mounted) {
@@ -396,6 +392,7 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
                 // Scrollable content
                 Expanded(
                   child: ListView(
+                    controller: widget.scrollController,
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
                     children: [
                       // Important notice box (amber border)

@@ -95,15 +95,27 @@ class _RebalanceNotificationScreenState extends State<RebalanceNotificationScree
 
   Future<void> _checkBrokerConnection(String email) async {
     try {
+      // Check user-level broker status first (matching prod refreshBrokerStatus)
+      final userDetails = await AqApiService.instance.getUserDetails(email);
+      final currentBroker = userDetails?['user_broker'];
+      final brokerStatus = userDetails?['connect_broker_status'];
+
+      // If broker is undefined/DummyBroker or status not connected, skip
+      if (currentBroker == null ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected') {
+        return;
+      }
+
       final response = await AqApiService.instance.getConnectedBrokers(email);
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final data = json.decode(response.body);
         final connections = BrokerConnection.parseApiResponse(
           data is Map<String, dynamic> ? data : {'data': data},
         );
-        // Find the primary broker, or first connected one
-        final primary = connections.where((b) => b.isPrimary).toList();
-        final connected = connections.where((b) => b.isConnected).toList();
+        // Find the primary broker, or first effectively connected one (exclude DummyBroker)
+        final primary = connections.where((b) => b.isPrimary && b.isEffectivelyConnected && b.broker != 'DummyBroker').toList();
+        final connected = connections.where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker').toList();
         final broker = primary.isNotEmpty ? primary.first : (connected.isNotEmpty ? connected.first : null);
         if (broker != null && mounted) {
           setState(() => _brokerConnection = broker);
@@ -517,12 +529,29 @@ class _RebalanceNotificationScreenState extends State<RebalanceNotificationScree
                 const SizedBox(width: 12),
                 const Expanded(
                   child: Text(
-                    "No broker connected. Trades will be recorded for manual execution.",
+                    "No broker connected. Connect your broker for seamless execution.",
                     style: TextStyle(
                       fontSize: 13,
                       color: Colors.grey,
                     ),
                   ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    if (_userEmail == null) return;
+                    final connection = await BrokerSelectionPage.show(context, email: _userEmail!);
+                    if (connection != null && mounted) {
+                      setState(() => _brokerConnection = connection);
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF1565C0),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text("Connect",
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 ),
               ],
             ),
@@ -784,7 +813,18 @@ class _RebalanceNotificationScreenState extends State<RebalanceNotificationScree
           );
         }
       } else {
-        // No broker - use DummyBroker flow - show confirmation dialog
+        // No broker — offer broker selection first
+        if (mounted && _userEmail != null) {
+          final connection = await BrokerSelectionPage.show(context, email: _userEmail!);
+          if (connection != null && connection.broker != 'DummyBroker' && mounted) {
+            // User connected a broker — update state and retry execution
+            setState(() => _brokerConnection = connection);
+            setState(() => _isLoading = false);
+            _executeTrades();
+            return;
+          }
+        }
+        // Still no broker or user chose DummyBroker — use DummyBroker flow
         if (mounted) {
           final confirmed = await _showDummyBrokerConfirmation();
           if (confirmed == true && mounted) {

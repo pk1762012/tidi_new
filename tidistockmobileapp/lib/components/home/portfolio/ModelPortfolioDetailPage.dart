@@ -706,30 +706,45 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () async {
-                    final broker = await _ensureBrokerConnected();
-                    if (broker == null || !mounted) return;
-                    // Step 1: Show preference modal FIRST (matching prod RebalanceCard.js)
-                    final prefFlag = await _showRebalancePreferenceSheet();
-                    if (prefFlag == null || !mounted) return;
-                    // Step 2: Navigate to Current Holdings with preference
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => CurrentHoldingsPreviewPage(
-                          portfolio: portfolio,
-                          email: userEmail!,
-                          rebalanceFlag: prefFlag,
-                          userBroker: broker.broker,
-                        ),
-                      ),
-                    ).then((_) => _checkPendingRebalance());
-                  },
-                  icon: const Icon(Icons.sync_rounded, size: 18),
-                  label: const Text("View & Rebalance"),
+                  onPressed: _rebalanceStatus?.cardState == RebalanceCardState.executed
+                      ? null
+                      : () async {
+                          final broker = await _ensureBrokerConnected();
+                          if (broker == null || !mounted) return;
+                          final prefFlag = await _showRebalancePreferenceSheet();
+                          if (prefFlag == null || !mounted) return;
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => CurrentHoldingsPreviewPage(
+                                portfolio: portfolio,
+                                email: userEmail!,
+                                rebalanceFlag: prefFlag,
+                                userBroker: broker.broker,
+                              ),
+                            ),
+                          ).then((_) => _checkPendingRebalance());
+                        },
+                  icon: Icon(
+                    _rebalanceStatus?.cardState == RebalanceCardState.executed
+                        ? Icons.check_circle_outline
+                        : Icons.sync_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _rebalanceStatus?.cardState == RebalanceCardState.executed
+                        ? "Already Aligned"
+                        : "View & Rebalance",
+                  ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF1565C0),
-                    side: const BorderSide(color: Color(0xFF1565C0)),
+                    foregroundColor: _rebalanceStatus?.cardState == RebalanceCardState.executed
+                        ? Colors.grey.shade400
+                        : const Color(0xFF1565C0),
+                    side: BorderSide(
+                      color: _rebalanceStatus?.cardState == RebalanceCardState.executed
+                          ? Colors.grey.shade300
+                          : const Color(0xFF1565C0),
+                    ),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
@@ -904,6 +919,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             ),
           ).then((_) => _checkPendingRebalance());
         } else {
+          final broker = await _ensureBrokerConnected();
+          if (broker == null || !mounted) return;
           final prefFlag = await _showRebalancePreferenceSheet();
           if (prefFlag == null || !mounted) return;
           Navigator.push(
@@ -913,6 +930,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 portfolio: portfolio,
                 email: userEmail!,
                 rebalanceFlag: prefFlag,
+                userBroker: broker.broker,
               ),
             ),
           ).then((_) => _checkPendingRebalance());
@@ -2621,7 +2639,41 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     if (mounted) setState(() => _brokerLoading = true);
 
     try {
-      // Invalidate cache to get fresh broker status
+      // ── Step 0: Check local "no broker" preference ──
+      // Backend disconnect may not reliably update connect_broker_status,
+      // so we check a local flag first.
+      final noBrokerLocal = await AqApiService.instance.getNoBrokerPreference();
+      if (noBrokerLocal) {
+        if (mounted) setState(() => _brokerLoading = false);
+        if (!mounted) return null;
+        final result = await BrokerSelectionPage.show(context, email: userEmail!);
+        return result;
+      }
+
+      // ── Step 1: Check user-level broker status (matching prod refreshBrokerStatus) ──
+      AqApiService.instance.invalidateUserCache();
+      final userDetails = await AqApiService.instance
+          .getUserDetails(userEmail!)
+          .timeout(const Duration(seconds: 10));
+
+      if (!mounted) return null;
+
+      final currentBroker = userDetails?['user_broker'];
+      final brokerStatus = userDetails?['connect_broker_status'];
+
+      // Matching prod RebalanceCard.js handleCheckStatus:
+      //   if (currentBroker === undefined || currentBrokerStatus !== "connected")
+      //     → show broker selection modal
+      if (currentBroker == null ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected') {
+        if (mounted) setState(() => _brokerLoading = false);
+        if (!mounted) return null;
+        final result = await BrokerSelectionPage.show(context, email: userEmail!);
+        return result;
+      }
+
+      // ── Step 2: Fetch actual broker credentials for the connected broker ──
       CacheService.instance.invalidate('aq/user/brokers:$userEmail');
 
       final response = await AqApiService.instance
@@ -2639,9 +2691,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         } else {
           brokerList = data['connected_brokers'] ?? [];
         }
-        final connected = brokerList
+        final allBrokers = brokerList
             .map((e) => BrokerConnection.fromJson(e))
-            .where((b) => b.isConnected)
+            .toList();
+        // Only consider brokers that are connected AND have a valid token
+        // Exclude DummyBroker
+        final connected = allBrokers
+            .where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker')
             .toList();
 
         if (connected.isNotEmpty) {
@@ -2766,7 +2822,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             ),
           ).then((_) => _checkPendingRebalance());
         };
+      } else if (cardState == RebalanceCardState.executed) {
+        // Matching prod: grey disabled button, "Rebalance Accepted"
+        label = "Already Aligned";
+        icon = Icons.check_circle_outline;
+        bgColor = Colors.grey.shade400;
+        onPressed = null; // DISABLED
       } else {
+        // No rebalance status yet (null) — show default "View & Rebalance"
         label = "View & Rebalance";
         icon = Icons.sync_rounded;
         bgColor = const Color(0xFF1565C0);

@@ -11,6 +11,8 @@ import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'ReviewBrokerRecordsSheet.dart';
+
 class BrokerCredentialPage extends StatefulWidget {
   final String email;
   final BrokerConfig brokerConfig;
@@ -452,6 +454,8 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
   Future<void> _onConnectionSuccess() async {
     CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
     AqApiService.instance.invalidateUserCache();
+    // Clear "no broker" preference since user just connected one
+    AqApiService.instance.setNoBrokerPreference(false);
     await BrokerSessionService.instance
         .saveSessionTime(widget.brokerConfig.name);
     // Non-critical: sync model portfolio broker (use apiBrokerName for API calls)
@@ -463,6 +467,15 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
         .catchError((_) {});
     setState(() => _status = 'success');
     await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
+
+    // Show broker records migration sheet (matching prod ReviewBrokerRecordsModal)
+    await ReviewBrokerRecordsSheet.show(
+      context,
+      userEmail: widget.email,
+      newBroker: widget.brokerConfig.name,
+    );
+
     if (mounted) Navigator.pop(context, true);
   }
 

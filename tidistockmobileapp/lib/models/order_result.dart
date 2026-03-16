@@ -39,7 +39,9 @@ class OrderResult {
       exchange: json['exchange'],
       productType: json['productType'] ?? json['product_type'],
       orderType: json['orderType'] ?? json['order_type'],
-      message: json['message'] ?? json['orderStatusMessage'] ?? json['message_aq'] ?? json['rejectionReason'] ?? json['status_message'],
+      // Prioritize orderStatusMessage (contains broker rejection reasons like
+      // "insufficient funds") over message (often a generic fetch status).
+      message: json['orderStatusMessage'] ?? json['rejectionReason'] ?? json['status_message'] ?? json['message_aq'] ?? json['message'],
     );
   }
 

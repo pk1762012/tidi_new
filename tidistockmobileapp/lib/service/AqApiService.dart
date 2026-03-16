@@ -719,16 +719,90 @@ class AqApiService {
     return http.get(uri, headers: _headers());
   }
 
-  /// Disconnect a broker — sets user to DummyBroker via CCXT.
-  /// Uses the same pattern as the RGX web app:
-  ///   1. PUT comms/no-broker-required/save
-  ///   2. POST rebalance/change_broker_model_pf → DummyBroker
+  /// Disconnect a specific broker.
+  /// Fires multiple API calls in parallel (with timeouts) for speed.
   Future<http.Response> disconnectBroker({
     required String email,
     required String broker,
   }) async {
-    // Mark user as not needing a broker
-    await http.put(
+    const timeout = Duration(seconds: 8);
+
+    // Fire all disconnect calls in parallel — don't wait for each sequentially
+    await Future.wait([
+      // Remove from multi-broker store
+      http.post(
+        Uri.parse('${baseUrl}api/user/brokers/disconnect'),
+        headers: _headers(),
+        body: jsonEncode({'email': email, 'broker': broker}),
+      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+
+      // Mark status as disconnected via connect endpoint
+      http.post(
+        Uri.parse('${baseUrl}api/user/brokers/connect'),
+        headers: _headers(),
+        body: jsonEncode({
+          'email': email,
+          'broker': broker,
+          'status': 'disconnected',
+        }),
+      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+
+      // Mark user as not needing a broker
+      http.put(
+        Uri.parse('${ccxtUrl}comms/no-broker-required/save'),
+        headers: _headers(),
+        body: jsonEncode({
+          'userEmail': email,
+          'noBrokerRequired': true,
+        }),
+      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+
+      // Update user document to DummyBroker
+      _disconnectUserBroker(email).catchError((_) => http.Response('', 500)),
+    ]);
+
+    // Switch model portfolios to DummyBroker
+    return changeBrokerModelPortfolio(email: email, broker: 'DummyBroker');
+  }
+
+  /// Helper: update user document broker to DummyBroker via uid-based endpoint.
+  Future<http.Response> _disconnectUserBroker(String email) async {
+    final uid = await getUserObjectId(email);
+    if (uid == null) return http.Response('', 404);
+    return http.put(
+      Uri.parse('${baseUrl}api/user/connect-broker'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'user_broker': 'DummyBroker',
+        'connect_broker_status': 'Disconnected',
+      }),
+    ).timeout(const Duration(seconds: 8));
+  }
+
+  // ── Local broker preference (client-side gate) ──────────────────────
+  // The backend disconnect APIs may not update connect_broker_status reliably,
+  // so we persist a local "no broker" flag to gate rebalance on the client.
+
+  static const _noBrokerKey = 'no_broker_required';
+
+  /// Save local "no broker" preference.
+  Future<void> setNoBrokerPreference(bool noBroker) async {
+    const storage = FlutterSecureStorage();
+    await storage.write(key: _noBrokerKey, value: noBroker ? 'true' : 'false');
+  }
+
+  /// Check local "no broker" preference.
+  Future<bool> getNoBrokerPreference() async {
+    const storage = FlutterSecureStorage();
+    final val = await storage.read(key: _noBrokerKey);
+    return val == 'true';
+  }
+
+  /// PUT comms/no-broker-required/save — marks user as not needing a broker.
+  /// Matching prod connectBroker.js handleContinueWithoutBroker.
+  Future<http.Response> saveNoBrokerRequired(String email) async {
+    return http.put(
       Uri.parse('${ccxtUrl}comms/no-broker-required/save'),
       headers: _headers(),
       body: jsonEncode({
@@ -736,8 +810,6 @@ class AqApiService {
         'noBrokerRequired': true,
       }),
     );
-    // Switch model portfolios to DummyBroker
-    return changeBrokerModelPortfolio(email: email, broker: 'DummyBroker');
   }
 
   /// Switch the primary (active) broker via CCXT change_broker_model_pf.
@@ -1090,6 +1162,24 @@ class AqApiService {
         'userEmail': userEmail,
         'newBroker': newBroker,
         'migrations': migrations,
+      }),
+    );
+  }
+
+  /// Migrate broker records — matching prod ReviewBrokerRecordsModal.js
+  /// POST api/model-portfolio-db-update/migrate-broker-records
+  Future<http.Response> migrateBrokerRecords({
+    required String userEmail,
+    required String newBroker,
+    required List<String> recordIds,
+  }) async {
+    return http.post(
+      Uri.parse('${baseUrl}api/model-portfolio-db-update/migrate-broker-records'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': userEmail,
+        'newBroker': newBroker,
+        'recordIds': recordIds,
       }),
     );
   }
@@ -1638,6 +1728,7 @@ class AqApiService {
     required String model,
     required String advisor,
     required String broker,
+    String? modelId,
     List<Map<String, dynamic>>? subscriptionAmountRaw,
   }) async {
     return http.post(
@@ -1648,6 +1739,7 @@ class AqApiService {
         'model': model,
         'advisor': advisor,
         'userBroker': broker,
+        if (modelId != null) 'model_id': modelId,
         'subscriptionAmountRaw': subscriptionAmountRaw ?? [],
       }),
     );
