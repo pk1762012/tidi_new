@@ -44,6 +44,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   List<_RebalanceAction> actions = [];
   bool loading = true;
   bool termsAccepted = false;
+  bool _highlightCheckbox = false;
+  final GlobalKey _checkboxKey = GlobalKey();
+  final ScrollController _scrollController = ScrollController();
   RebalanceHistoryEntry? latestRebalance;
   RebalanceHistoryEntry? previousRebalance;
 
@@ -80,6 +83,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   void initState() {
     super.initState();
     _initRebalance();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _initRebalance() async {
@@ -157,36 +166,32 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   /// Pre-fetch the user's connected broker so we can pass credentials
-  /// to /rebalance/calculate (matching alphab2b flow).
+  /// to /rebalance/calculate. Matching prod: credentials come from
+  /// getUserDetails (api/user/getUser/{email}). Migration is handled
+  /// separately by ReviewBrokerRecordsSheet on broker connect.
   Future<void> _prefetchBroker() async {
     try {
-      // First check user-level status (matching prod refreshBrokerStatus)
       final userDetails = await AqApiService.instance.getUserDetails(widget.email);
-      final currentBroker = userDetails?['user_broker'];
-      final brokerStatus = userDetails?['connect_broker_status'];
+      final currentBroker = (userDetails?['user_broker'] ?? '').toString();
+      final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
 
-      // If user has no broker or is disconnected, don't prefetch
-      if (currentBroker == null ||
+      if (currentBroker.isEmpty ||
           currentBroker == 'DummyBroker' ||
           brokerStatus != 'connected') {
         return;
       }
 
-      final brokerResp = await AqApiService.instance.getConnectedBrokers(widget.email);
-      if (brokerResp.statusCode == 200) {
-        final brokerData = jsonDecode(brokerResp.body);
-        final connections = BrokerConnection.parseApiResponse(brokerData);
-        final connected = connections
-            .where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker')
-            .toList();
-        if (connected.isNotEmpty) {
-          // Prefer primary broker
-          _connectedBroker = connected.firstWhere(
-            (b) => b.isPrimary,
-            orElse: () => connected.first,
-          );
-        }
-      }
+      _connectedBroker = BrokerConnection(
+        broker: currentBroker,
+        jwtToken: (userDetails?['jwtToken'] ?? '').toString(),
+        clientCode: (userDetails?['clientCode'] ?? '').toString(),
+        apiKey: (userDetails?['apiKey'] ?? '').toString(),
+        secretKey: (userDetails?['secretKey'] ?? '').toString(),
+        sid: (userDetails?['sid'] ?? '').toString(),
+        serverId: (userDetails?['serverId'] ?? '').toString(),
+        status: 'connected',
+      );
+      debugPrint('[RebalanceReview] _prefetchBroker: ${_connectedBroker!.broker}');
     } catch (e) {
       debugPrint('[RebalanceReview] _prefetchBroker error: $e');
     }
@@ -299,7 +304,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   Future<void> _computeRebalanceActions(List<RebalanceHistoryEntry> history) async {
     // ── SERVER-SIDE CALCULATION (rgx_app approach) ──
     final serverActions = await _tryServerSideCalculation();
-    if (serverActions != null && serverActions.isNotEmpty) {
+    if (serverActions != null) {
+      if (serverActions.isEmpty) {
+        // 0 trades = portfolio already aligned. Matching prod
+        // UpdateRebalanceModal.js markAsExecuted(): auto-mark as executed
+        // so the card greys out with "Already Aligned".
+        debugPrint('[RebalanceReview] Server returned 0 actions — portfolio already aligned');
+        await _markAsAlreadyAligned();
+        setState(() {
+          actions = [];
+          loading = false;
+          _alreadyExecuted = true;
+        });
+        return;
+      }
+
       debugPrint('[RebalanceReview] Using server-side calculation: ${serverActions.length} actions');
       _serverCalculated = true;
 
@@ -357,6 +376,41 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   /// Filter sell actions for stocks user doesn't actually hold.
+  /// Matching prod UpdateRebalanceModal.js markAsExecuted():
+  /// When rebalance/calculate returns 0 trades (portfolio already aligned),
+  /// auto-mark as executed so the card greys out.
+  Future<void> _markAsAlreadyAligned() async {
+    final broker = _connectedBroker?.broker ?? 'DummyBroker';
+    final advisor = widget.portfolio.advisor.isNotEmpty
+        ? widget.portfolio.advisor
+        : AqApiService.instance.advisorName;
+
+    // Same 3 API calls as DummyBroker confirmation, but with empty trades
+    try {
+      await AqApiService.instance.updateSubscriberExecution(
+        email: widget.email,
+        modelName: widget.portfolio.modelName,
+        advisor: advisor,
+        broker: broker,
+        executionStatus: 'executed',
+      );
+      debugPrint('[RebalanceReview] markAsAlreadyAligned: subscriber execution updated');
+    } catch (e) {
+      debugPrint('[RebalanceReview] markAsAlreadyAligned updateSubscriberExecution error: $e');
+    }
+
+    try {
+      await AqApiService.instance.addToStatusCheckQueue(
+        email: widget.email,
+        modelName: widget.portfolio.modelName,
+        advisor: advisor,
+        broker: broker,
+      );
+    } catch (e) {
+      debugPrint('[RebalanceReview] markAsAlreadyAligned addToStatusCheckQueue error: $e');
+    }
+  }
+
   /// Uses heldSymbols from Step 2 (CurrentHoldingsPreviewPage) which already
   /// did the prod handleCheckStatus min(modelQty, brokerQty) cross-reference.
   /// If heldSymbols is empty → user has no holdings → remove all SELL actions.
@@ -438,7 +492,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
         final result = _parseServerActions(data);
         if (result.isNotEmpty) return result;
-        debugPrint('[RebalanceReview] Server returned empty buy/sell');
+
+        // Server returned 0 buy/sell = portfolio already aligned.
+        // Return empty list (not null) so _computeRebalanceActions can
+        // detect "already aligned" and auto-mark as executed.
+        debugPrint('[RebalanceReview] Server returned 0 actions — portfolio aligned');
+        return [];
       }
     } catch (e) {
       debugPrint('[RebalanceReview] rebalanceCalculate error: $e');
@@ -716,6 +775,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     debugPrint('[RebalanceReview] Could not fetch enriched rebalance history');
     return null;
+  }
+
+  void _scrollToCheckbox() {
+    setState(() => _highlightCheckbox = true);
+    final ctx = _checkboxKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx,
+          duration: const Duration(milliseconds: 400),
+          curve: Curves.easeInOut,
+          alignment: 0.8);
+    }
   }
 
   Future<void> _executeRebalance() async {
@@ -1404,6 +1474,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               children: [
                 Expanded(
                   child: ListView(
+                    controller: _scrollController,
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
                     children: [
                       // Rebalance header
@@ -1512,27 +1583,45 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       const SizedBox(height: 16),
 
                       // Terms
-                      GestureDetector(
-                        onTap: () => setState(() => termsAccepted = !termsAccepted),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Checkbox(
-                              value: termsAccepted,
-                              onChanged: (v) => setState(() => termsAccepted = v ?? false),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: 10),
-                                child: Text(
-                                  "I have reviewed the rebalance changes and authorize "
-                                  "the execution of these trades via my connected broker.",
-                                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
+                      AnimatedContainer(
+                        key: _checkboxKey,
+                        duration: const Duration(milliseconds: 300),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: _highlightCheckbox
+                              ? Border.all(color: Colors.red, width: 1.5)
+                              : Border.all(color: Colors.transparent, width: 1.5),
+                          color: _highlightCheckbox ? Colors.red.shade50 : Colors.transparent,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                        child: GestureDetector(
+                          onTap: () => setState(() {
+                            termsAccepted = !termsAccepted;
+                            if (termsAccepted) _highlightCheckbox = false;
+                          }),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Checkbox(
+                                value: termsAccepted,
+                                onChanged: (v) => setState(() {
+                                  termsAccepted = v ?? false;
+                                  if (termsAccepted) _highlightCheckbox = false;
+                                }),
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Text(
+                                    "I have reviewed the rebalance changes and authorize "
+                                    "the execution of these trades via my connected broker.",
+                                    style: TextStyle(fontSize: 13, color: _highlightCheckbox ? Colors.red.shade700 : Colors.grey.shade700, height: 1.4),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -1555,13 +1644,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       child: ElevatedButton(
                         onPressed: _alreadyExecuted
                             ? null
-                            : termsAccepted
-                                ? _executeRebalance
-                                : null,
+                            : () {
+                                if (!termsAccepted) {
+                                  _scrollToCheckbox();
+                                  return;
+                                }
+                                _executeRebalance();
+                              },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: _alreadyExecuted
                               ? Colors.grey.shade400
-                              : const Color(0xFF2E7D32),
+                              : termsAccepted ? const Color(0xFF2E7D32) : Colors.black,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           elevation: 0,
                         ),

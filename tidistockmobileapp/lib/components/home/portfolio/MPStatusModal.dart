@@ -86,8 +86,35 @@ class _MPStatusModalState extends State<MPStatusModal> {
       _stockList = widget.initialStockData!
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+      // Still need portfolio doc ID for confirm/update APIs
+      _fetchPortfolioDocId();
     } else {
       _fetchLatestPortfolio();
+    }
+  }
+
+  /// Fetch just the portfolio document ID when initialStockData is provided.
+  Future<void> _fetchPortfolioDocId() async {
+    try {
+      final resp = await AqApiService.instance.getLatestUserPortfolio(
+        email: widget.email,
+        modelName: widget.modelName,
+      );
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final innerData = data['data'] ?? data;
+        if (innerData is Map) {
+          final id = innerData['_id'];
+          if (id is Map) {
+            _portfolioDocId = id['\$oid']?.toString();
+          } else if (id is String) {
+            _portfolioDocId = id;
+          }
+        }
+        debugPrint('[MPStatusModal] Fetched portfolioDocId=$_portfolioDocId');
+      }
+    } catch (e) {
+      debugPrint('[MPStatusModal] _fetchPortfolioDocId error: $e');
     }
   }
 
@@ -174,6 +201,11 @@ class _MPStatusModalState extends State<MPStatusModal> {
 
   Future<void> _saveEdits() async {
     if (_portfolioDocId == null) {
+      setState(() => _isLoading = true);
+      await _fetchPortfolioDocId();
+      if (mounted) setState(() => _isLoading = false);
+    }
+    if (_portfolioDocId == null) {
       setState(() => _error = 'Missing portfolio document ID');
       return;
     }
@@ -210,6 +242,12 @@ class _MPStatusModalState extends State<MPStatusModal> {
   }
 
   Future<void> _confirmFailedOrders() async {
+    // Wait for portfolio doc ID if still loading (race condition fix)
+    if (_portfolioDocId == null) {
+      setState(() => _isLoading = true);
+      await _fetchPortfolioDocId();
+      if (mounted) setState(() => _isLoading = false);
+    }
     if (_portfolioDocId == null) {
       setState(() => _error = 'Missing portfolio document ID');
       return;
@@ -238,7 +276,8 @@ class _MPStatusModalState extends State<MPStatusModal> {
 
       final allConfirmed = confirmed.length >= _failedStocks.length;
 
-      await AqApiService.instance.confirmFailedOrders(
+      debugPrint('[MPStatusModal] confirmFailedOrders: docId=$_portfolioDocId, confirmed=${confirmed.length}, updatedPortfolio=$updatedPortfolio, allConfirmed=$allConfirmed');
+      final resp = await AqApiService.instance.confirmFailedOrders(
         userEmail: widget.email,
         modelObjectId: _portfolioDocId!,
         updatedPortfolio: updatedPortfolio,
@@ -247,6 +286,18 @@ class _MPStatusModalState extends State<MPStatusModal> {
         userBroker: widget.broker,
         allOrdersComplete: allConfirmed,
       );
+      debugPrint('[MPStatusModal] confirmFailedOrders response: ${resp.statusCode} ${resp.body.length > 500 ? resp.body.substring(0, 500) : resp.body}');
+
+      // Update confirmed stocks' status so ExecutionStatusPage can reflect it
+      for (final sym in confirmed) {
+        for (final stock in _stockList) {
+          final stockSym = (stock['symbol'] ?? stock['tradingsymbol'] ?? '').toString();
+          if (stockSym == sym) {
+            stock['orderStatus'] = 'complete';
+            stock['rebalance_status'] = 'success';
+          }
+        }
+      }
 
       setState(() => _successMessage = 'Failed orders confirmed');
       await Future.delayed(const Duration(seconds: 1));

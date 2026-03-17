@@ -458,13 +458,9 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
     AqApiService.instance.setNoBrokerPreference(false);
     await BrokerSessionService.instance
         .saveSessionTime(widget.brokerConfig.name);
-    // Non-critical: sync model portfolio broker (use apiBrokerName for API calls)
-    AqApiService.instance
-        .changeBrokerModelPortfolio(
-          email: widget.email,
-          broker: widget.brokerConfig.apiBrokerName,
-        )
-        .catchError((_) {});
+    // Note: do NOT call changeBrokerModelPortfolio — it creates NEW empty
+    // records. ReviewBrokerRecordsSheet (migrateBrokerRecords) handles migration
+    // properly by updating existing records' user_broker field.
     setState(() => _status = 'success');
     await Future.delayed(const Duration(seconds: 1));
     if (!mounted) return;

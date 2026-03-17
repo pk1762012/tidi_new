@@ -9,6 +9,7 @@ import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'package:tidistockmobileapp/widgets/step_progress_bar.dart';
 
+import 'BrokerSelectionPage.dart';
 import 'RebalanceReviewPage.dart';
 
 /// Matches prod MPStatusModal.js — shows current holdings with view/edit/confirmFailed
@@ -118,6 +119,9 @@ class _CurrentHoldingsPreviewPageState
   String? _error;
   String? _successMessage;
 
+  // Resolved broker (may change if user connects via palette)
+  String? _resolvedBroker;
+
   // Confirm-failed state: index → confirmed
   Map<int, bool> _confirmedStocks = {};
 
@@ -141,6 +145,37 @@ class _CurrentHoldingsPreviewPageState
     } else if (widget.openedFromEdit) {
       _viewMode = _ViewMode.editing;
     }
+    _initWithBrokerCheck();
+  }
+
+  /// Matching prod handleCheckStatus: check broker connection before showing
+  /// holdings. If disconnected → show broker palette → user picks broker or
+  /// "Continue without broker" (DummyBroker).
+  Future<void> _initWithBrokerCheck() async {
+    _resolvedBroker = widget.userBroker;
+
+    // Check if we have a valid broker
+    AqApiService.instance.invalidateUserCache();
+    final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+    final currentBroker = (userDetails?['user_broker'] ?? '').toString();
+    final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+
+    if (currentBroker.isEmpty ||
+        currentBroker == 'DummyBroker' ||
+        brokerStatus != 'connected') {
+      // Broker not connected — show broker selection palette
+      if (!mounted) return;
+      final result = await BrokerSelectionPage.show(context, email: widget.email);
+      if (result == null) {
+        // User cancelled — go back
+        if (mounted) Navigator.pop(context);
+        return;
+      }
+      _resolvedBroker = result.broker;
+    } else {
+      _resolvedBroker = currentBroker;
+    }
+
     _fetchHoldings();
   }
 
@@ -247,38 +282,79 @@ class _CurrentHoldingsPreviewPageState
   ///   2. Build brokerMap keyed by symbol|exchange
   ///   3. For each model holding: finalQty = Math.min(modelQty, brokerQty)
   ///   4. If stock not in broker → qty = 0 → filtered out
+  /// Cross-reference model holdings with live broker holdings.
+  /// Matches prod RebalanceCard.js handleCheckStatus():
+  ///   1. refreshBrokerStatus() → GET /api/user/getUser/{email} for fresh state
+  ///   2. Use primary broker (user_broker + jwtToken) to fetchAllHoldings()
+  ///   3. Build brokerMap keyed by SYMBOL|EXCHANGE
+  ///   4. finalQty = Math.min(modelQty, brokerQty)
+  ///   5. If stock not in broker → qty = 0 → filtered out
   Future<void> _capHoldingsAtBrokerQty() async {
-    if (widget.userBroker == null ||
-        widget.userBroker!.toLowerCase() == 'dummybroker' ||
-        _stocks.isEmpty) return;
+    if (_stocks.isEmpty) return;
+
+    // Use the resolved broker from _initWithBrokerCheck
+    final broker = _resolvedBroker ?? widget.userBroker;
+
+    debugPrint('[MPStatus] _capHoldingsAtBrokerQty: starting with ${_stocks.length} model stocks, broker=$broker');
+    debugPrint('[MPStatus] Model stocks: ${_stocks.map((s) => '${s.symbol}(${s.quantity})').join(', ')}');
+
+    // For DummyBroker: no broker cross-ref, show DB data as-is
+    if (broker == null ||
+        broker.isEmpty ||
+        broker.toLowerCase() == 'dummybroker') {
+      debugPrint('[MPStatus] DummyBroker mode — showing DB data as-is');
+      return;
+    }
 
     try {
-      // Fetch broker credentials (matching prod: uses stored broker state)
-      final brokerResp = await AqApiService.instance.getConnectedBrokers(widget.email);
-      if (brokerResp.statusCode != 200) return;
+      // Get credentials from getUserDetails
+      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+      if (userDetails == null) {
+        debugPrint('[MPStatus] getUserDetails returned null — skipping cross-ref');
+        return;
+      }
 
-      final brokerData = jsonDecode(brokerResp.body);
-      final connections = BrokerConnection.parseApiResponse(brokerData);
-      final broker = connections
-          .where((b) => b.isEffectivelyConnected && b.broker == widget.userBroker)
-          .firstOrNull;
-      if (broker == null || broker.jwtToken == null) return;
+      final currentBroker = (userDetails['user_broker'] ?? '').toString();
+      final brokerStatus = (userDetails['connect_broker_status'] ?? '').toString();
+      final jwtToken = (userDetails['jwtToken'] ?? '').toString();
+      final clientCode = (userDetails['clientCode'] ?? '').toString();
+      final sid = (userDetails['sid'] ?? '').toString();
+      final serverId = (userDetails['serverId'] ?? '').toString();
 
-      // Fetch live broker holdings (matching prod fetchAllHoldings)
+      debugPrint('[MPStatus] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus, jwtToken=${jwtToken.isNotEmpty ? "present" : "empty"}');
+
+      // Validate broker connection
+      if (currentBroker.isEmpty ||
+          currentBroker.toLowerCase() == 'dummybroker' ||
+          brokerStatus.toLowerCase() != 'connected') {
+        debugPrint('[MPStatus] Broker not connected — skipping cross-ref');
+        return;
+      }
+
+      if (jwtToken.isEmpty) {
+        debugPrint('[MPStatus] Broker $currentBroker has no jwtToken — skipping cross-ref');
+        return;
+      }
+
+      // Step 4: fetchAllHoldings with primary broker (matches prod line 314-318)
+      debugPrint('[MPStatus] Fetching holdings from $currentBroker...');
       final holdingsResp = await AqApiService.instance.fetchAllHoldings(
-        broker: broker.broker,
+        broker: currentBroker,
         userEmail: widget.email,
-        jwtToken: broker.jwtToken,
-        clientCode: broker.clientCode,
-        sid: broker.sid,
-        serverId: broker.serverId,
+        jwtToken: jwtToken,
+        clientCode: clientCode.isNotEmpty ? clientCode : null,
+        sid: sid.isNotEmpty ? sid : null,
+        serverId: serverId.isNotEmpty ? serverId : null,
       );
-      if (holdingsResp.statusCode != 200 || !mounted) return;
+      debugPrint('[MPStatus] fetchAllHoldings status=${holdingsResp.statusCode}');
+      if (holdingsResp.statusCode != 200 || !mounted) {
+        debugPrint('[MPStatus] fetchAllHoldings failed — skipping cross-ref');
+        return;
+      }
 
       final holdingsData = jsonDecode(holdingsResp.body);
 
-      // Handle different response structures from various brokers
-      // (matching prod handleCheckStatus lines 326-335)
+      // Handle different response structures (matches prod lines 326-335)
       List<dynamic> brokerHoldings = [];
       if (holdingsData is List) {
         brokerHoldings = holdingsData;
@@ -292,58 +368,71 @@ class _CurrentHoldingsPreviewPageState
         }
       }
 
+      debugPrint('[MPStatus] $currentBroker returned ${brokerHoldings.length} holdings');
+
       if (brokerHoldings.isEmpty) {
-        // Broker has no holdings at all — clear everything
+        // Broker has no holdings — clear model holdings (matches prod behavior:
+        // all stocks get brokerQty=undefined → qty=0 → filtered out)
         _stocks.clear();
         if (mounted) setState(() {});
         debugPrint('[MPStatus] Broker has 0 holdings — cleared all model holdings');
         return;
       }
 
-      // Build broker map keyed by SYMBOL|EXCHANGE (matching prod lines 339-347)
+      // Step 5: Build brokerMap matching backend's resultant_of_net_and_holding():
+      //   - normalize_symbol(): strip -EQ, -BE, -BL suffixes
+      //   - For Zerodha: exchange-agnostic (total qty across all exchanges)
+      //   - For others: exchange-specific matching
+      final isZerodha = currentBroker.toLowerCase() == 'zerodha';
       final brokerMap = <String, int>{};
       for (final bh in brokerHoldings) {
         if (bh is! Map) continue;
-        final sym = (bh['symbol'] ?? bh['tradingSymbol'] ?? bh['tradingsymbol'] ?? '')
+        final rawSym = (bh['symbol'] ?? bh['tradingSymbol'] ?? bh['tradingsymbol'] ?? '')
             .toString().toUpperCase();
+        final normalized = _normalizeSymbol(rawSym);
         final exch = (bh['exchange'] ?? 'NSE').toString().toUpperCase();
         final qty = bh['quantity'] ?? bh['qty'] ?? 0;
         final iQty = (qty is num) ? qty.toInt() : int.tryParse(qty.toString()) ?? 0;
         if (iQty > 0) {
-          brokerMap['$sym|$exch'] = (brokerMap['$sym|$exch'] ?? 0) + iQty;
+          if (isZerodha) {
+            // Zerodha: exchange-agnostic, keyed by normalized symbol only
+            brokerMap[normalized] = (brokerMap[normalized] ?? 0) + iQty;
+          } else {
+            // Other brokers: exchange-specific
+            final key = '$normalized|$exch';
+            brokerMap[key] = (brokerMap[key] ?? 0) + iQty;
+          }
         }
       }
+      debugPrint('[MPStatus] BrokerMap (normalized, zerodha=$isZerodha): $brokerMap');
 
-      // For each model holding, take min(model qty, broker qty).
-      // Matches prod RebalanceCard.js handleCheckStatus (line 359):
-      //   finalQty = Math.min(modelQty, brokerQty)
-      // user_net_pf_model tracks model-specific execution history.
-      // Broker may hold more shares from other models/manual trades.
-      // min() ensures only model-specific quantity is shown.
+      // Step 6: For each model holding, finalQty = min(modelQty, brokerQty)
+      // Matching backend resultant_of_net_and_holding() logic
       for (final stock in _stocks) {
-        final sym = stock.symbol.toUpperCase();
+        final normalized = _normalizeSymbol(stock.symbol.toUpperCase());
         final exch = stock.exchange.toUpperCase();
-        final key = '$sym|$exch';
+        final key = isZerodha ? normalized : '$normalized|$exch';
         final brokerQty = brokerMap[key];
 
         if (brokerQty != null) {
-          // Take the lower of model qty and broker qty
-          if (brokerQty < stock.quantity) {
-            stock.quantity = brokerQty;
-          }
+          final modelQty = stock.quantity;
+          stock.quantity = brokerQty < modelQty ? brokerQty : modelQty;
+          debugPrint('[MPStatus] $key: modelQty=$modelQty, brokerQty=$brokerQty → finalQty=${stock.quantity}');
         } else {
-          // Stock not in broker at all — user may have sold it entirely
+          // Stock not in broker — user may have sold it
+          debugPrint('[MPStatus] $key: NOT in broker → qty=0');
           stock.quantity = 0;
         }
       }
-      // Remove stocks with 0 or negative quantity (matching prod .filter(h => Number(h.quantity) > 0))
+      // Filter out zero quantities (matches prod .filter(h => Number(h.quantity) > 0))
       _stocks.removeWhere((s) => s.quantity <= 0);
 
       if (mounted) setState(() {});
-      debugPrint('[MPStatus] After broker cross-ref: ${_stocks.length} holdings remain');
+      debugPrint('[MPStatus] After cross-ref: ${_stocks.length} holdings remain');
+      debugPrint('[MPStatus] Final: ${_stocks.map((s) => '${s.symbol}(${s.quantity})').join(', ')}');
     } catch (e) {
       debugPrint('[MPStatus] _capHoldingsAtBrokerQty error: $e');
-      // On error, fall back to model data as-is (matching prod catch block)
+      // On error, fall back to model data as-is (matches prod catch block)
     }
   }
 
@@ -423,6 +512,17 @@ class _CurrentHoldingsPreviewPageState
       }
     }
     setState(() => _stocks = parsed);
+  }
+
+  /// Normalize symbol matching backend rebalancing/utils/util.py normalize_symbol().
+  /// Strips -EQ, -BE, -BL suffixes so GTLINFRA-EQ matches GTLINFRA.
+  static String _normalizeSymbol(String symbol) {
+    for (final suffix in ['-EQ', '-BE', '-BL']) {
+      if (symbol.endsWith(suffix)) {
+        return symbol.substring(0, symbol.length - suffix.length);
+      }
+    }
+    return symbol;
   }
 
   double _toDouble(dynamic value) {

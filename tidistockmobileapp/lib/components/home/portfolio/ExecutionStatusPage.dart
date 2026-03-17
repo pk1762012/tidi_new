@@ -280,6 +280,13 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       return;
     }
 
+    // Matching prod UpdateRebalanceModal.js for non-publisher (CCXT) brokers:
+    // Frontend only calls add-user/status-check-queue after process-trade.
+    // The backend's process-trade endpoint handles updating user_net_pf_model
+    // and subscriber execution status internally.
+    // (Note: add-user/status-check-queue is already called inside
+    // OrderExecutionService.executeOrders)
+
     CacheService.instance.invalidatePortfolioData(
       widget.email,
       _modelName,
@@ -527,17 +534,25 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         debugPrint('[ExecutionStatus:Zerodha] addToStatusCheckQueue failed: $e');
       }
 
+      // Step 3 (matching prod handlePublisherComplete):
+      // POST rebalance/record-publisher-results → updates advice_executed +
+      // user_net_pf_model in model_portfolio_user collection.
       try {
         if (_modelId.isNotEmpty) {
-          await OrderExecutionService.instance.updatePortfolioAfterExecution(
+          final orderResultsJson = results.map((r) => r.toApiJson()).toList();
+          await AqApiService.instance.recordPublisherResults(
+            modelName: _modelName,
             modelId: _modelId,
-            results: results,
+            uniqueId: '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}',
+            advisor: _advisor,
+            orderResults: orderResultsJson,
             email: widget.email,
             broker: 'Zerodha',
           );
+          debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults success');
         }
       } catch (e) {
-        debugPrint('[ExecutionStatus:Zerodha] Portfolio update failed: $e');
+        debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults failed: $e');
       }
 
       CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
@@ -596,7 +611,37 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     );
 
     if (result != null && mounted) {
-      // Refresh the page if data was updated
+      // Update results to reflect manually confirmed orders.
+      // MPStatusModal returns updated stock list — mark confirmed ones as success.
+      final confirmedSymbols = <String>{};
+      for (final stock in result) {
+        if (stock is Map) {
+          final status = (stock['orderStatus'] ?? '').toString().toLowerCase();
+          if (status == 'complete' || status == 'confirmed' ||
+              status != 'failure' && status != 'failed' && status != 'rejected' && status != 'cancelled') {
+            final sym = (stock['symbol'] ?? stock['tradingsymbol'] ?? '').toString();
+            if (sym.isNotEmpty) confirmedSymbols.add(sym.toUpperCase());
+          }
+        }
+      }
+
+      if (confirmedSymbols.isNotEmpty) {
+        for (int i = 0; i < results.length; i++) {
+          if (confirmedSymbols.contains(results[i].symbol.toUpperCase()) && results[i].isFailed) {
+            results[i] = OrderResult(
+              symbol: results[i].symbol,
+              transactionType: results[i].transactionType,
+              quantity: results[i].quantity,
+              price: results[i].price,
+              exchange: results[i].exchange,
+              status: 'success',
+              message: 'Confirmed manually',
+              orderId: results[i].orderId,
+            );
+          }
+        }
+      }
+
       setState(() {});
     }
   }

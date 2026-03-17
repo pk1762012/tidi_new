@@ -2632,25 +2632,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   // Broker Connection Gate
   // ---------------------------------------------------------------------------
 
+  /// Matching prod RebalanceCard.js handleCheckStatus → refreshBrokerStatus():
+  ///   1. GET /api/user/getUser/{email} for fresh broker state
+  ///   2. If broker not connected → show broker selection modal
+  ///   3. If connected → return BrokerConnection built from userDetails
+  /// Prod uses single primary broker — no multi-broker selection.
   Future<BrokerConnection?> _ensureBrokerConnected() async {
     if (userEmail == null) return null;
 
-    // Show loading indicator while checking broker status
     if (mounted) setState(() => _brokerLoading = true);
 
     try {
-      // ── Step 0: Check local "no broker" preference ──
-      // Backend disconnect may not reliably update connect_broker_status,
-      // so we check a local flag first.
-      final noBrokerLocal = await AqApiService.instance.getNoBrokerPreference();
-      if (noBrokerLocal) {
-        if (mounted) setState(() => _brokerLoading = false);
-        if (!mounted) return null;
-        final result = await BrokerSelectionPage.show(context, email: userEmail!);
-        return result;
-      }
-
-      // ── Step 1: Check user-level broker status (matching prod refreshBrokerStatus) ──
+      // refreshBrokerStatus: fresh getUser call (matches prod lines 78-111)
       AqApiService.instance.invalidateUserCache();
       final userDetails = await AqApiService.instance
           .getUserDetails(userEmail!)
@@ -2658,13 +2651,15 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
       if (!mounted) return null;
 
-      final currentBroker = userDetails?['user_broker'];
-      final brokerStatus = userDetails?['connect_broker_status'];
+      final currentBroker = (userDetails?['user_broker'] ?? '').toString();
+      final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
 
-      // Matching prod RebalanceCard.js handleCheckStatus:
-      //   if (currentBroker === undefined || currentBrokerStatus !== "connected")
-      //     → show broker selection modal
-      if (currentBroker == null ||
+      debugPrint('[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus');
+
+      // Matching prod (line 250-254):
+      //   if (freshStatus.broker === undefined || freshStatus.brokerStatus !== "connected")
+      //     → show broker connection modal
+      if (currentBroker.isEmpty ||
           currentBroker == 'DummyBroker' ||
           brokerStatus != 'connected') {
         if (mounted) setState(() => _brokerLoading = false);
@@ -2673,45 +2668,23 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         return result;
       }
 
-      // ── Step 2: Fetch actual broker credentials for the connected broker ──
-      CacheService.instance.invalidate('aq/user/brokers:$userEmail');
-
-      final response = await AqApiService.instance
-          .getConnectedBrokers(userEmail!)
-          .timeout(const Duration(seconds: 15));
-      if (!mounted) return null;
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final rawData = data['data'];
-        final List<dynamic> brokerList;
-        if (rawData is List) {
-          brokerList = rawData;
-        } else if (rawData is Map) {
-          brokerList = rawData['connected_brokers'] ?? [];
-        } else {
-          brokerList = data['connected_brokers'] ?? [];
-        }
-        final allBrokers = brokerList
-            .map((e) => BrokerConnection.fromJson(e))
-            .toList();
-        // Only consider brokers that are connected AND have a valid token
-        // Exclude DummyBroker
-        final connected = allBrokers
-            .where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker')
-            .toList();
-
-        if (connected.isNotEmpty) {
-          if (mounted) setState(() => _brokerLoading = false);
-          if (connected.length == 1) return connected.first;
-          // Multiple brokers — let user pick via modal
-          if (!mounted) return null;
-          final result = await BrokerSelectionPage.show(context, email: userEmail!);
-          return result;
-        }
-      }
+      // Broker is connected — build BrokerConnection from userDetails
+      // (matches prod: just uses the primary broker, no multi-broker selection)
+      if (mounted) setState(() => _brokerLoading = false);
+      return BrokerConnection(
+        broker: currentBroker,
+        jwtToken: (userDetails?['jwtToken'] ?? '').toString(),
+        clientCode: (userDetails?['clientCode'] ?? '').toString(),
+        apiKey: (userDetails?['apiKey'] ?? '').toString(),
+        secretKey: (userDetails?['secretKey'] ?? '').toString(),
+        sid: (userDetails?['sid'] ?? '').toString(),
+        serverId: (userDetails?['serverId'] ?? '').toString(),
+        status: 'connected',
+      );
     } catch (e) {
       debugPrint('[DetailPage] _ensureBrokerConnected error: $e');
       if (mounted) {
+        setState(() => _brokerLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -2724,15 +2697,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           ),
         );
       }
-    } finally {
-      // Always hide loading when done checking
-      if (mounted) setState(() => _brokerLoading = false);
     }
 
-    // No connected broker — open broker selection modal directly
-    if (!mounted) return null;
-    final result = await BrokerSelectionPage.show(context, email: userEmail!);
-    return result;
+    if (mounted) setState(() => _brokerLoading = false);
+    return null;
   }
 
   void _showPlanSelectionSheet() {

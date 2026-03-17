@@ -1184,6 +1184,16 @@ class AqApiService {
     );
   }
 
+  /// Clean up duplicate subscription records in model_portfolio_user.
+  /// POST ccxt/rebalance/cleanup-duplicate-subscriptions
+  Future<http.Response> cleanupDuplicateSubscriptions(String email) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/cleanup-duplicate-subscriptions'),
+      headers: _headers(),
+      body: jsonEncode({'email': email}),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Payment APIs (Razorpay via AQ backend)
   // ---------------------------------------------------------------------------

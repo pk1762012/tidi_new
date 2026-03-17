@@ -483,6 +483,7 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
               builder: (_) => CurrentHoldingsPreviewPage(
                 portfolio: portfolio,
                 email: _userEmail!,
+                userBroker: status?.broker,
               ),
             ),
           );

@@ -1331,6 +1331,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                       portfolio: portfolio,
                       email: userEmail!,
                       rebalanceFlag: prefFlag,
+                      userBroker: status.broker,
                     ),
                   ),
                 );

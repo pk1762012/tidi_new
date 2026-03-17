@@ -644,10 +644,10 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     // Clear "no broker" preference since user just connected one
     AqApiService.instance.setNoBrokerPreference(false);
     await BrokerSessionService.instance.saveSessionTime(widget.brokerName);
-    AqApiService.instance.changeBrokerModelPortfolio(
-      email: widget.email,
-      broker: widget.brokerName,
-    ).catchError((_) {});
+    // Note: do NOT call changeBrokerModelPortfolio here — it creates NEW
+    // empty records which conflict with migration. ReviewBrokerRecordsSheet
+    // (migrateBrokerRecords) properly updates existing records' user_broker
+    // field, preserving execution history. Matches prod flow.
     setState(() => _status = 'success');
     await Future.delayed(const Duration(seconds: 1));
     if (!mounted) return;
