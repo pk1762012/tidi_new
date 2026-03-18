@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/order_result.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/OrderExecutionService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
@@ -76,6 +77,9 @@ class _DummyBrokerConfirmationPageState
           _confirmed = true;
           _results = results;
         });
+        // Delayed refresh to allow cross-server DB sync
+        // Matching prod DummyBrokerHoldingConfirmation.js staggered refreshes
+        _scheduleDelayedRefresh();
       }
     } catch (e) {
       if (mounted) {
@@ -89,6 +93,26 @@ class _DummyBrokerConfirmationPageState
 
   int get _successCount => _results.where((r) => r.isSuccess).length;
   int get _failedCount => _results.where((r) => r.isFailed).length;
+
+  /// Staggered refresh to allow cross-server DB sync.
+  /// Matching prod DummyBrokerHoldingConfirmation.js:
+  ///   setTimeout(() => getModelPortfolioStrategyDetails(), 2000)
+  ///   setTimeout(() => getModelPortfolioStrategyDetails(), 5000)
+  void _scheduleDelayedRefresh() {
+    final email = widget.email;
+    final modelName = widget.portfolio.modelName;
+
+    void refresh() {
+      // Invalidate cached data so any page that re-fetches gets fresh results
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/strategy:$modelName');
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed:$email');
+      CacheService.instance.invalidateByPrefix('aq/subscription-raw:$email:$modelName');
+      debugPrint('[DummyBrokerConfirm] Delayed refresh triggered for $modelName');
+    }
+
+    Future.delayed(const Duration(seconds: 2), refresh);
+    Future.delayed(const Duration(seconds: 5), refresh);
+  }
 
   @override
   Widget build(BuildContext context) {

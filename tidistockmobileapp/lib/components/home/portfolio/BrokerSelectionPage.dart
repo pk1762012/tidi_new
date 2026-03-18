@@ -26,10 +26,15 @@ class BrokerSelectionPage extends StatefulWidget {
   final ScrollController? scrollController;
 
   /// When true, shows "Continue without connecting broker" option
-  /// matching AllBrokerList.js withoutBrokerModal behaviour.
+  /// matching AllBrokerList.js: the button now shows when
+  /// [onContinueWithoutBroker] is non-null (matching prod's check on
+  /// handleAcceptRebalance being defined, rather than a separate boolean).
+  /// Kept for backward compatibility but defaults to true.
   final bool showContinueWithoutBroker;
 
   /// Callback when user chooses to continue without broker (DummyBroker flow).
+  /// When non-null, the "Continue without broker" button is shown
+  /// (matching prod AllBrokerList.js handleAcceptRebalance truthy check).
   final VoidCallback? onContinueWithoutBroker;
 
   const BrokerSelectionPage({
@@ -317,7 +322,7 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
                 ),
 
                 // "Continue without connecting broker" button (matching AllBrokerList.js)
-                if (widget.showContinueWithoutBroker) ...[
+                if (widget.showContinueWithoutBroker || widget.onContinueWithoutBroker != null) ...[
                   const SizedBox(height: 20),
                   _continueWithoutBrokerButton(),
                 ],
@@ -454,7 +459,7 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
                       ),
 
                       // "Continue without connecting broker" (matching AllBrokerList.js)
-                      if (widget.showContinueWithoutBroker) ...[
+                      if (widget.showContinueWithoutBroker || widget.onContinueWithoutBroker != null) ...[
                         const SizedBox(height: 24),
                         _continueWithoutBrokerButton(darkMode: true),
                       ],

@@ -5,7 +5,17 @@
 ///   - Set [advisoryMode] to [AdvisoryPortfolioMode.modelPortfolio] → shows Model Portfolios card
 enum AdvisoryPortfolioMode { smallcase, modelPortfolio }
 
+/// Controls which login UI is shown on WelcomeScreen.
+///   - [phone]:  Phone number + OTP only. OTP is always required.
+///   - [social]: Google + Email/Password (+ Apple on iOS). No direct phone input.
+enum LoginMode { phone, social }
+
 class AppConfig {
+  // ── Login mode ────────────────────────────────────────────────────────────
+  /// Set to [LoginMode.phone] for phone-only login (OTP always enforced).
+  /// Set to [LoginMode.social] for Google/Email login (OTP decided by server).
+  static const LoginMode loginMode = LoginMode.social;
+
   // ── Advisory tab third card ──────────────────────────────────────────────
   static const AdvisoryPortfolioMode advisoryMode =
       AdvisoryPortfolioMode.modelPortfolio;

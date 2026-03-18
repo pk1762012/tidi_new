@@ -13,6 +13,7 @@ import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'BrokerSelectionPage.dart';
 import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
+import 'InvestmentModal.dart';
 
 class RebalanceReviewPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -78,6 +79,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   // Funds check state
   bool _fundsCheckFailed = false;
+
+  // Server error states (matching prod UpdateRebalanceModal.js error branches)
+  bool _subscriptionAmountNotSet = false;
+  bool _lowAllowedBalance = false;
+  double? _minInvestmentValue;
+  String? _serverErrorMessage;
 
   @override
   void initState() {
@@ -322,6 +329,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint('[RebalanceReview] Using server-side calculation: ${serverActions.length} actions');
       _serverCalculated = true;
 
+      // ── Fill missing prices via REST LTP fallback ──
+      // Matching prod UpdateRebalanceModal.js: when server returns price=0,
+      // fetch live LTP from market-data/ltp endpoint.
+      await _fillMissingPrices(serverActions);
+
       // Check for upcoming corporate actions (matching alphab2b)
       await _checkUpcomingCorporateActions(serverActions);
 
@@ -332,6 +344,19 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       setState(() {
         actions = serverActions;
         loading = false;
+      });
+      return;
+    }
+
+    // ── Server returned a specific error — don't fall back to client-side ──
+    // Override _alreadyExecuted so the error UI takes priority (matching prod:
+    // RebalanceCard.js intercepts subscription amount error before showing any
+    // execution state).
+    if (_subscriptionAmountNotSet || _lowAllowedBalance) {
+      setState(() {
+        actions = [];
+        loading = false;
+        _alreadyExecuted = false;
       });
       return;
     }
@@ -372,6 +397,55 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
     } catch (e) {
       debugPrint('[RebalanceReview] corporate action check error: $e');
+    }
+  }
+
+  /// Fill missing prices (price == 0) via REST LTP fallback.
+  /// Matching prod UpdateRebalanceModal.js: when /rebalance/calculate returns
+  /// price=0 for a stock, fetch live LTP from market-data/ltp endpoint.
+  Future<void> _fillMissingPrices(List<_RebalanceAction> actionList) async {
+    final zeroPriceActions = actionList.where((a) => a.price <= 0).toList();
+    if (zeroPriceActions.isEmpty) return;
+
+    debugPrint('[RebalanceReview] ${zeroPriceActions.length} actions have price=0, fetching LTP fallback');
+
+    try {
+      final orders = zeroPriceActions.map((a) => {
+        'symbol': a.symbol,
+        'exchange': a.exchange,
+      }).toList();
+
+      final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
+
+      int filled = 0;
+      for (final action in actionList) {
+        if (action.price <= 0) {
+          // Try exact match, then without -EQ suffix
+          final ltp = ltpMap[action.symbol] ??
+              ltpMap[action.symbol.replaceAll(RegExp(r'-EQ$'), '')];
+          if (ltp != null && ltp > 0) {
+            action.price = ltp;
+            filled++;
+          }
+        }
+      }
+      debugPrint('[RebalanceReview] Filled $filled/${ zeroPriceActions.length} missing prices via LTP fallback');
+
+      // Also update editable data for DummyBroker mode
+      if (_isDummyBrokerMode && _editableData.isNotEmpty) {
+        for (final ed in _editableData) {
+          if ((ed['editablePrice'] as num?)?.toDouble() == 0) {
+            final sym = ed['symbol']?.toString() ?? '';
+            final ltp = ltpMap[sym] ??
+                ltpMap[sym.replaceAll(RegExp(r'-EQ$'), '')];
+            if (ltp != null && ltp > 0) {
+              ed['editablePrice'] = ltp;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] _fillMissingPrices error: $e');
     }
   }
 
@@ -480,6 +554,39 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final data = jsonDecode(resp.body);
+
+        // ── Error states from server (matching prod UpdateRebalanceModal.js) ──
+        final serverStatus = data['status'];
+        final serverMessage = (data['message'] ?? '').toString();
+
+        // Server may return empty buy/sell with a message explaining why
+        // (e.g. subscription amount not set). Detect by message text regardless
+        // of status value, since status:1 is normal success.
+        if (serverMessage.isNotEmpty) {
+          // "Subscription Amount Not Set" — amount cleared or never set
+          if (serverMessage.toLowerCase().contains('subscription amount')) {
+            _subscriptionAmountNotSet = true;
+            _serverErrorMessage = serverMessage;
+            final minVal = data['minInvestmentValue'];
+            if (minVal != null && minVal is num && minVal > 0) {
+              _minInvestmentValue = minVal.toDouble();
+            }
+            debugPrint('[RebalanceReview] Server error: subscription amount not set');
+            return null;
+          }
+
+          // "Low Allowed Balance" error — investment amount too low
+          if (serverMessage.toLowerCase().contains('low allowed balance')) {
+            _lowAllowedBalance = true;
+            _serverErrorMessage = serverMessage;
+            final minVal = data['minInvestmentValue'];
+            if (minVal != null && minVal is num && minVal > 0) {
+              _minInvestmentValue = minVal.toDouble();
+            }
+            debugPrint('[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)');
+            return null;
+          }
+        }
 
         // Extract CA pending info (matching alphab2b)
         final caPending = data['caPendingInfo'];
@@ -1380,7 +1487,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             duration: Duration(seconds: 4),
           ),
         );
-        Navigator.pop(context); // go back from RebalanceReviewPage
+        // Pop all the way back to the portfolio detail page (matching prod
+        // DummyBrokerHoldingConfirmation.js which navigates back to portfolio).
+        // Navigation stack: DetailPage → CurrentHoldingsPreview → RebalanceReview
+        // Pop twice to skip CurrentHoldingsPreviewPage.
+        Navigator.pop(context); // pop RebalanceReviewPage → CurrentHoldingsPreview
+        if (mounted) Navigator.pop(context); // pop CurrentHoldingsPreview → DetailPage
       }
     } catch (e) {
       debugPrint('[RebalanceReview] DummyBroker execution error: $e');
@@ -1563,6 +1675,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
                       const SizedBox(height: 16),
 
+                      // ── "Subscription Amount Not Set" error ──
+                      // Matching prod UpdateRebalanceModal.js: shown when plan expired
+                      // and subscription amount was cleared.
+                      if (_subscriptionAmountNotSet) _subscriptionAmountNotSetCard(),
+
+                      // ── "Low Allowed Balance" error ──
+                      // Matching prod UpdateRebalanceModal.js: investment amount is
+                      // below minimum required to allocate to all stocks.
+                      if (_lowAllowedBalance) _lowAllowedBalanceCard(),
+
                       // CA Pending Warning (matching alphab2b UpdateRebalanceModal.js)
                       if (_caPendingInfo.isNotEmpty) _caPendingWarning(),
 
@@ -1642,7 +1764,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: _alreadyExecuted
+                        onPressed: (_alreadyExecuted || _subscriptionAmountNotSet || _lowAllowedBalance)
                             ? null
                             : () {
                                 if (!termsAccepted) {
@@ -1652,7 +1774,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                                 _executeRebalance();
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _alreadyExecuted
+                          backgroundColor: (_alreadyExecuted || _subscriptionAmountNotSet || _lowAllowedBalance)
                               ? Colors.grey.shade400
                               : termsAccepted ? const Color(0xFF2E7D32) : Colors.black,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1673,6 +1795,222 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                 ),
               ],
             ),
+    );
+  }
+
+  /// "Subscription Amount Not Set" error card.
+  /// Matching prod UpdateRebalanceModal.js: shown when plan expired and
+  /// subscription amount was cleared from the database.
+  Widget _subscriptionAmountNotSetCard() {
+    final fmt = NumberFormat('#,##,###');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.orange.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 22, color: Colors.orange.shade700),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text("Subscription Amount Not Set",
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.orange.shade900)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            "Your subscription amount has been cleared, possibly due to plan expiry "
+            "or renewal. Please update your investment amount to continue with rebalancing.",
+            style: TextStyle(fontSize: 13, color: Colors.orange.shade800, height: 1.5),
+          ),
+          if (_minInvestmentValue != null && _minInvestmentValue! > 0) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("Minimum Required",
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+                  Text("\u20B9${fmt.format(_minInvestmentValue!.round())}",
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.orange.shade800)),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => InvestmentModal(
+                      portfolio: widget.portfolio,
+                      email: widget.email,
+                      brokerName: _connectedBroker?.broker,
+                    ),
+                  ),
+                ).then((_) {
+                  // After updating subscription amount, retry calculation
+                  setState(() {
+                    loading = true;
+                    _subscriptionAmountNotSet = false;
+                    _serverErrorMessage = null;
+                  });
+                  _initRebalance();
+                });
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              child: const Text("Update Subscription Amount",
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.blue.shade50,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, size: 16, color: Colors.blue.shade600),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    "This can happen when your plan expires and is renewed. "
+                    "The subscription amount needs to be set again for the system "
+                    "to calculate the correct stock quantities.",
+                    style: TextStyle(fontSize: 12, color: Colors.blue.shade700, height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "Low Allowed Balance" error card.
+  /// Matching prod UpdateRebalanceModal.js simplified UI from commit e5e972b.
+  Widget _lowAllowedBalanceCard() {
+    final fmt = NumberFormat('#,##,###');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.red.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.red.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.account_balance_wallet_outlined, size: 22, color: Colors.red.shade700),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text("Investment Amount Too Low",
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.red.shade900)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            "Your investment amount is lower than the minimum required to "
+            "allocate to all stocks in this portfolio.",
+            style: TextStyle(fontSize: 13, color: Colors.red.shade800, height: 1.5),
+          ),
+          if (_minInvestmentValue != null && _minInvestmentValue! > 0) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("Minimum Required Amount",
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+                  Text("\u20B9${fmt.format(_minInvestmentValue!.round())}",
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.red.shade700)),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => InvestmentModal(
+                      portfolio: widget.portfolio,
+                      email: widget.email,
+                      brokerName: _connectedBroker?.broker,
+                    ),
+                  ),
+                ).then((_) {
+                  // After updating amount, retry calculation
+                  setState(() {
+                    loading = true;
+                    _lowAllowedBalance = false;
+                    _serverErrorMessage = null;
+                  });
+                  _initRebalance();
+                });
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              child: const Text("Update Investment Amount",
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2184,7 +2522,7 @@ class _RebalanceAction {
   final String exchange;
   final _ActionType type;
   final int quantity;   // Server-computed quantity (0 = not yet computed)
-  final double price;
+  double price;         // Mutable: may be filled by LTP fallback when server returns 0
   final String? token;  // Zerodha instrument token
   final bool isCaPending; // Corporate action pending flag
   final String? zerodhaTradeId; // For Zerodha basket repair

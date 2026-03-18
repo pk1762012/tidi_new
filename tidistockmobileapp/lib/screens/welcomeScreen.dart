@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
+import 'package:tidistockmobileapp/config/app_config.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -86,12 +87,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       if (response.statusCode == 200) {
         final loginResponse = await apiService.loginUser(phone);
 
-        if (loginResponse.statusCode == 202) {
-          // OTP disabled — token returned directly
-          var data = jsonDecode(loginResponse.body);
-          await _handleAuthSuccess(data['data']['token'], phone);
-        } else if (loginResponse.statusCode == 200) {
-          // OTP enabled — show OTP popup
+        if (loginResponse.statusCode == 200 || loginResponse.statusCode == 202) {
+          // Always show OTP popup in phone login mode.
+          // Even if server returns 202 (OTP disabled), we force OTP verification.
           showOtpPopup(phone);
         } else {
           setState(() => phoneError = "Failed to send OTP. Please try again.");
@@ -163,16 +161,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                           ApiService apiService = ApiService();
                           final response = await apiService.createUser(f, l, phoneCtrl.text.trim());
 
-                          if (response.statusCode == 202) {
-                            var data = jsonDecode(response.body);
-                            if (data['data']?['token'] != null) {
-                              Navigator.pop(dialogCtx);
-                              _isNewUser = true;
-                              await _handleAuthSuccess(data['data']['token'], phoneCtrl.text.trim(), isNewUser: true);
-                              return;
-                            }
-                          }
-                          if (response.statusCode == 201 || response.statusCode == 202 || response.statusCode == 200) {
+                          if (response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 202) {
+                            // Always show OTP for new users in phone login mode.
+                            // Even if server returns 202 with token, we force OTP verification.
                             _isNewUser = true;
                             Navigator.pop(dialogCtx);
                             showOtpPopup(phoneCtrl.text.trim());
@@ -495,7 +486,32 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                             try {
                               await _firebaseAuth.sendPasswordResetEmail(email: email);
                               setStatePopup(() { emailError = null; passError = null; });
-                              if (mounted) _showErrorSnackBar("Password reset email sent to $email");
+                              if (mounted) {
+                                Navigator.pop(dialogCtx);
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                    icon: Icon(Icons.mark_email_read_outlined, size: 48, color: Colors.green[600]),
+                                    title: const Text("Check Your Email"),
+                                    content: Text(
+                                      "Password reset email sent to $email.\n\n"
+                                      "Please also check your Spam / Junk folder if you don't see it in your inbox.",
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontSize: 14, color: Colors.grey[700], height: 1.5),
+                                    ),
+                                    actions: [
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: ElevatedButton(
+                                          onPressed: () => Navigator.pop(ctx),
+                                          child: const Text("OK"),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
                             } on FirebaseAuthException catch (e) {
                               setStatePopup(() => emailError = e.message ?? "Failed to send reset email.");
                             }
@@ -828,69 +844,69 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 ),
 
                 SizedBox(height: 10),
-                Text("Enter your phone number to continue.",
-                    style: TextStyle(fontSize: 16, color: colors.onSurface.withValues(alpha: 0.7))),
-                SizedBox(height: 10),
 
-                TextField(
-                  controller: phoneCtrl, maxLength: 10, keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(
-                    counterText: "", labelText: "Phone Number", prefixText: "+91 ",
-                    filled: true, fillColor: colors.surface, errorText: phoneError,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                // ── Phone login mode ──
+                if (AppConfig.loginMode == LoginMode.phone) ...[
+                  Text("Enter your phone number to continue.",
+                      style: TextStyle(fontSize: 16, color: colors.onSurface.withValues(alpha: 0.7))),
+                  SizedBox(height: 10),
+
+                  TextField(
+                    controller: phoneCtrl, maxLength: 10, keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      counterText: "", labelText: "Phone Number", prefixText: "+91 ",
+                      filled: true, fillColor: colors.surface, errorText: phoneError,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
                   ),
-                ),
 
-                SizedBox(height: 20),
+                  SizedBox(height: 20),
 
-                // Continue with phone
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(minimumSize: Size(double.infinity, 55), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-                    onPressed: (isLoading || _isSocialLoading) ? null : onContinue,
-                    child: isLoading ? CircularProgressIndicator(color: Colors.white) : Text("Continue", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-
-                const SizedBox(height: 20),
-
-                // Divider
-                Row(children: [
-                  Expanded(child: Divider(color: Colors.grey[300])),
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text("or", style: TextStyle(color: Colors.grey[500], fontSize: 14))),
-                  Expanded(child: Divider(color: Colors.grey[300])),
-                ]),
-
-                const SizedBox(height: 20),
-
-                // Google Sign-In
-                _socialButton(
-                  label: "Sign in with Google",
-                  icon: Text("G", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.blue[700])),
-                  onPressed: _signInWithGoogle,
-                ),
-
-                // Apple Sign-In (iOS only)
-                if (Platform.isIOS) ...[
-                  const SizedBox(height: 12),
-                  _socialButton(
-                    label: "Sign in with Apple",
-                    icon: Icon(Icons.apple, size: 24, color: Colors.white),
-                    onPressed: _signInWithApple,
-                    backgroundColor: Colors.black,
-                    textColor: Colors.white,
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(minimumSize: Size(double.infinity, 55), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                      onPressed: (isLoading || _isSocialLoading) ? null : onContinue,
+                      child: isLoading ? CircularProgressIndicator(color: Colors.white) : Text("Continue", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                    ),
                   ),
                 ],
 
-                // Email/Password Sign-In
-                const SizedBox(height: 12),
-                _socialButton(
-                  label: "Sign in with Email",
-                  icon: Icon(Icons.email_outlined, size: 22, color: colors.onSurface),
-                  onPressed: _showEmailLoginDialog,
-                ),
+                // ── Social login mode ──
+                if (AppConfig.loginMode == LoginMode.social) ...[
+                  Text("Sign in to continue.",
+                      style: TextStyle(fontSize: 16, color: colors.onSurface.withValues(alpha: 0.7))),
+
+                  const SizedBox(height: 20),
+
+                  // Google Sign-In
+                  _socialButton(
+                    label: "Sign in with Google",
+                    icon: Text("G", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.blue[700])),
+                    onPressed: _signInWithGoogle,
+                  ),
+
+                  // Apple Sign-In (iOS only)
+                  if (Platform.isIOS) ...[
+                    const SizedBox(height: 12),
+                    _socialButton(
+                      label: "Sign in with Apple",
+                      icon: Icon(Icons.apple, size: 24, color: Colors.white),
+                      onPressed: _signInWithApple,
+                      backgroundColor: Colors.black,
+                      textColor: Colors.white,
+                    ),
+                  ],
+
+                  // Email/Password Sign-In
+                  const SizedBox(height: 12),
+                  _socialButton(
+                    label: "Sign in with Email",
+                    icon: Icon(Icons.email_outlined, size: 22, color: colors.onSurface),
+                    onPressed: _showEmailLoginDialog,
+                  ),
+                ],
 
                 const SizedBox(height: 16),
 

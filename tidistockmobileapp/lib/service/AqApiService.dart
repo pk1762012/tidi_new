@@ -1493,6 +1493,59 @@ class AqApiService {
     ).timeout(const Duration(seconds: 20));
   }
 
+  /// Fetch LTP (last traded price) for a list of symbols via REST fallback.
+  /// Matching prod marketDataLTP.js: POST /market-data/ltp
+  /// Uses the websocket server's REST endpoint (https://websocket.alphaquark.in).
+  Future<Map<String, double>> fetchMarketDataLtp(
+      List<Map<String, String>> orders) async {
+    final result = <String, double>{};
+    if (orders.isEmpty) return result;
+
+    try {
+      // The WS URL is wss://websocket.alphaquark.in/ltp
+      // The REST equivalent is https://websocket.alphaquark.in/market-data/ltp
+      final wsUrl = dotenv.env['AQ_CCXT_WS_URL'] ?? '';
+      if (wsUrl.isEmpty) return result;
+
+      // Convert wss:// to https:// and strip the /ltp path
+      final baseUrl = wsUrl
+          .replaceFirst('wss://', 'https://')
+          .replaceFirst('ws://', 'http://')
+          .replaceAll(RegExp(r'/ltp$'), '');
+
+      final response = await http.post(
+        Uri.parse('$baseUrl/market-data/ltp'),
+        headers: _headers(),
+        body: jsonEncode({
+          'Orders': orders.map((o) => {
+            'exchange': o['exchange'] ?? 'NSE',
+            'tradingSymbol': o['symbol'] ?? '',
+          }).toList(),
+        }),
+      ).timeout(const Duration(seconds: 12));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final fetched = data['data']?['fetched'];
+        if (fetched is List) {
+          for (final item in fetched) {
+            if (item is Map) {
+              final symbol = (item['tradingSymbol'] ?? '').toString();
+              final ltp = item['ltp'];
+              if (symbol.isNotEmpty && ltp is num && ltp > 0) {
+                result[symbol] = ltp.toDouble();
+              }
+            }
+          }
+        }
+      }
+      debugPrint('[AqApi] fetchMarketDataLtp: ${result.length} prices fetched');
+    } catch (e) {
+      debugPrint('[AqApi] fetchMarketDataLtp error: $e');
+    }
+    return result;
+  }
+
   /// Check for upcoming corporate actions (splits, dividends) within N days.
   /// POST /rebalance/corporate-actions/upcoming
   Future<http.Response> getUpcomingCorporateActions({

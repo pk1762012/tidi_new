@@ -594,7 +594,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       _subscribedStatsGrid(),
       const SizedBox(height: 16),
       _rebalanceInfoSection(),
-      if (_rebalanceStatus != null) _rebalanceBanner(),
+      if (_rebalanceStatus != null &&
+          _rebalanceStatus!.cardState != RebalanceCardState.executed) _rebalanceBanner(),
       _tabBar(),
       const SizedBox(height: 12),
       _tabContent(),
@@ -706,7 +707,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: _rebalanceStatus?.cardState == RebalanceCardState.executed
+                  onPressed: (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
+                      _rebalanceStatus == null)
                       ? null
                       : () async {
                           final broker = await _ensureBrokerConnected();
@@ -726,22 +728,26 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                           ).then((_) => _checkPendingRebalance());
                         },
                   icon: Icon(
-                    _rebalanceStatus?.cardState == RebalanceCardState.executed
+                    (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
+                        _rebalanceStatus == null)
                         ? Icons.check_circle_outline
                         : Icons.sync_rounded,
                     size: 18,
                   ),
                   label: Text(
-                    _rebalanceStatus?.cardState == RebalanceCardState.executed
+                    (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
+                        _rebalanceStatus == null)
                         ? "Already Aligned"
                         : "View & Rebalance",
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: _rebalanceStatus?.cardState == RebalanceCardState.executed
+                    foregroundColor: (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
+                        _rebalanceStatus == null)
                         ? Colors.grey.shade400
                         : const Color(0xFF1565C0),
                     side: BorderSide(
-                      color: _rebalanceStatus?.cardState == RebalanceCardState.executed
+                      color: (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
+                          _rebalanceStatus == null)
                           ? Colors.grey.shade300
                           : const Color(0xFF1565C0),
                     ),
@@ -2659,9 +2665,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       // Matching prod (line 250-254):
       //   if (freshStatus.broker === undefined || freshStatus.brokerStatus !== "connected")
       //     → show broker connection modal
-      if (currentBroker.isEmpty ||
-          currentBroker == 'DummyBroker' ||
-          brokerStatus != 'connected') {
+      // DummyBroker is a valid execution path — user chose "Continue without broker"
+      if (currentBroker == 'DummyBroker') {
+        if (mounted) setState(() => _brokerLoading = false);
+        return BrokerConnection(broker: 'DummyBroker', status: 'connected');
+      }
+      if (currentBroker.isEmpty || brokerStatus != 'connected') {
         if (mounted) setState(() => _brokerLoading = false);
         if (!mounted) return null;
         final result = await BrokerSelectionPage.show(context, email: userEmail!);
@@ -2797,27 +2806,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         bgColor = Colors.grey.shade400;
         onPressed = null; // DISABLED
       } else {
-        // No rebalance status yet (null) — show default "View & Rebalance"
-        label = "View & Rebalance";
-        icon = Icons.sync_rounded;
-        bgColor = const Color(0xFF1565C0);
-        onPressed = () async {
-          final broker = await _ensureBrokerConnected();
-          if (broker == null || !mounted) return;
-          final prefFlag = await _showRebalancePreferenceSheet();
-          if (prefFlag == null || !mounted) return;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CurrentHoldingsPreviewPage(
-                portfolio: portfolio,
-                email: userEmail!,
-                rebalanceFlag: prefFlag,
-                userBroker: broker.broker,
-              ),
-            ),
-          ).then((_) => _checkPendingRebalance());
-        };
+        // No rebalance status yet (null or no rebalance history) —
+        // matching prod: don't offer rebalance when there's nothing to rebalance.
+        label = "Up to Date";
+        icon = Icons.check_circle_outline;
+        bgColor = Colors.grey.shade400;
+        onPressed = null; // DISABLED — no pending rebalance
       }
     } else {
       label = "Subscribe & Invest";

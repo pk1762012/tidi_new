@@ -202,8 +202,11 @@ class RebalanceStatusService {
               execBroker.isNotEmpty &&
               execBroker != 'DummyBroker' &&
               execBroker.toLowerCase() != connectedBroker.toLowerCase();
+          // DummyBroker execution is always valid — matching prod RebalanceCard.js:
+          // if status is "executed", show as executed (user chose "Continue without broker").
+          // Only treat DummyBroker as pending for partial/pending (not executed).
           final isDummyExecution = execBroker == 'DummyBroker' &&
-              (status == 'executed' || status == 'partial' || status == 'pending');
+              (status == 'partial' || status == 'pending');
 
           // Check for pending/toExecute/partial statuses, or broker mismatch
           if (status == 'toexecute' ||

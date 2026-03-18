@@ -149,20 +149,34 @@ class _CurrentHoldingsPreviewPageState
   }
 
   /// Matching prod handleCheckStatus: check broker connection before showing
-  /// holdings. If disconnected → show broker palette → user picks broker or
-  /// "Continue without broker" (DummyBroker).
+  /// holdings. If broker was already resolved by the previous screen (passed
+  /// via widget.userBroker), trust it — don't re-check and re-prompt.
+  /// Only show broker selection if no broker was passed at all.
   Future<void> _initWithBrokerCheck() async {
     _resolvedBroker = widget.userBroker;
 
-    // Check if we have a valid broker
+    // If broker was already selected (including DummyBroker), skip re-check.
+    // Matching prod: once user chose "Continue without broker", the DummyBroker
+    // selection carries through the entire flow without re-prompting.
+    if (_resolvedBroker != null && _resolvedBroker!.isNotEmpty) {
+      _fetchHoldings();
+      return;
+    }
+
+    // No broker passed — check from API
     AqApiService.instance.invalidateUserCache();
     final userDetails = await AqApiService.instance.getUserDetails(widget.email);
     final currentBroker = (userDetails?['user_broker'] ?? '').toString();
     final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
 
-    if (currentBroker.isEmpty ||
-        currentBroker == 'DummyBroker' ||
-        brokerStatus != 'connected') {
+    // DummyBroker is a valid selection — don't re-prompt
+    if (currentBroker == 'DummyBroker') {
+      _resolvedBroker = 'DummyBroker';
+      _fetchHoldings();
+      return;
+    }
+
+    if (currentBroker.isEmpty || brokerStatus != 'connected') {
       // Broker not connected — show broker selection palette
       if (!mounted) return;
       final result = await BrokerSelectionPage.show(context, email: widget.email);

@@ -162,13 +162,29 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
       onResult: (success) {
         if (success) {
           // Create model_portfolio_user doc on ccxt-india after paid subscription
+          // Must include subscriptionAmountRaw — without it, /rebalance/calculate
+          // can't compute quantities (matching prod StrategyList.js line 1449)
           final email = _emailController.text.trim();
           if (email.isNotEmpty) {
+            final investText = _investmentController.text.replaceAll(',', '');
+            final investAmount = double.tryParse(investText) ?? 0;
+            String? modelId;
+            if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+              modelId = widget.portfolio.rebalanceHistory.last.modelId;
+            }
+            modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
             AqApiService.instance.insertUserDoc(
               email: email,
               model: widget.portfolio.modelName,
               advisor: widget.portfolio.advisor,
               broker: 'DummyBroker',
+              modelId: modelId,
+              subscriptionAmountRaw: [
+                {
+                  'amount': investAmount,
+                  'dateTime': DateTime.now().toUtc().toIso8601String(),
+                },
+              ],
             ).then((_) => debugPrint('[InvestInPlanSheet] insertUserDoc (paid) success'))
              .catchError((e) => debugPrint('[InvestInPlanSheet] insertUserDoc (paid) error: $e'));
           }
@@ -698,14 +714,30 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
         }
 
         // Create model_portfolio_user doc on ccxt-india (same as rgx_app)
+        // Must include subscriptionAmountRaw — without it, /rebalance/calculate
+        // can't compute quantities (matching prod StrategyList.js line 1449)
+        final investText = _investmentController.text.replaceAll(',', '');
+        final investAmount = double.tryParse(investText) ?? 0;
+        String? modelId;
+        if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+          modelId = widget.portfolio.rebalanceHistory.last.modelId;
+        }
+        modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
         try {
           await AqApiService.instance.insertUserDoc(
             email: email,
             model: widget.portfolio.modelName,
             advisor: widget.portfolio.advisor,
             broker: 'DummyBroker',
+            modelId: modelId,
+            subscriptionAmountRaw: [
+              {
+                'amount': investAmount,
+                'dateTime': DateTime.now().toUtc().toIso8601String(),
+              },
+            ],
           );
-          debugPrint('[InvestInPlanSheet] insertUserDoc success');
+          debugPrint('[InvestInPlanSheet] insertUserDoc success (amount=$investAmount)');
         } catch (e) {
           debugPrint('[InvestInPlanSheet] insertUserDoc error (non-fatal): $e');
         }

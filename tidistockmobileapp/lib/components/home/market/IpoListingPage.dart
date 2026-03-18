@@ -316,21 +316,34 @@ class _IpoListingPageState extends State<IpoListingPage>
     final gmpVal = _getGmpValue(ipo);
     if (gmpVal == null) return "-";
 
-    // If from API (numeric), format with percentage
+    final priceRange = ipo['priceRange'];
+    double? upper;
+    if (priceRange != null) {
+      final parts = priceRange.toString().split("-");
+      upper = double.tryParse(parts.last.trim());
+    }
+
+    // If from API (numeric), show expected listing price
     if (gmpVal is num) {
-      final priceRange = ipo['priceRange'];
-      if (priceRange != null) {
-        final parts = priceRange.toString().split("-");
-        final upper = double.tryParse(parts.last.trim());
-        if (upper != null && upper > 0) {
-          final percent = (gmpVal / upper) * 100;
-          return "\u20B9$gmpVal (${percent.toStringAsFixed(1)}%)";
-        }
+      if (upper != null && upper > 0) {
+        final expectedPrice = upper + gmpVal;
+        final percent = (gmpVal / upper) * 100;
+        final sign = gmpVal >= 0 ? "+" : "";
+        return "\u20B9${expectedPrice.round()} ($sign${percent.toStringAsFixed(1)}%)";
       }
       return "\u20B9$gmpVal";
     }
 
-    // If from scraped data (string like "+45" or "₹45")
+    // If from scraped data (string like "+45" or "-3"), compute expected price
+    final gmpStr = gmpVal.toString().replaceAll('\u20B9', '').trim();
+    final gmpNum = double.tryParse(gmpStr);
+    if (gmpNum != null && upper != null && upper > 0) {
+      final expectedPrice = upper + gmpNum;
+      final percent = (gmpNum / upper) * 100;
+      final sign = gmpNum >= 0 ? "+" : "";
+      return "\u20B9${expectedPrice.round()} ($sign${percent.toStringAsFixed(1)}%)";
+    }
+
     return gmpVal.toString();
   }
 
@@ -746,8 +759,8 @@ class _IpoListingPageState extends State<IpoListingPage>
 
   Widget _gmpBox(dynamic ipo) {
     final gmpDisplay = _getGmpDisplay(ipo);
-    // Always show GMP box — "N/A" when no data available
-    return _infoBox("GMP", gmpDisplay == "-" ? "N/A" : gmpDisplay);
+    // Show as "Est. Listing" (expected listing price) instead of raw GMP value
+    return _infoBox("Est. Listing", gmpDisplay == "-" ? "N/A" : gmpDisplay);
   }
 
   // ==========================================================
@@ -815,9 +828,18 @@ class _IpoListingPageState extends State<IpoListingPage>
                           _infoRow("Symbol", ipo['symbol']),
                         _infoRow("Price Range", ipo['priceRange'] ?? "-"),
 
-                        // GMP — from API or scraped
-                        if (gmpDisplay != "-")
-                          _infoRow("GMP", gmpDisplay),
+                        // Expected Listing Price & GMP
+                        if (gmpDisplay != "-") ...[
+                          _infoRow("Est. Listing Price", gmpDisplay),
+                          Builder(builder: (_) {
+                            final gmpVal = _getGmpValue(ipo);
+                            if (gmpVal == null) return const SizedBox.shrink();
+                            final gmpNum = gmpVal is num ? gmpVal : double.tryParse(gmpVal.toString().replaceAll('\u20B9', '').trim());
+                            if (gmpNum == null) return _infoRow("GMP", gmpVal.toString());
+                            final sign = gmpNum >= 0 ? "+" : "";
+                            return _infoRow("GMP (Premium)", "$sign\u20B9${gmpNum.round()}");
+                          }),
+                        ],
 
                         if (ipo['issueSize'] != null)
                           _infoRow("Issue Size", ipo['issueSize']),
