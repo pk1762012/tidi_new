@@ -9,6 +9,7 @@ import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
+import 'InvestmentModal.dart';
 import 'ModelPortfolioDetailPage.dart';
 import 'PendingOrdersPage.dart';
 import 'RebalanceReviewPage.dart';
@@ -109,6 +110,7 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
           double invested = 0;
           double current = 0;
           int holdingsCount = 0;
+          final List<Map<String, dynamic>> parsedHoldings = [];
 
           // Try to compute from user_net_pf_model order_results (most accurate)
           bool computedFromHoldings = false;
@@ -133,6 +135,7 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               final orderStatus = (stock['status'] ?? stock['order_status'] ?? '').toString().toLowerCase();
               if (_rejectedStatuses.contains(orderStatus)) continue;
 
+              final symbol = (stock['tradingSymbol'] ?? stock['symbol'] ?? '').toString();
               final qty = _safeDouble(stock['quantity'] ?? stock['qty']);
               final avgPrice = _safeDouble(stock['averagePrice'] ?? stock['avgPrice'] ?? stock['avg_price']);
               final ltp = _safeDouble(stock['ltp'] ?? stock['lastPrice'] ?? stock['close'], avgPrice);
@@ -141,6 +144,13 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
                 holdingsInvested += avgPrice * qty;
                 holdingsCurrent += ltp * qty;
                 validHoldings++;
+                parsedHoldings.add({
+                  'symbol': symbol,
+                  'qty': qty.toInt(),
+                  'avgPrice': avgPrice,
+                  'ltp': ltp,
+                  'pnl': (ltp - avgPrice) * qty,
+                });
               }
             }
 
@@ -177,6 +187,7 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               holdingsCount: holdingsCount,
               broker: subData['user_broker'] ?? '',
               hasFinancialData: invested > 0 || current > 0,
+              holdings: parsedHoldings,
             );
           });
         }
@@ -531,6 +542,91 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               Text("Loading...",
                 style: TextStyle(fontSize: 13, color: Colors.grey.shade400)),
             ],
+            // Stock holdings list (matching prod StrategyDetailsWithPortfolioData.js)
+            if (summary != null && summary.holdings.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  children: [
+                    // Header
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                      child: Row(
+                        children: [
+                          Text("Stock", style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w600)),
+                          const Spacer(),
+                          SizedBox(width: 40, child: Text("Qty", style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w600), textAlign: TextAlign.right)),
+                          SizedBox(width: 60, child: Text("P&L", style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w600), textAlign: TextAlign.right)),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    // Stock rows
+                    ...summary.holdings.map((h) {
+                      final pnlVal = (h['pnl'] as num?)?.toDouble() ?? 0;
+                      final isUp = pnlVal >= 0;
+                      final symbol = (h['symbol'] as String? ?? '').replaceAll('-EQ', '');
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(symbol, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
+                            ),
+                            SizedBox(width: 40, child: Text("${h['qty']}", style: TextStyle(fontSize: 12, color: Colors.grey.shade700), textAlign: TextAlign.right)),
+                            SizedBox(
+                              width: 60,
+                              child: Text(
+                                "${isUp ? '+' : ''}\u20B9${_currencyFormat.format(pnlVal.abs().round())}",
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isUp ? Colors.green : Colors.red),
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 6),
+                  ],
+                ),
+              ),
+            ],
+            // Modify Investment button (matching prod ModifyInvestmentModal)
+            if (summary != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => InvestmentModal(
+                          portfolio: portfolio,
+                          email: widget.email,
+                          brokerName: summary.broker.isNotEmpty ? summary.broker : null,
+                        ),
+                      ),
+                    ).then((_) {
+                      CacheService.instance.invalidateByPrefix('aq/subscription-raw:${widget.email}:${portfolio.modelName}');
+                      _fetchPortfolioSummary(portfolio.modelName);
+                    });
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 14),
+                  label: const Text("Modify Investment", style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.blue.shade700,
+                    side: BorderSide(color: Colors.blue.shade200),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                  ),
+                ),
+              ),
+            ],
             // Rebalance status banner
             if (rebalanceStatus != null) ...[
               const SizedBox(height: 10),
@@ -627,6 +723,7 @@ class _PortfolioSummary {
   final int holdingsCount;
   final String broker;
   final bool hasFinancialData;
+  final List<Map<String, dynamic>> holdings;
 
   _PortfolioSummary({
     required this.investedValue,
@@ -634,5 +731,6 @@ class _PortfolioSummary {
     required this.holdingsCount,
     required this.broker,
     required this.hasFinancialData,
+    this.holdings = const [],
   });
 }

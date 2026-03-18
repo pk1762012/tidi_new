@@ -782,6 +782,33 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          // "Modify Investment" button — matching prod StrategyDetailsWithPortfolioData.js
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => InvestmentModal(
+                      portfolio: portfolio,
+                      email: userEmail!,
+                      brokerName: _rebalanceStatus?.broker,
+                    ),
+                  ),
+                ).then((_) => _refreshDetails());
+              },
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text("Modify Investment Amount"),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.blue.shade700,
+                side: BorderSide(color: Colors.blue.shade300),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+            ),
+          ),
         ],
       ),
     );

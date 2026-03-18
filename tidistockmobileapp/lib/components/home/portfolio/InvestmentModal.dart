@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,22 +36,88 @@ class _InvestmentModalState extends State<InvestmentModal>
   List<_AllocationItem> allocations = [];
   String? errorMessage;
 
+  // Modify Investment state (matching prod ModifyInvestmentModal.js)
+  double? _currentInvestment; // fetched from subscription-raw-amount API
+  bool _loadingCurrentAmount = true;
+  String _investMode = 'topup'; // 'topup' or 'full'
+
   @override
   void initState() {
     super.initState();
-    // Use totalInvestmentValue from latest rebalance if available (this is the
-    // recommended investment amount to buy all stocks at proper weights).
-    // Fall back to minInvestment if not available.
-    final latestRebalance = widget.portfolio.rebalanceHistory.isNotEmpty
-        ? widget.portfolio.rebalanceHistory.last
-        : null;
-    final recommendedAmount = latestRebalance?.totalInvestmentValue;
-    final defaultAmount = (recommendedAmount != null && recommendedAmount > 0)
-        ? recommendedAmount.ceil()
-        : widget.portfolio.minInvestment;
-    _amountController.text = defaultAmount.toString();
-    _calculateAllocation();
+    _fetchCurrentInvestment();
     _amountController.addListener(_calculateAllocation);
+  }
+
+  /// Fetch current investment amount from subscription-raw-amount API
+  /// (matching prod ModifyInvestmentModal.js getSubscriptionData)
+  Future<void> _fetchCurrentInvestment() async {
+    try {
+      final resp = await AqApiService.instance.getSubscriptionRawAmount(
+        email: widget.email,
+        modelName: widget.portfolio.modelName,
+      );
+      if (resp.statusCode == 200 && mounted) {
+        final data = await compute(_parseJson, resp.body);
+        final subData = data['data'];
+        if (subData != null) {
+          final rawAmounts = subData['subscription_amount_raw']
+              ?? subData['subscriptionAmountRaw'] ?? [];
+          if (rawAmounts is List && rawAmounts.isNotEmpty) {
+            // Get latest by dateTime (matching prod getLatestAmount)
+            double? latestAmount;
+            DateTime? latestDate;
+            for (final entry in rawAmounts) {
+              if (entry is Map) {
+                final amt = (entry['amount'] is num)
+                    ? (entry['amount'] as num).toDouble()
+                    : double.tryParse(entry['amount']?.toString() ?? '');
+                final dt = DateTime.tryParse(entry['dateTime']?.toString() ?? '');
+                if (amt != null && (latestDate == null || (dt != null && dt.isAfter(latestDate)))) {
+                  latestAmount = amt;
+                  latestDate = dt;
+                }
+              }
+            }
+            _currentInvestment = latestAmount;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[InvestmentModal] fetchCurrentInvestment error: $e');
+    }
+    if (mounted) {
+      setState(() => _loadingCurrentAmount = false);
+      // Set default amount
+      if (_currentInvestment != null && _currentInvestment! > 0) {
+        // Existing subscriber — leave input empty for top-up amount
+        _amountController.text = '';
+      } else {
+        // New subscriber — prefill with recommended amount
+        final latestRebalance = widget.portfolio.rebalanceHistory.isNotEmpty
+            ? widget.portfolio.rebalanceHistory.last
+            : null;
+        final recommendedAmount = latestRebalance?.totalInvestmentValue;
+        final defaultAmount = (recommendedAmount != null && recommendedAmount > 0)
+            ? recommendedAmount.ceil()
+            : widget.portfolio.minInvestment;
+        _amountController.text = defaultAmount.toString();
+      }
+      _calculateAllocation();
+    }
+  }
+
+  static Map<String, dynamic> _parseJson(String body) {
+    return Map<String, dynamic>.from(
+        const JsonCodec().decode(body) as Map);
+  }
+
+  /// The effective total amount sent to the backend (matching prod totalAmount)
+  double get _effectiveTotal {
+    final entered = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+    if (_investMode == 'topup') {
+      return (_currentInvestment ?? 0) + entered;
+    }
+    return entered;
   }
 
   @override
@@ -59,8 +127,8 @@ class _InvestmentModalState extends State<InvestmentModal>
   }
 
   void _calculateAllocation() {
-    final amount = double.tryParse(_amountController.text.replaceAll(',', ''));
-    if (amount == null || amount <= 0) {
+    final entered = double.tryParse(_amountController.text.replaceAll(',', ''));
+    if (entered == null || entered <= 0) {
       setState(() {
         allocations = [];
         errorMessage = null;
@@ -68,9 +136,10 @@ class _InvestmentModalState extends State<InvestmentModal>
       return;
     }
 
+    final amount = _effectiveTotal;
     if (amount < widget.portfolio.minInvestment) {
       setState(() {
-        errorMessage = "Minimum investment is \u20B9${_currencyFormat.format(widget.portfolio.minInvestment)}";
+        errorMessage = "Total must be at least \u20B9${_currencyFormat.format(widget.portfolio.minInvestment)}";
         allocations = [];
       });
       return;
@@ -131,7 +200,8 @@ class _InvestmentModalState extends State<InvestmentModal>
     // Save subscription amount to backend (matching web app's insert-user-doc call).
     // This is critical: without it, /rebalance/calculate can't compute quantities
     // and re-rebalance won't know the user's investment amount.
-    final investmentAmount = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+    // Use effectiveTotal (topup adds to current, full replaces) — matching prod.
+    final investmentAmount = _effectiveTotal;
     try {
       final modelId = widget.portfolio.rebalanceHistory.isNotEmpty
           ? widget.portfolio.rebalanceHistory.last.modelId
@@ -198,10 +268,100 @@ class _InvestmentModalState extends State<InvestmentModal>
                 const SizedBox(height: 4),
                 Text("Min: \u20B9${_currencyFormat.format(widget.portfolio.minInvestment)}",
                   style: TextStyle(fontSize: 14, color: Colors.grey.shade600)),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+
+                // Current investment display (matching prod ModifyInvestmentModal.js)
+                if (_loadingCurrentAmount)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(child: SizedBox(width: 20, height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))),
+                  )
+                else if (_currentInvestment != null && _currentInvestment! > 0) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.green.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.green.shade200),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text("Current Investment",
+                          style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+                        Text("\u20B9${_currencyFormat.format(_currentInvestment!.round())}",
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.green.shade800)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Top-up vs Full Amount toggle (matching prod)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() { _investMode = 'topup'; _calculateAllocation(); }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              color: _investMode == 'topup' ? Colors.blue.shade600 : Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text("Top Up",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w600,
+                                color: _investMode == 'topup' ? Colors.white : Colors.grey.shade700)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() { _investMode = 'full'; _calculateAllocation(); }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              color: _investMode == 'full' ? Colors.blue.shade600 : Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text("Full Amount",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w600,
+                                color: _investMode == 'full' ? Colors.white : Colors.grey.shade700)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                ],
 
                 // Amount input
                 _amountInput(),
+                // Total after top-up display
+                if (_investMode == 'topup' && _currentInvestment != null && _currentInvestment! > 0 &&
+                    _amountController.text.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text("Total after Top-up",
+                          style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+                        Text("\u20B9${_currencyFormat.format(_effectiveTotal.round())}",
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.blue.shade800)),
+                      ],
+                    ),
+                  ),
+                ],
                 if (errorMessage != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),

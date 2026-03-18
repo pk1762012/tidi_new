@@ -434,17 +434,25 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
     IconData icon;
 
     if (status == null) {
-      label = 'View & Rebalance';
-      color = Colors.blue;
-      icon = Icons.sync;
+      label = 'View Portfolio';
+      color = Colors.white70;
+      icon = Icons.chevron_right;
     } else {
       switch (status.cardState) {
         case RebalanceCardState.pending:
-        case RebalanceCardState.partiallyExecuted:
-        case RebalanceCardState.failed:
-          label = 'View & Rebalance';
+          label = 'Rebalance Pending — Review';
           color = Colors.orange;
           icon = Icons.sync;
+          break;
+        case RebalanceCardState.partiallyExecuted:
+          label = 'Partially Executed — Retry';
+          color = Colors.orange;
+          icon = Icons.warning_rounded;
+          break;
+        case RebalanceCardState.failed:
+          label = 'Action Required';
+          color = Colors.red.shade300;
+          icon = Icons.error_outline;
           break;
         case RebalanceCardState.pendingVerification:
           label = 'Check Order Status';
@@ -452,9 +460,9 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
           icon = Icons.hourglass_top;
           break;
         case RebalanceCardState.executed:
-          label = 'View & Rebalance';
-          color = Colors.blue;
-          icon = Icons.sync;
+          label = 'All Aligned — No Action Needed';
+          color = Colors.green.shade300;
+          icon = Icons.check_circle_outline;
           break;
       }
     }

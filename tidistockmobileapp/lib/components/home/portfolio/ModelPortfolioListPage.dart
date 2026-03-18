@@ -1283,8 +1283,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
           icon = Icons.error_outline;
           break;
         case RebalanceCardState.executed:
-          label = 'No action due';
-          color = Colors.grey;
+          label = 'All Aligned — No Action Needed';
+          color = Colors.green;
           icon = Icons.check_circle;
           enabled = false;
           break;
