@@ -84,6 +84,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   bool _subscriptionAmountNotSet = false;
   bool _lowAllowedBalance = false;
   double? _minInvestmentValue;
+  double? _portfolioCurrentValue; // current market value from server
+  double? _requiredMinimumAmount; // required subscription amount from server
   String? _serverErrorMessage;
 
   @override
@@ -139,6 +141,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _rebalanceFlag = widget.rebalanceFlag!;
     } else if (mounted && !_alreadyExecuted) {
       await _showRebalancePreferenceModal();
+    }
+
+    // If already executed, skip /rebalance/calculate entirely.
+    // The calculate endpoint resets subscriberExecution to toExecute internally,
+    // which would undo the executed status.
+    if (_alreadyExecuted) {
+      setState(() => loading = false);
+      return;
     }
 
     await _computeRebalanceActions(history);
@@ -459,7 +469,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ? widget.portfolio.advisor
         : AqApiService.instance.advisorName;
 
-    // Same 3 API calls as DummyBroker confirmation, but with empty trades
+    // Only update execution status — do NOT add to status-check queue.
+    // The queue triggers a background poller that may reset the status back
+    // to toExecute for DummyBroker (no real orders to check).
     try {
       await AqApiService.instance.updateSubscriberExecution(
         email: widget.email,
@@ -471,17 +483,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint('[RebalanceReview] markAsAlreadyAligned: subscriber execution updated');
     } catch (e) {
       debugPrint('[RebalanceReview] markAsAlreadyAligned updateSubscriberExecution error: $e');
-    }
-
-    try {
-      await AqApiService.instance.addToStatusCheckQueue(
-        email: widget.email,
-        modelName: widget.portfolio.modelName,
-        advisor: advisor,
-        broker: broker,
-      );
-    } catch (e) {
-      debugPrint('[RebalanceReview] markAsAlreadyAligned addToStatusCheckQueue error: $e');
     }
   }
 
@@ -575,7 +576,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             return null;
           }
 
-          // "Low Allowed Balance" error — investment amount too low
+          // "Low Allowed Balance" — only block if subscription amount is genuinely
+          // not set. If server says "less than required minimum" it means market
+          // value dropped below subscription amount — this is NOT a user error,
+          // just let it fall through to "already aligned" (0 trades).
+          // Only match genuine "low allowed balance" where user needs to act.
           if (serverMessage.toLowerCase().contains('low allowed balance')) {
             _lowAllowedBalance = true;
             _serverErrorMessage = serverMessage;
@@ -585,6 +590,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             }
             debugPrint('[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)');
             return null;
+          }
+          // "less than required minimum" = market value dropped below subscription
+          // amount. Not a user-actionable error — treat as aligned (0 trades).
+          if (serverMessage.toLowerCase().contains('less than required minimum')) {
+            debugPrint('[RebalanceReview] Portfolio value dropped below subscription — treating as aligned');
+            // Fall through to empty buy/sell → _computeRebalanceActions handles as aligned
           }
         }
 
@@ -1150,7 +1161,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Fyers: is_authorized_for_sell
         canSell = effectiveBroker.isAuthorizedForSell;
       } else {
-        // Other brokers (AliceBlue, IIFL, ICICI, Upstox, Kotak, HDFC, Motilal, Groww):
+        // Other brokers (AliceBlue, Axis, ICICI, Upstox, Kotak, HDFC, Motilal, Groww):
         // is_authorized_for_sell
         canSell = effectiveBroker.isAuthorizedForSell;
       }
@@ -1922,58 +1933,61 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Matching prod UpdateRebalanceModal.js simplified UI from commit e5e972b.
   Widget _lowAllowedBalanceCard() {
     final fmt = NumberFormat('#,##,###');
+    final shortfall = (_requiredMinimumAmount != null && _portfolioCurrentValue != null)
+        ? _requiredMinimumAmount! - _portfolioCurrentValue!
+        : null;
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.red.shade50,
+        color: Colors.orange.shade50,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.red.shade200),
+        border: Border.all(color: Colors.orange.shade200),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.account_balance_wallet_outlined, size: 22, color: Colors.red.shade700),
+              Icon(Icons.trending_down, size: 22, color: Colors.orange.shade800),
               const SizedBox(width: 10),
               Expanded(
-                child: Text("Investment Amount Too Low",
+                child: Text("Portfolio Value Below Target",
                     style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: Colors.red.shade900)),
+                        color: Colors.orange.shade900)),
               ),
             ],
           ),
           const SizedBox(height: 12),
           Text(
-            "Your investment amount is lower than the minimum required to "
-            "allocate to all stocks in this portfolio.",
-            style: TextStyle(fontSize: 13, color: Colors.red.shade800, height: 1.5),
+            "Your portfolio's current market value has dropped below your subscription amount. "
+            "Top up your investment to cover the shortfall, or the system can't calculate new stock quantities.",
+            style: TextStyle(fontSize: 13, color: Colors.orange.shade800, height: 1.5),
           ),
-          if (_minInvestmentValue != null && _minInvestmentValue! > 0) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text("Minimum Required Amount",
-                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
-                  Text("\u20B9${fmt.format(_minInvestmentValue!.round())}",
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.red.shade700)),
-                ],
-              ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
             ),
-          ],
+            child: Column(
+              children: [
+                if (_portfolioCurrentValue != null)
+                  _infoRow("Current Portfolio Value", "\u20B9${fmt.format(_portfolioCurrentValue!.round())}", Colors.grey.shade700),
+                if (_requiredMinimumAmount != null) ...[
+                  const SizedBox(height: 6),
+                  _infoRow("Subscription Amount", "\u20B9${fmt.format(_requiredMinimumAmount!.round())}", Colors.grey.shade700),
+                ],
+                if (shortfall != null && shortfall > 0) ...[
+                  const Divider(height: 16),
+                  _infoRow("Shortfall", "\u20B9${fmt.format(shortfall.round())}", Colors.orange.shade800),
+                ],
+              ],
+            ),
+          ),
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
@@ -2000,7 +2014,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                 });
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red.shade700,
+                backgroundColor: Colors.orange.shade700,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 elevation: 0,
@@ -2011,6 +2025,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _infoRow(String label, String value, Color valueColor) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+        Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: valueColor)),
+      ],
     );
   }
 

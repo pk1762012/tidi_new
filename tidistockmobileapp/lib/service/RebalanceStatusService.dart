@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'ApiService.dart';
 import 'AqApiService.dart';
 import 'CacheService.dart';
 
@@ -120,6 +121,44 @@ class PendingRebalance {
 class RebalanceStatusService {
   RebalanceStatusService._();
 
+  /// Fetch subscribed strategies via tidi_Front_back (which resolves all emails
+  /// including aqEmail from subscription records), falling back to direct AQ API.
+  /// This fixes the email mismatch issue where the user's login email differs
+  /// from the email used for AQ subscriptions.
+  static Future<List<dynamic>> _fetchSubscriptions(String email) async {
+    // Primary: tidi_Front_back API (resolves email internally from JWT)
+    try {
+      final tidiResp = await ApiService().getUserModelPortfolioSubscriptions();
+      if (tidiResp.statusCode >= 200 && tidiResp.statusCode < 300) {
+        final body = json.decode(tidiResp.body);
+        final List<dynamic> strategies = body is List
+            ? body
+            : (body is Map
+                ? (body['subscriptions'] ?? body['subscribedPortfolios'] ?? body['data'] ?? [])
+                : []);
+        if (strategies.isNotEmpty) {
+          debugPrint('[RebalanceStatusService] Got ${strategies.length} subscriptions via tidi backend');
+          return strategies;
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceStatusService] tidi backend error (will fallback): $e');
+    }
+
+    // Fallback: direct AQ API with provided email
+    CacheService.instance.invalidate('aq/model-portfolio/subscribed:$email');
+    final response = await AqApiService.instance.getSubscribedStrategies(email);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final body = json.decode(response.body);
+      final List<dynamic> strategies = body is List
+          ? body
+          : (body['subscribedPortfolios'] ?? body['data'] ?? []);
+      debugPrint('[RebalanceStatusService] Got ${strategies.length} subscriptions via AQ fallback');
+      return strategies;
+    }
+    return [];
+  }
+
   /// Fetch all pending rebalances for a user's subscribed strategies.
   ///
   /// Returns an empty list if the user has no subscriptions or no
@@ -131,17 +170,8 @@ class RebalanceStatusService {
     if (email.isEmpty) return [];
 
     try {
-      final response = await AqApiService.instance.getSubscribedStrategies(email);
-      debugPrint('[RebalanceStatusService] response: ${response.statusCode}');
-
-      if (response.statusCode < 200 || response.statusCode >= 300) return [];
-
-      final body = json.decode(response.body);
-      final List<dynamic> subscriptions = body is List
-          ? body
-          : (body['subscribedPortfolios'] ?? body['data'] ?? []);
-
-      debugPrint('[RebalanceStatusService] subscriptions count: ${subscriptions.length}');
+      final subscriptions = await _fetchSubscriptions(email);
+      if (subscriptions.isEmpty) return [];
 
       final pending = <PendingRebalance>[];
 
@@ -250,15 +280,8 @@ class RebalanceStatusService {
     if (email.isEmpty) return {};
 
     try {
-      final response = await AqApiService.instance.getSubscribedStrategies(email);
-      debugPrint('[RebalanceStatusService] fetchAll response: ${response.statusCode}');
-
-      if (response.statusCode < 200 || response.statusCode >= 300) return {};
-
-      final body = json.decode(response.body);
-      final List<dynamic> subscriptions = body is List
-          ? body
-          : (body['subscribedPortfolios'] ?? body['data'] ?? []);
+      final subscriptions = await _fetchSubscriptions(email);
+      if (subscriptions.isEmpty) return {};
 
       final statuses = <String, PortfolioRebalanceStatus>{};
 

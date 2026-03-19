@@ -254,26 +254,28 @@ class ModelPortfolio {
     // Handle lastUpdated: Plans API uses 'updated_at', model_portfolio uses 'last_updated'
     final lastUpdatedRaw = json['last_updated'] ?? json['updated_at'];
 
-    // Parse pricing tiers from Plans API - try multiple field names
+    // Parse pricing tiers from Plans API - try multiple field names.
+    // For planType "recurring"/"combined": pricing is in the `pricing` map.
+    // For planType "onetime": pricing is in the `onetimeOptions` array.
     var pricing = _parsePricing(json['pricing']);
     if (pricing.isEmpty) pricing = _parsePricing(json['price']);
     if (pricing.isEmpty) pricing = _parsePricing(json['cost']);
     if (pricing.isEmpty) pricing = _parsePricing(json['subscriptionCost']);
-    if (pricing.isEmpty) pricing = _parsePricing(json['subscription_amount']);
-    if (pricing.isEmpty) pricing = _parsePricing(json['amount']);
-    if (pricing.isEmpty) pricing = _parsePricing(json['plan_pricing']);
-    if (pricing.isEmpty) pricing = _parsePricing(json['fees']);
 
+    // Onetime plans: parse from onetimeOptions array
+    // Structure: [{ "amount": 3000, "duration": 180, "label": "HalfYearly", "gst": true }, ...]
     if (pricing.isEmpty) {
-      // Log all keys so we can identify the correct pricing field from the backend
-      final name = json['model_name'] ?? json['name'] ?? '?';
-      debugPrint('[ModelPortfolio] WARNING: no pricing found for "$name". '
-          'API keys: ${json.keys.toList()}');
-      // Log any field that looks like it could contain pricing
-      for (final key in json.keys) {
-        final val = json[key];
-        if (val is num && val > 0 && val < 1000000) {
-          debugPrint('[ModelPortfolio]   potential pricing field: $key = $val');
+      final onetimeOptions = json['onetimeOptions'];
+      if (onetimeOptions is List && onetimeOptions.isNotEmpty) {
+        for (final opt in onetimeOptions) {
+          if (opt is Map) {
+            final amount = opt['amount'];
+            final label = (opt['label'] ?? opt['duration']?.toString() ?? 'onetime').toString().toLowerCase();
+            final parsed = amount is num ? amount.toInt() : int.tryParse(amount?.toString() ?? '');
+            if (parsed != null && parsed > 0) {
+              pricing[label] = parsed;
+            }
+          }
         }
       }
     }
@@ -336,7 +338,10 @@ class ModelPortfolio {
       'monthly': '/mo',
       'quarterly': '/qtr',
       'half_yearly': '/6mo',
+      'half-yearly': '/6mo',
+      'halfyearly': '/6mo',
       'yearly': '/yr',
+      'onetime': '',
     };
     final sorted = pricing.entries.toList()
       ..sort((a, b) => a.value.compareTo(b.value));

@@ -6,6 +6,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/io.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
+import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/DataRepository.dart';
 import 'MarketIndexBar.dart';
 
@@ -21,8 +22,10 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
   double nifty = 0.0;
   double bankNifty = 0.0;
+  double sensex = 0.0;
   double niftyChange = 0.0;
   double bankNiftyChange = 0.0;
+  double sensexChange = 0.0;
 
   Map<String, Map<String, double>> otherIndices = {};
   final String token = dotenv.env['MARKET_DATA_PASSWORD'] ?? '';
@@ -152,6 +155,66 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         }
       } catch (e) {
         print("Primary index/quote failed: $e");
+      }
+
+      // Fetch Sensex — try live index/quote first, fall back to CCXT historical
+      if (sensex == 0) {
+        bool gotSensex = false;
+
+        // Try live quote endpoint (same as Nifty/BankNifty)
+        for (final sensexSymbol in ['SENSEX', 'BSE SENSEX', 'S&P BSE SENSEX']) {
+          if (gotSensex) break;
+          try {
+            final sensexResp = await apiService.getMarketQuote(sensexSymbol)
+                .timeout(const Duration(seconds: 6));
+            if (sensexResp.statusCode == 200) {
+              final body = await DataRepository.parseJsonMap(sensexResp.body);
+              final data = body['data'] ?? body;
+              final cmp = (data['cmp'] ?? data['last'] ?? data['ltp'] ?? 0).toDouble();
+              final prevClose = (data['prev_close'] ?? data['previousClose'] ?? cmp).toDouble();
+              print("[MarketData HTTP] Sensex quote ($sensexSymbol): cmp=$cmp prev_close=$prevClose raw_data=$data");
+              if (cmp > 0) {
+                sensex = double.parse(cmp.toStringAsFixed(2));
+                sensexChange = double.parse((cmp - prevClose).toStringAsFixed(2));
+                gotSensex = true;
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Fallback: CCXT data-fetcher (^BSESN) for historical data
+        if (!gotSensex) {
+          try {
+            final today = DateTime.now();
+            final yesterday = today.subtract(const Duration(days: 1));
+            final fmt = (DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+            final sensexResp = await AqApiService.instance.getIndexData(
+              symbol: '^BSESN',
+              startDate: fmt(yesterday),
+              endDate: fmt(today),
+            ).timeout(const Duration(seconds: 8));
+            if (sensexResp.statusCode == 200) {
+              final body = json.decode(sensexResp.body);
+              final dataList = body['data'];
+              if (dataList is List && dataList.isNotEmpty) {
+                final latest = dataList.last;
+                final close = (latest['Close'] ?? 0).toDouble();
+                double prevClose;
+                if (dataList.length >= 2) {
+                  prevClose = (dataList[dataList.length - 2]['Close'] ?? close).toDouble();
+                } else {
+                  prevClose = (latest['Open'] ?? close).toDouble();
+                }
+                if (close > 0) {
+                  sensex = double.parse(close.toStringAsFixed(2));
+                  sensexChange = double.parse((close - prevClose).toStringAsFixed(2));
+                }
+              }
+            }
+          } catch (e) {
+            print("Sensex CCXT fetch failed: $e");
+          }
+        }
       }
 
       // Fallback: use pre_market_summary + option-chain PCR in parallel
@@ -298,6 +361,8 @@ class MarketDataWidgetState extends State<MarketDataWidget>
               double tempNiftyChange = niftyChange;
               double tempBankNifty = bankNifty;
               double tempBankNiftyChange = bankNiftyChange;
+              double tempSensex = sensex;
+              double tempSensexChange = sensexChange;
 
               Map<String, Map<String, double>> tempOther = {};
 
@@ -311,12 +376,27 @@ class MarketDataWidgetState extends State<MarketDataWidget>
                     : cmp;
                 final change = cmp - prevClose;
 
-                if (instrument.toUpperCase() == "NIFTY_50") {
-                  tempNifty = cmp;
-                  tempNiftyChange = change;
-                } else if (instrument.toUpperCase() == "NIFTY_BANK") {
-                  tempBankNifty = cmp;
-                  tempBankNiftyChange = change;
+                final upper = instrument.toUpperCase();
+                if (upper == "SENSEX" || upper == "BSE_SENSEX") {
+                  print("[MarketData WS] Sensex raw: instrument=$instrument cmp=${item['cmp']} prev_close=${item['prev_close']} computed_change=$change");
+                }
+                if (upper == "NIFTY_50" || upper == "NIFTY") {
+                  // Prefer NIFTY_50 over NIFTY (more precise)
+                  if (upper == "NIFTY_50" || tempNifty == 0) {
+                    tempNifty = cmp;
+                    tempNiftyChange = change;
+                  }
+                } else if (upper == "NIFTY_BANK" || upper == "BANKNIFTY") {
+                  if (upper == "NIFTY_BANK" || tempBankNifty == 0) {
+                    tempBankNifty = cmp;
+                    tempBankNiftyChange = change;
+                  }
+                } else if (upper == "SENSEX" || upper == "BSE_SENSEX") {
+                  tempSensex = cmp;
+                  tempSensexChange = change;
+                } else if (upper == "NIFTY_FIN_SERVICE") {
+                  // Known index — put in otherIndices for the sheet
+                  tempOther[instrument] = {"cmp": cmp, "change": change};
                 } else {
                   tempOther[instrument] = {
                     "cmp": cmp,
@@ -331,6 +411,8 @@ class MarketDataWidgetState extends State<MarketDataWidget>
               niftyChange = tempNiftyChange;
               bankNifty = tempBankNifty;
               bankNiftyChange = tempBankNiftyChange;
+              sensex = tempSensex;
+              sensexChange = tempSensexChange;
               otherIndices = tempOther;
               _isLoading = false;
               _hasError = false;
@@ -402,12 +484,20 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
   @override
   Widget build(BuildContext context) {
+    // Merge Sensex into otherIndices so it appears in the "Other Indices" sheet
+    final allOtherIndices = <String, Map<String, double>>{
+      if (sensex > 0) 'SENSEX': {'cmp': sensex, 'change': sensexChange},
+      ...otherIndices,
+    };
+
     return MarketIndexBar(
       nifty: nifty,
       niftyChange: niftyChange,
       bankNifty: bankNifty,
       bankNiftyChange: bankNiftyChange,
-      otherIndices: otherIndices,
+      sensex: sensex,
+      sensexChange: sensexChange,
+      otherIndices: allOtherIndices,
       isLoading: _isLoading,
       hasError: _hasError,
       onRetry: retryConnection,

@@ -846,8 +846,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final fmt = NumberFormat('#,##,###');
 
     final perf = portfolio.performanceData;
-    final cagrStr = perf?.cagr != null ? '${perf!.cagr!.toStringAsFixed(1)}%' : 'N/A';
-    final sharpeStr = perf?.sharpeRatio != null ? perf!.sharpeRatio!.toStringAsFixed(2) : 'N/A';
+    final cagrOk = perf?.cagr != null && perf!.cagr! > -100 && !perf.cagr!.isNaN;
+    final sharpeOk = perf?.sharpeRatio != null && perf!.sharpeRatio!.abs() <= 6 && !perf.sharpeRatio!.isNaN;
+    final cagrStr = cagrOk ? '${perf!.cagr!.toStringAsFixed(1)}%' : 'N/A';
+    final sharpeStr = sharpeOk ? perf!.sharpeRatio!.toStringAsFixed(2) : 'N/A';
 
     return SizedBox(
       height: 110,
@@ -1513,6 +1515,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final volVal = perf?.volatility;
     final volLabel = portfolio.volatilityLabel;
 
+    // Validate: treat garbage values as N/A
+    final cagrOk = cagrVal != null && cagrVal > -100 && !cagrVal.isNaN;
+    final sharpeOk = sharpeVal != null && sharpeVal.abs() <= 6 && !sharpeVal.isNaN;
+
     // Determine volatility display and color
     String volDisplay;
     List<Color> volColors;
@@ -1536,7 +1542,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         Expanded(
           child: _gradientMetricCard(
             "CAGR",
-            cagrVal != null ? "${cagrVal.toStringAsFixed(1)}%" : "N/A",
+            cagrOk ? "${cagrVal!.toStringAsFixed(1)}%" : "N/A",
             Icons.timeline,
             [Colors.purple.shade400, Colors.purple.shade700],
           ),
@@ -1545,11 +1551,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         Expanded(
           child: _gradientMetricCard(
             "Sharpe",
-            sharpeVal != null ? sharpeVal.toStringAsFixed(2) : "N/A",
+            sharpeOk ? sharpeVal!.toStringAsFixed(2) : "N/A",
             Icons.analytics,
-            sharpeVal != null && sharpeVal >= 1.0
+            sharpeOk && sharpeVal! >= 1.0
                 ? [Colors.green.shade400, Colors.green.shade700]
-                : sharpeVal != null && sharpeVal >= 0.5
+                : sharpeOk && sharpeVal! >= 0.5
                     ? [Colors.orange.shade300, Colors.orange.shade600]
                     : [Colors.red.shade300, Colors.red.shade600],
           ),

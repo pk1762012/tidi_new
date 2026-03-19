@@ -729,7 +729,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     );
   }
 
-  /// Info screen for brokers with manual EDIS (IIFL, ICICI, Upstox, Kotak, HDFC, AliceBlue)
+  /// Info screen for brokers with manual EDIS (Axis, ICICI, Upstox, Kotak, HDFC, AliceBlue)
   Widget _buildManualAuthContent() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

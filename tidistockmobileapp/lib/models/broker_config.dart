@@ -340,13 +340,13 @@ class BrokerRegistry {
           'Validation: Mobile must be 10 digits. M-PIN and TOTP must be 6 digits each.',
     ),
 
-    // ── IIFL Securities ─────────────────────────────────────────────────
-    // OAuth via IIFL Markets login — uses company appkey, no user credentials.
-    // Matches RGX connectBroker.js IIFL flow.
+    // ── Axis Securities ────────────────────────────────────────────────
+    // SSO-based OAuth: POST axis/login-url → browser redirect → ssoId callback.
+    // Matches prod AxisConnection.js + connectBroker.js Axis SSO flow.
     BrokerConfig(
-      name: 'IIFL Securities',
-      key: 'iifl',
-      logoAsset: 'assets/images/brokers/iifl.png',
+      name: 'Axis Securities',
+      key: 'axis',
+      logoAsset: 'assets/images/brokers/axis.png',
       authType: BrokerAuthType.oauth,
       fields: [],
       instructionSteps: [],

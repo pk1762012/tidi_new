@@ -27,5 +27,5 @@ class AppConfig {
   /// When true the update sheet cannot be dismissed (mandatory update).
 
   /// When false the user can tap "Maybe Later" to skip.
-  static const bool forceUpdate = false;
+  static const bool forceUpdate = true;
 }

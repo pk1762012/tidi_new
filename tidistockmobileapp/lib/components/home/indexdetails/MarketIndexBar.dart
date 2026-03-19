@@ -8,6 +8,8 @@ class MarketIndexBar extends StatefulWidget {
   final double niftyChange;
   final double bankNifty;
   final double bankNiftyChange;
+  final double sensex;
+  final double sensexChange;
   final Map<String, Map<String, double>> otherIndices;
   final bool isLoading;
   final bool hasError;
@@ -19,6 +21,8 @@ class MarketIndexBar extends StatefulWidget {
     required this.niftyChange,
     required this.bankNifty,
     required this.bankNiftyChange,
+    this.sensex = 0,
+    this.sensexChange = 0,
     required this.otherIndices,
     this.isLoading = false,
     this.hasError = false,
@@ -48,7 +52,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
   @override
   void didUpdateWidget(covariant MarketIndexBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.nifty != widget.nifty || oldWidget.bankNifty != widget.bankNifty) {
+    if (oldWidget.nifty != widget.nifty || oldWidget.bankNifty != widget.bankNifty || oldWidget.sensex != widget.sensex) {
       if (!_controller.isAnimating) {
         _controller.forward().then((_) {
           if (mounted) _controller.reverse();
@@ -69,12 +73,12 @@ class _MarketIndexBarState extends State<MarketIndexBar>
     return Colors.grey;
   }
 
-  void _openTradingView(String symbol) {
+  void _openTradingView(String symbol, {String exchange = 'NSE'}) {
     HapticFeedback.selectionClick();
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => StockChartPage(symbol: symbol),
+        builder: (_) => StockChartPage(symbol: symbol, exchange: exchange),
       ),
     );
   }
@@ -365,7 +369,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
           ),
         ),
 
-        SizedBox(height: 10),
+        const SizedBox(height: 10),
         // ================= Other Indices Trigger =================
         if (widget.otherIndices.isNotEmpty)
           GestureDetector(
@@ -474,7 +478,8 @@ class _MarketIndexBarState extends State<MarketIndexBar>
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () => _openTradingView(symbol),
+        onTap: () => _openTradingView(symbol,
+            exchange: symbol.toUpperCase().contains('SENSEX') ? 'BSE' : 'NSE'),
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

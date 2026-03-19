@@ -1191,12 +1191,27 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     }
 
     HapticFeedback.mediumImpact();
+
+    // Use the same full flow as _rebalanceActionRow:
+    // Step 1: Show preference sheet
+    final prefFlag = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _rebalancePrefSheet(ctx),
+    );
+    if (prefFlag == null || !mounted) return;
+
+    // Step 2: Navigate to current holdings → review
+    final broker = rebalance['broker'] ?? 'DummyBroker';
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => RebalanceReviewPage(
+        builder: (_) => CurrentHoldingsPreviewPage(
           portfolio: portfolio,
           email: userEmail!,
+          rebalanceFlag: prefFlag,
+          userBroker: broker,
         ),
       ),
     );
@@ -1636,19 +1651,26 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                       if (portfolio.performanceData != null) ...[
                         Row(
                           children: [
-                            if (portfolio.performanceData!.cagr != null)
-                              _statChip(Icons.trending_up, "CAGR",
-                                  "${portfolio.performanceData!.cagr!.toStringAsFixed(1)}%",
-                                  portfolio.performanceData!.cagr! >= 0 ? Colors.green : Colors.red),
+                            if (portfolio.performanceData!.cagr != null) ...[
+                              if (portfolio.performanceData!.cagr! <= -100 || portfolio.performanceData!.cagr!.isNaN)
+                                _statChip(Icons.trending_up, "CAGR", "N/A", Colors.grey)
+                              else
+                                _statChip(Icons.trending_up, "CAGR",
+                                    "${portfolio.performanceData!.cagr!.toStringAsFixed(1)}%",
+                                    portfolio.performanceData!.cagr! >= 0 ? Colors.green : Colors.red),
+                            ],
                             if (portfolio.performanceData!.sharpeRatio != null) ...[
                               const SizedBox(width: 8),
-                              _statChip(Icons.speed, "Sharpe",
-                                  portfolio.performanceData!.sharpeRatio!.toStringAsFixed(2),
-                                  portfolio.performanceData!.sharpeRatio! >= 1
-                                      ? Colors.green
-                                      : portfolio.performanceData!.sharpeRatio! >= 0.5
-                                          ? Colors.orange
-                                          : Colors.red),
+                              if (portfolio.performanceData!.sharpeRatio!.abs() > 6 || portfolio.performanceData!.sharpeRatio!.isNaN)
+                                _statChip(Icons.speed, "Sharpe", "N/A", Colors.grey)
+                              else
+                                _statChip(Icons.speed, "Sharpe",
+                                    portfolio.performanceData!.sharpeRatio!.toStringAsFixed(2),
+                                    portfolio.performanceData!.sharpeRatio! >= 1
+                                        ? Colors.green
+                                        : portfolio.performanceData!.sharpeRatio! >= 0.5
+                                            ? Colors.orange
+                                            : Colors.red),
                             ],
                             if (portfolio.volatilityLabel != null) ...[
                               const SizedBox(width: 8),

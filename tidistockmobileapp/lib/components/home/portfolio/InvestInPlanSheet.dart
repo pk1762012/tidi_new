@@ -149,6 +149,15 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
   String? _subscribeError;
   late RazorpayService _razorpayService;
 
+  // Coupon
+  final _couponController = TextEditingController();
+  bool _couponLoading = false;
+  bool _couponApplied = false;
+  String? _couponMessage;
+  bool _couponIsError = false;
+  int _discountAmount = 0;
+  bool _couponEnabled = false;
+
   // Animation
   late AnimationController _progressAnimController;
   late Animation<double> _progressAnim;
@@ -221,6 +230,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
 
     _loadUserData();
     _loadTrialStatus();
+    _loadCouponFlag();
   }
 
   Future<void> _loadTrialStatus() async {
@@ -229,6 +239,16 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
       setState(() {
         _isTrialActive = status.isTrial;
       });
+    }
+  }
+
+  Future<void> _loadCouponFlag() async {
+    final flag = await _storage.read(key: 'COUPON_ENABLED');
+    debugPrint('[InvestInPlanSheet] COUPON_ENABLED flag from storage: "$flag"');
+    if (mounted) {
+      // Default to true so coupon field is always available;
+      // set to 'false' in DB configs to explicitly disable
+      setState(() => _couponEnabled = flag != 'false');
     }
   }
 
@@ -248,6 +268,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     _cityController.dispose();
     _countryController.dispose();
     _postalCodeController.dispose();
+    _couponController.dispose();
     _progressAnimController.dispose();
     for (final c in _expandControllers.values) {
       c.dispose();
@@ -544,6 +565,70 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     }
   }
 
+  /// The effective amount after coupon discount.
+  int get _payableAmount => (_selectedAmount - _discountAmount).clamp(0, _selectedAmount);
+
+  Future<void> _applyCoupon() async {
+    final code = _couponController.text.trim();
+    if (code.isEmpty || _selectedTier == null) return;
+
+    setState(() {
+      _couponLoading = true;
+      _couponMessage = null;
+      _couponIsError = false;
+    });
+
+    try {
+      final result = await AqApiService.instance.validateCoupon(
+        couponCode: code,
+        planId: widget.portfolio.id,
+        amount: _selectedAmount,
+      );
+
+      if (!mounted) return;
+
+      if (result['success'] == true) {
+        final data = result['data'] as Map<String, dynamic>? ?? {};
+        final discounted = data['discountedAmount'];
+        final discount = _selectedAmount - ((discounted is num) ? discounted.toInt() : _selectedAmount);
+        setState(() {
+          _couponApplied = true;
+          _discountAmount = discount > 0 ? discount : 0;
+          _couponMessage = 'Coupon applied! You save \u20B9${NumberFormat('#,##,###').format(_discountAmount)}';
+          _couponIsError = false;
+          _couponLoading = false;
+        });
+      } else {
+        setState(() {
+          _couponApplied = false;
+          _discountAmount = 0;
+          _couponMessage = result['message'] as String? ?? 'Invalid coupon code';
+          _couponIsError = true;
+          _couponLoading = false;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _couponApplied = false;
+        _discountAmount = 0;
+        _couponMessage = 'Could not validate coupon. Please try again.';
+        _couponIsError = true;
+        _couponLoading = false;
+      });
+    }
+  }
+
+  void _resetCoupon() {
+    setState(() {
+      _couponController.clear();
+      _couponApplied = false;
+      _couponMessage = null;
+      _couponIsError = false;
+      _discountAmount = 0;
+    });
+  }
+
   Future<void> _handlePay() async {
     if (_loading || _selectedTier == null) return;
     setState(() => _loading = true);
@@ -575,7 +660,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
       planName: widget.portfolio.modelName,
       strategyId: widget.portfolio.strategyId ?? widget.portfolio.id,
       pricingTier: _selectedTier!,
-      amount: _selectedAmount,
+      amount: _payableAmount,
     );
 
     if (!opened && mounted) {
@@ -1913,7 +1998,12 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
               final amount = entry.value;
               final isSelected = _selectedTier == tier;
               return GestureDetector(
-                onTap: _loading ? null : () => setState(() => _selectedTier = tier),
+                onTap: _loading ? null : () {
+                  if (_selectedTier != tier) {
+                    _resetCoupon();
+                  }
+                  setState(() => _selectedTier = tier);
+                },
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   margin: const EdgeInsets.only(bottom: 10),
@@ -1961,6 +2051,145 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
                 ),
               );
             }),
+          ],
+          // Coupon code section
+          if (_couponEnabled && !_isFree && _selectedTier != null) ...[
+            const SizedBox(height: 16),
+            const Text('Have a coupon code?', style: TextStyle(
+              fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF374151))),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _couponController,
+                    enabled: !_couponApplied && !_couponLoading,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: InputDecoration(
+                      hintText: 'Enter coupon code',
+                      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+                      prefixIcon: Icon(Icons.local_offer_outlined, color: Colors.grey.shade400, size: 20),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF2E7D32), width: 1.5),
+                      ),
+                      disabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.grey.shade200),
+                      ),
+                      filled: _couponApplied,
+                      fillColor: _couponApplied ? Colors.grey.shade100 : null,
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  height: 46,
+                  child: _couponApplied
+                      ? OutlinedButton(
+                          onPressed: _resetCoupon,
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: Colors.red.shade300),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                          ),
+                          child: Text('Remove', style: TextStyle(
+                            color: Colors.red.shade600, fontSize: 14, fontWeight: FontWeight.w600)),
+                        )
+                      : ElevatedButton(
+                          onPressed: _couponLoading || _couponController.text.trim().isEmpty
+                              ? null
+                              : _applyCoupon,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2E7D32),
+                            disabledBackgroundColor: Colors.grey.shade300,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            elevation: 0,
+                          ),
+                          child: _couponLoading
+                              ? const SizedBox(
+                                  width: 18, height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : const Text('Apply', style: TextStyle(
+                                  color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                        ),
+                ),
+              ],
+            ),
+            if (_couponMessage != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    _couponIsError ? Icons.error_outline : Icons.check_circle_outline,
+                    size: 16,
+                    color: _couponIsError ? Colors.red.shade600 : const Color(0xFF2E7D32),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _couponMessage!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: _couponIsError ? Colors.red.shade600 : const Color(0xFF2E7D32),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (_couponApplied && _discountAmount > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2E7D32).withOpacity(0.06),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF2E7D32).withOpacity(0.3)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Original price', style: TextStyle(
+                      fontSize: 13, color: Colors.grey.shade600)),
+                    Text('\u20B9${formatter.format(_selectedAmount)}', style: TextStyle(
+                      fontSize: 13, color: Colors.grey.shade600,
+                      decoration: TextDecoration.lineThrough)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2E7D32).withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF2E7D32)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('You pay', style: TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
+                    Text('\u20B9${formatter.format(_payableAmount)}', style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
+                  ],
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 16),
           // Consent checkbox
@@ -2023,7 +2252,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
                       _isFree
                           ? 'Subscribe for Free'
                           : _selectedTier != null
-                              ? 'Pay \u20B9${formatter.format(_selectedAmount)}'
+                              ? 'Pay \u20B9${formatter.format(_payableAmount)}'
                               : 'Select a plan',
                       style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),

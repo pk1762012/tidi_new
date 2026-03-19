@@ -638,21 +638,25 @@ class AqApiService {
     );
   }
 
-  // ── IIFL Securities (OAuth) ──────────────────────────────────────
-  /// POST ccxt/iifl/login/client — exchanges auth_token for sessionToken.
-  /// Matches RGX connectBroker.js IIFL flow.
-  Future<http.Response> exchangeIiflToken({
-    required String authToken,
-    required String clientCode,
-  }) async {
+  // ── Axis Securities (SSO OAuth) ─────────────────────────────────
+  /// POST ccxt/axis/login-url — gets SSO redirect URL.
+  /// Matches prod AxisConnection.js.
+  Future<http.Response> axisGetLoginUrl({required String redirectUrl}) async {
     return http.post(
-      Uri.parse('${ccxtUrl}iifl/login/client'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'auth_token': authToken,
-        'client_code': clientCode,
-      }),
-    );
+      Uri.parse('${ccxtUrl}axis/login-url'),
+      headers: _headers(),
+      body: jsonEncode({'redirectUrl': redirectUrl}),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// POST ccxt/axis/callback — exchanges ssoId for auth tokens.
+  /// Matches prod connectBroker.js Axis SSO callback.
+  Future<http.Response> axisCallback({required String ssoId}) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}axis/callback'),
+      headers: _headers(),
+      body: jsonEncode({'ssoId': ssoId}),
+    ).timeout(const Duration(seconds: 15));
   }
 
   // ── Groww OAuth ───────────────────────────────────────────────────
@@ -1663,8 +1667,8 @@ class AqApiService {
     Map<String, dynamic> body = {'accessToken': jwtToken, 'userEmail': userEmail};
 
     switch (broker) {
-      case 'IIFL Securities':
-        url = '${ccxtUrl}iifl/all-holdings';
+      case 'Axis Securities':
+        url = '${ccxtUrl}axis/all-holdings';
         break;
       case 'ICICI Direct':
         url = '${ccxtUrl}icici/all-holdings';
@@ -1913,6 +1917,31 @@ class AqApiService {
   }
 
   /// Convert pricing tier name to duration in days
+  // ---------------------------------------------------------------------------
+  // Coupon Validation
+  // ---------------------------------------------------------------------------
+
+  /// Validate a coupon code against the AQ backend.
+  /// Returns the decoded JSON response body (includes discountType, discountValue,
+  /// discountedAmount on success, or message on error).
+  Future<Map<String, dynamic>> validateCoupon({
+    required String couponCode,
+    required String planId,
+    required int amount,
+  }) async {
+    final uri = Uri.parse('${baseUrl}api/offers/coupon-check').replace(
+      queryParameters: {
+        'couponCode': couponCode,
+        'planId': planId,
+        'amount': amount.toString(),
+      },
+    );
+    final response = await http
+        .get(uri, headers: _headers())
+        .timeout(const Duration(seconds: 10));
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   static int _tierToDays(String tier) {
     switch (tier.toLowerCase()) {
       case 'monthly':

@@ -471,7 +471,15 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
       onTap: () async {
         HapticFeedback.mediumImpact();
         if (_userEmail == null) return;
-        if (status != null && status.cardState == RebalanceCardState.pendingVerification) {
+        if (status != null && status.cardState == RebalanceCardState.executed) {
+          // Already aligned → go to detail page, not rebalance flow
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ModelPortfolioDetailPage(portfolio: portfolio),
+            ),
+          );
+        } else if (status != null && status.cardState == RebalanceCardState.pendingVerification) {
           await Navigator.push(
             context,
             MaterialPageRoute(
@@ -484,7 +492,7 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
             ),
           );
         } else {
-          // All other states → rebalance flow
+          // Pending/partial/failed → rebalance flow
           await Navigator.push(
             context,
             MaterialPageRoute(

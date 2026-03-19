@@ -48,8 +48,9 @@ class OrderExecutionService {
     'aliceblue': 'AliceBlue',
     'alice blue': 'AliceBlue',
     'kotak': 'Kotak',
-    'iifl': 'IIFL Securities',
-    'iifl securities': 'IIFL Securities',
+    'axis': 'Axis Securities',
+    'axis securities': 'Axis Securities',
+    'axis direct': 'Axis Securities',
     'dummybroker': 'DummyBroker',
   };
 

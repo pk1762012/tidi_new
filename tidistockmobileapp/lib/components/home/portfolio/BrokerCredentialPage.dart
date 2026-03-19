@@ -144,7 +144,7 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
         case 'aliceblue':
           await _connectAliceBlue(uid, values);
           break;
-        // Groww and IIFL are OAuth — handled by BrokerAuthPage, not this page.
+        // Groww and Axis are OAuth — handled by BrokerAuthPage, not this page.
         default:
           // Fallback: use email-based multi-broker connect
           await _fallbackConnect(values);

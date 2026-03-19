@@ -16,7 +16,7 @@ import 'ReviewBrokerRecordsSheet.dart';
 /// Broker-specific flows:
 ///   - Zerodha:       CCXT POST /zerodha/login-url → Kite login → exchange token
 ///   - Angel One:     SmartAPI publisher-login URL → callback with auth_token
-///   - IIFL:          markets.iiflcapital.com login → callback auth_token → ccxt exchange
+///   - Axis:          CCXT POST /axis/login-url → SSO redirect → ssoId → axis/callback
 ///   - Groww:         CCXT GET /groww/login/oauth → OAuth redirect → callback with access_token
 ///   - Others:        aq_backend POST /api/{broker}/update-key → OAuth → callback
 class BrokerAuthPage extends StatefulWidget {
@@ -43,7 +43,7 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
   bool get _isZerodha => _brokerLower == 'zerodha';
   bool get _isAngelOne => _brokerLower == 'angel one' || _brokerLower == 'angelone';
   bool get _isGroww => _brokerLower == 'groww';
-  bool get _isIifl => _brokerLower == 'iifl securities' || _brokerLower == 'iifl';
+  bool get _isAxis => _brokerLower == 'axis securities' || _brokerLower == 'axis';
   bool get _isAliceBlue => _brokerLower == 'aliceblue';
 
   @override
@@ -60,8 +60,8 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
         loginUrl = await _getZerodhaLoginUrl();
       } else if (_isAngelOne) {
         loginUrl = _getAngelOneLoginUrl();
-      } else if (_isIifl) {
-        loginUrl = _getIiflLoginUrl();
+      } else if (_isAxis) {
+        loginUrl = await _getAxisLoginUrl();
       } else if (_isAliceBlue) {
         loginUrl = _getAliceBlueLoginUrl();
       } else if (_isGroww) {
@@ -131,14 +131,18 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     return 'https://smartapi.angelbroking.com/publisher-login?api_key=$apiKey&state=$nonce';
   }
 
-  /// IIFL Securities: client-side URL with company appkey.
-  /// Matches RGX connectBroker.js IIFL flow:
-  ///   https://markets.iiflcapital.com/?v=1&appkey={appkey}&redirect_url={redirect}
-  String _getIiflLoginUrl() {
-    const appKey = 'nHjYctmzvrHrYWA';
-    // Use configurable redirect URL matching RGX (strip https://)
-    final redirectUrl = AqApiService.instance.brokerRedirectUrl.replaceFirst('https://', '');
-    return 'https://markets.iiflcapital.com/?v=1&appkey=$appKey&redirect_url=$redirectUrl';
+  /// Axis Securities: SSO login via CCXT POST /axis/login-url.
+  /// Matches prod AxisConnection.js: gets redirect URL from server.
+  Future<String?> _getAxisLoginUrl() async {
+    final redirectUrl = AqApiService.instance.brokerRedirectUrl;
+    final response = await AqApiService.instance.axisGetLoginUrl(redirectUrl: redirectUrl);
+    debugPrint('[BrokerAuth:Axis] login-url status=${response.statusCode}');
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      return data['data']?['redirectURL'] ?? data['data']?['loginUrl'] ?? data['loginUrl'];
+    }
+    debugPrint('[BrokerAuth:Axis] FAILED: ${response.statusCode} ${response.body}');
+    return null;
   }
 
   /// AliceBlue: OAuth redirect to ant.aliceblueonline.com with appcode.
@@ -302,13 +306,11 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     try {
       final uri = Uri.parse(callbackUrl);
 
-      // IIFL returns auth_token + clientid from markets.iiflcapital.com
-      if (_isIifl) {
-        final authToken = uri.queryParameters['auth_token'];
-        final clientId = uri.queryParameters['clientid'] ??
-            uri.queryParameters['client_id'];
-        if (authToken != null) {
-          await _handleIiflCallback(authToken, clientId ?? '');
+      // Axis Securities returns ssoId from SSO redirect
+      if (_isAxis) {
+        final ssoId = uri.queryParameters['ssoId'] ?? uri.queryParameters['spSsoId'];
+        if (ssoId != null) {
+          await _handleAxisCallback(ssoId);
           return;
         }
       }
@@ -507,34 +509,46 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     await _onConnectionSuccess();
   }
 
-  /// IIFL: exchange auth_token via ccxt/iifl/login/client → save sessionToken.
-  /// Matches RGX connectBroker.js IIFL flow.
-  Future<void> _handleIiflCallback(String authToken, String clientId) async {
-    debugPrint('[BrokerAuth:IIFL] exchanging auth_token (clientId=$clientId)...');
+  /// Axis Securities: exchange ssoId via CCXT POST /axis/callback → save tokens.
+  /// Matches prod connectBroker.js Axis SSO callback flow.
+  Future<void> _handleAxisCallback(String ssoId) async {
+    debugPrint('[BrokerAuth:Axis] exchanging ssoId...');
 
-    final tokenResp = await AqApiService.instance.exchangeIiflToken(
-      authToken: authToken,
-      clientCode: clientId,
-    );
+    final callbackResp = await AqApiService.instance.axisCallback(ssoId: ssoId);
+    debugPrint('[BrokerAuth:Axis] axis/callback status=${callbackResp.statusCode}');
 
-    debugPrint('[BrokerAuth:IIFL] iifl/login/client status=${tokenResp.statusCode}');
+    if (callbackResp.statusCode == 200) {
+      final data = jsonDecode(callbackResp.body);
+      final respData = data['data'] ?? data;
 
-    if (tokenResp.statusCode == 200) {
-      final tokenData = jsonDecode(tokenResp.body);
-      final sessionToken = tokenData['sessionToken'] ??
-          tokenData['session_token'] ??
-          tokenData['jwtToken'] ??
-          authToken;
+      final authToken = respData['authToken'] is Map
+          ? respData['authToken']['token']
+          : respData['authToken']?.toString();
+      final refreshToken = respData['refreshToken'] is Map
+          ? respData['refreshToken']['token']
+          : (respData['refreshToken']?.toString() ?? '');
+      final subAccountId = respData['accounts']?[0]?['subAccountId'] ??
+          respData['metadata']?['accounts']?[0]?['subAccountId'] ??
+          '';
+
+      if (authToken == null || authToken.isEmpty || subAccountId.isEmpty) {
+        setState(() {
+          _status = 'error';
+          _errorMessage = 'Missing credentials from Axis SSO response.';
+        });
+        return;
+      }
 
       // Save via ObjectId-based connect
       final uid = await AqApiService.instance.getUserObjectId(widget.email);
       if (uid != null) {
         await AqApiService.instance.connectCredentialBroker(
           uid: uid,
-          userBroker: 'IIFL Securities',
+          userBroker: 'Axis Securities',
           credentials: {
-            'jwtToken': sessionToken,
-            'clientCode': clientId,
+            'jwtToken': authToken,
+            'clientCode': subAccountId,
+            'secretKey': refreshToken,
           },
         );
       }
@@ -542,20 +556,21 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
       // Also save via email-based connect as fallback
       await AqApiService.instance.connectBrokerByEmail(
         email: widget.email,
-        broker: 'IIFL Securities',
+        broker: 'Axis Securities',
         brokerData: {
-          'jwtToken': sessionToken,
-          'clientCode': clientId,
+          'jwtToken': authToken,
+          'clientCode': subAccountId,
+          'secretKey': refreshToken,
           'status': 'connected',
         },
       );
 
       await _onConnectionSuccess();
     } else {
-      debugPrint('[BrokerAuth:IIFL] token exchange failed: ${tokenResp.body}');
+      debugPrint('[BrokerAuth:Axis] callback failed: ${callbackResp.body}');
       setState(() {
         _status = 'error';
-        _errorMessage = 'IIFL authentication failed. Please try again.';
+        _errorMessage = 'Axis Securities authentication failed. Please try again.';
       });
     }
   }

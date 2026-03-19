@@ -145,10 +145,19 @@ class _InvestmentModalState extends State<InvestmentModal>
       return;
     }
 
+    // In modify mode, skip allocation preview — just validate amount
+    if (_isModifyMode) {
+      setState(() {
+        errorMessage = null;
+        allocations = [];
+      });
+      return;
+    }
+
     final stocks = widget.portfolio.stocks;
     if (stocks.isEmpty) {
       setState(() {
-        errorMessage = "No stocks in this portfolio.";
+        errorMessage = null; // Not an error — stocks may not be loaded for subscribed portfolios
         allocations = [];
       });
       return;
@@ -249,13 +258,15 @@ class _InvestmentModalState extends State<InvestmentModal>
     );
   }
 
+  bool get _isModifyMode => _currentInvestment != null && _currentInvestment! > 0;
+
   @override
   Widget build(BuildContext context) {
     return CustomScaffold(
       allowBackNavigation: true,
       displayActions: false,
       imageUrl: null,
-      menu: "Invest",
+      menu: _isModifyMode ? "Modify Investment" : "Invest",
       child: Column(
         children: [
           Expanded(
@@ -270,111 +281,207 @@ class _InvestmentModalState extends State<InvestmentModal>
                   style: TextStyle(fontSize: 14, color: Colors.grey.shade600)),
                 const SizedBox(height: 16),
 
-                // Current investment display (matching prod ModifyInvestmentModal.js)
                 if (_loadingCurrentAmount)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Center(child: SizedBox(width: 20, height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2))),
                   )
-                else if (_currentInvestment != null && _currentInvestment! > 0) ...[
+                else if (_isModifyMode) ...[
+                  // ── Modify Investment Mode (matching prod ModifyInvestmentModal.js) ──
                   Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.green.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.green.shade200),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4)),
+                      ],
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Current Investment",
-                          style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
-                        Text("\u20B9${_currencyFormat.format(_currentInvestment!.round())}",
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.green.shade800)),
+                        // Current investment
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.green.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.green.shade200),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text("Current Investment",
+                                style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+                              Text("\u20B9${_currencyFormat.format(_currentInvestment!.round())}",
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.green.shade800)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Explanation text (matching prod)
+                        Text(
+                          _investMode == 'topup'
+                              ? "Enter the additional amount you'd like to invest on top of your existing ₹${_currencyFormat.format(_currentInvestment!.round())}."
+                              : "Enter the total amount you want allocated to this portfolio (replaces existing amount).",
+                          style: TextStyle(fontSize: 13, color: Colors.grey.shade600, height: 1.4),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Top-up vs Full Amount toggle
+                        Row(
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => setState(() { _investMode = 'topup'; _calculateAllocation(); }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: _investMode == 'topup' ? Colors.blue.shade600 : Colors.grey.shade100,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text("Top Up",
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 14, fontWeight: FontWeight.w600,
+                                      color: _investMode == 'topup' ? Colors.white : Colors.grey.shade700)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => setState(() { _investMode = 'full'; _calculateAllocation(); }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: _investMode == 'full' ? Colors.blue.shade600 : Colors.grey.shade100,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text("Full Amount",
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 14, fontWeight: FontWeight.w600,
+                                      color: _investMode == 'full' ? Colors.white : Colors.grey.shade700)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Amount input
+                        TextField(
+                          controller: _amountController,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                          decoration: InputDecoration(
+                            prefixText: "\u20B9 ",
+                            prefixStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                            hintText: _investMode == 'topup' ? "Enter top-up amount" : "Enter total amount",
+                            hintStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: Colors.grey.shade400),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Quick amount buttons
+                        Row(
+                          children: [25000, 50000, 100000, 500000]
+                              .map((amt) => Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                                  child: OutlinedButton(
+                                    onPressed: () => _amountController.text = amt.toString(),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(vertical: 6),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    child: Text("${amt >= 100000 ? '${amt ~/ 100000}L' : '${amt ~/ 1000}K'}",
+                                      style: const TextStyle(fontSize: 12)),
+                                  ),
+                                ),
+                              ))
+                              .toList(),
+                        ),
+
+                        // Total after top-up
+                        if (_investMode == 'topup' && _amountController.text.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.blue.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text("Total after Top-up",
+                                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
+                                Text("\u20B9${_currencyFormat.format(_effectiveTotal.round())}",
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.blue.shade800)),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  // Top-up vs Full Amount toggle (matching prod)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() { _investMode = 'topup'; _calculateAllocation(); }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _investMode == 'topup' ? Colors.blue.shade600 : Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text("Top Up",
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 14, fontWeight: FontWeight.w600,
-                                color: _investMode == 'topup' ? Colors.white : Colors.grey.shade700)),
-                          ),
-                        ),
+                  if (errorMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.error_outline, size: 16, color: Colors.red.shade400),
+                          const SizedBox(width: 6),
+                          Expanded(child: Text(errorMessage!,
+                            style: TextStyle(fontSize: 13, color: Colors.red.shade400))),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() { _investMode = 'full'; _calculateAllocation(); }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _investMode == 'full' ? Colors.blue.shade600 : Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text("Full Amount",
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 14, fontWeight: FontWeight.w600,
-                                color: _investMode == 'full' ? Colors.white : Colors.grey.shade700)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
                   const SizedBox(height: 14),
-                ],
-
-                // Amount input
-                _amountInput(),
-                // Total after top-up display
-                if (_investMode == 'topup' && _currentInvestment != null && _currentInvestment! > 0 &&
-                    _amountController.text.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  // Min/Max info
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Colors.blue.shade50,
+                      color: Colors.grey.shade50,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text("Total after Top-up",
-                          style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
-                        Text("\u20B9${_currencyFormat.format(_effectiveTotal.round())}",
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.blue.shade800)),
+                        Icon(Icons.info_outline, size: 16, color: Colors.grey.shade500),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            "Min investment: \u20B9${_currencyFormat.format(widget.portfolio.minInvestment)}",
+                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                ],
-                if (errorMessage != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(errorMessage!,
-                      style: TextStyle(fontSize: 13, color: Colors.red.shade400)),
-                  ),
-                const SizedBox(height: 20),
+                ] else ...[
+                  // ── New Subscriber Mode (original flow) ──
+                  _amountInput(),
+                  if (errorMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(errorMessage!,
+                        style: TextStyle(fontSize: 13, color: Colors.red.shade400)),
+                    ),
+                  const SizedBox(height: 20),
 
-                // Allocation preview
-                if (allocations.isNotEmpty) ...[
-                  _allocationSummary(),
-                  const SizedBox(height: 16),
-                  _allocationTable(),
+                  // Allocation preview
+                  if (allocations.isNotEmpty) ...[
+                    _allocationSummary(),
+                    const SizedBox(height: 16),
+                    _allocationTable(),
+                  ],
                 ],
               ],
             ),
@@ -520,7 +627,79 @@ class _InvestmentModalState extends State<InvestmentModal>
     );
   }
 
+  /// Save updated subscription amount (modify mode) and pop back.
+  /// Matching prod ModifyInvestmentModal.js handleRebalanceConfirm.
+  Future<void> _confirmModifyAllocation() async {
+    final investmentAmount = _effectiveTotal;
+    if (investmentAmount < widget.portfolio.minInvestment) return;
+
+    try {
+      final modelId = widget.portfolio.rebalanceHistory.isNotEmpty
+          ? widget.portfolio.rebalanceHistory.last.modelId
+          : widget.portfolio.id;
+      await AqApiService.instance.insertUserDoc(
+        email: widget.email,
+        model: widget.portfolio.modelName,
+        advisor: widget.portfolio.advisor,
+        broker: widget.brokerName ?? 'DummyBroker',
+        modelId: modelId,
+        subscriptionAmountRaw: [
+          {
+            'amount': investmentAmount,
+            'dateTime': DateTime.now().toUtc().toIso8601String(),
+          },
+        ],
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Investment updated to \u20B9${_currencyFormat.format(investmentAmount.round())}"),
+          backgroundColor: Colors.green.shade700,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Failed to update: $e"), backgroundColor: Colors.red.shade700),
+      );
+    }
+  }
+
   Widget _bottomCta() {
+    if (_isModifyMode) {
+      // Modify mode: simple "Confirm Allocation" button
+      final entered = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+      final total = _effectiveTotal;
+      final isValid = entered > 0 && total >= widget.portfolio.minInvestment;
+      return Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, -4))],
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton(
+              onPressed: isValid ? _confirmModifyAllocation : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue.shade700,
+                disabledBackgroundColor: Colors.grey.shade300,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                elevation: 0,
+              ),
+              child: const Text("Confirm Allocation",
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // New subscriber mode: "Review & Invest"
     final hasValid = allocations.any((a) => a.estimatedQty > 0);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),

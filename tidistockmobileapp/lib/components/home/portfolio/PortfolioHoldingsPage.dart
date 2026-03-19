@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_holding.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/DataRepository.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
@@ -58,12 +59,16 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
         }
       }
 
-      // Fetch subscription data
+      // Fetch subscription data — invalidate cache first for fresh data
+      final broker = selectedBroker == 'ALL' ? null : selectedBroker;
+      CacheService.instance.invalidateByPrefix('aq/subscription-raw:${widget.email}:${widget.portfolio.modelName}');
       final response = await AqApiService.instance.getSubscriptionRawAmount(
         email: widget.email,
         modelName: widget.portfolio.modelName,
-        userBroker: selectedBroker == 'ALL' ? null : selectedBroker,
+        userBroker: broker,
       );
+
+      debugPrint('[Holdings] getSubscriptionRawAmount status=${response.statusCode} body=${response.body.length > 200 ? response.body.substring(0, 200) : response.body}');
 
       if (response.statusCode == 200 && mounted) {
         final data = await DataRepository.parseJsonMap(response.body);
@@ -71,10 +76,13 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
 
         if (subData != null) {
           _parseHoldings(subData);
+        } else {
+          debugPrint('[Holdings] subData is null');
         }
       }
       if (mounted) setState(() => loading = false);
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[Holdings] _fetchHoldings error: $e');
       if (mounted) setState(() => loading = false);
     }
   }
