@@ -57,22 +57,27 @@ class RebalanceHistoryPage extends StatelessWidget {
     Color statusColor;
     IconData statusIcon;
 
-    if (exec?.isExecuted == true) {
+    if (exec == null) {
+      // Execution under a different email — show date, not misleading status
+      statusLabel = dateStr;
+      statusColor = Colors.grey;
+      statusIcon = Icons.calendar_today;
+    } else if (exec.isExecuted) {
       statusLabel = "Executed";
       statusColor = Colors.green;
       statusIcon = Icons.check_circle;
-    } else if (exec?.status.toLowerCase() == 'partial') {
+    } else if (exec.status.toLowerCase() == 'partial') {
       statusLabel = "Partial";
       statusColor = Colors.orange;
       statusIcon = Icons.warning_rounded;
-    } else if (exec?.isPending == true) {
+    } else if (exec.isPending) {
       statusLabel = "Pending";
       statusColor = Colors.orange;
       statusIcon = Icons.hourglass_empty;
     } else {
-      statusLabel = exec?.status ?? "Unknown";
+      statusLabel = exec.status.isNotEmpty ? exec.status : dateStr;
       statusColor = Colors.grey;
-      statusIcon = Icons.help_outline;
+      statusIcon = Icons.info_outline;
     }
 
     return Container(

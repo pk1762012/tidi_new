@@ -344,6 +344,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         final subData = data['data'];
         if (subData != null) {
           _parseHoldings(subData);
+          // Always fetch live LTP for P&L — order_results only has entry price
+          if (_holdings.isNotEmpty) {
+            await _fetchLiveLtpBatch();
+          }
         }
       }
       if (mounted) setState(() => _loadingHoldings = false);
@@ -367,7 +371,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       if (latest is List) {
         stockList = latest;
       } else if (latest is Map) {
-        stockList = latest['stocks'] ?? latest['holdings'] ?? [];
+        stockList = latest['order_results'] ?? latest['stocks'] ?? latest['holdings'] ?? [];
       }
       for (final stock in stockList) {
         if (stock is Map<String, dynamic>) {
@@ -413,6 +417,107 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       _totalInvested = invested;
       _totalCurrent = current;
     });
+  }
+
+  /// Fetch live LTP for all holdings in one batch via fetchMarketDataLtp.
+  Future<void> _fetchLiveLtpBatch() async {
+    if (_holdings.isEmpty) return;
+    try {
+      final orders = _holdings
+          .where((h) => h.symbol.isNotEmpty && !h.symbol.contains('CASH'))
+          .map((h) => {'symbol': h.symbol, 'exchange': h.exchange ?? 'NSE'})
+          .toList();
+      if (orders.isEmpty) return;
+
+      final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
+      debugPrint('[DetailPage] LTP batch: ${ltpMap.length} prices');
+      if (ltpMap.isEmpty || !mounted) return;
+
+      double invested = 0, current = 0;
+      for (int i = 0; i < _holdings.length; i++) {
+        final h = _holdings[i];
+        final ltp = ltpMap[h.symbol];
+        if (ltp != null && ltp > 0) {
+          final pnl = (ltp - h.avgPrice) * h.quantity;
+          final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+          _holdings[i] = PortfolioHolding(
+            symbol: h.symbol, quantity: h.quantity, avgPrice: h.avgPrice,
+            ltp: ltp, pnl: pnl, pnlPercent: pnlPct,
+            allocationPercent: h.allocationPercent, exchange: h.exchange,
+          );
+        }
+        invested += _holdings[i].investedValue;
+        current += _holdings[i].currentValue;
+      }
+      if (mounted) {
+        setState(() {
+          _totalInvested = invested;
+          _totalCurrent = current;
+        });
+      }
+    } catch (e) {
+      debugPrint('[DetailPage] _fetchLiveLtpBatch error: $e');
+    }
+  }
+
+  Future<void> _fetchLivePricesForHoldings() async {
+    final api = ApiService();
+    final futures = <Future>[];
+
+    for (int i = 0; i < _holdings.length; i++) {
+      final h = _holdings[i];
+      // Strip -EQ suffix for quote lookup, then try with it
+      final baseSymbol = h.symbol.replaceAll('-EQ', '');
+      futures.add(_fetchLtpForHolding(api, i, baseSymbol, h.symbol));
+    }
+
+    await Future.wait(futures);
+
+    // Recompute totals from updated holdings
+    if (mounted) {
+      double invested = 0, current = 0;
+      for (final h in _holdings) {
+        invested += h.investedValue;
+        current += h.currentValue;
+      }
+      setState(() {
+        _totalInvested = invested;
+        _totalCurrent = current;
+      });
+    }
+  }
+
+  Future<void> _fetchLtpForHolding(
+      ApiService api, int index, String baseSymbol, String fullSymbol) async {
+    for (final sym in [fullSymbol, baseSymbol]) {
+      try {
+        final resp = await api.getMarketQuote(sym);
+        if (resp.statusCode == 200) {
+          final body = jsonDecode(resp.body);
+          final data = body['data'] ?? body;
+          final ltp =
+              (data['cmp'] ?? data['last'] ?? data['ltp'] ?? 0).toDouble();
+          if (ltp > 0 && index < _holdings.length) {
+            final h = _holdings[index];
+            final pnl = (ltp - h.avgPrice) * h.quantity;
+            final pnlPct =
+                h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+            _holdings[index] = PortfolioHolding(
+              symbol: h.symbol,
+              quantity: h.quantity,
+              avgPrice: h.avgPrice,
+              ltp: ltp,
+              pnl: pnl,
+              pnlPercent: pnlPct,
+              allocationPercent: h.allocationPercent,
+              exchange: h.exchange,
+            );
+            if (mounted) setState(() {});
+            return;
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   void _checkPendingRebalance() async {
@@ -512,9 +617,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Future<void> _fetchIndexData() async {
     if (_performancePoints.isEmpty) return;
-    final startDate = _performancePoints.first['date']?.toString();
-    final endDate = _performancePoints.last['date']?.toString();
-    if (startDate == null || endDate == null) return;
+    // Extract just the date part (YYYY-MM-DD) — strip T10:00:00 etc.
+    final rawStart = _performancePoints.first['date']?.toString() ?? '';
+    final rawEnd = _performancePoints.last['date']?.toString() ?? '';
+    final startDate = rawStart.contains('T') ? rawStart.split('T')[0] : rawStart;
+    final endDate = rawEnd.contains('T') ? rawEnd.split('T')[0] : rawEnd;
+    if (startDate.isEmpty || endDate.isEmpty) return;
+
+    debugPrint('[DetailPage] _fetchIndexData: startDate=$startDate, endDate=$endDate');
 
     final results = <String, List<Map<String, dynamic>>>{};
     await Future.wait(
@@ -525,11 +635,19 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             startDate: startDate,
             endDate: endDate,
           );
+          debugPrint('[DetailPage] _fetchIndexData ${entry.key} status=${response.statusCode}');
           if (response.statusCode == 200) {
             final body = await DataRepository.parseJsonMap(response.body);
             final data = body['data'] ?? body;
             if (data is List && data.isNotEmpty) {
-              results[entry.key] = List<Map<String, dynamic>>.from(data);
+              // Normalize keys: Close → close, so _normalizeToBase100 finds them
+              final normalized = data.map((d) => <String, dynamic>{
+                'date': d['Date'] ?? d['date'] ?? '',
+                'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+              }).toList();
+              results[entry.key] = normalized;
+              debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points');
             }
           }
         } catch (e) {
@@ -2496,7 +2614,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                         children: [
                           Text(stock.symbol,
                             style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
-                          Text("${stock.weight.toStringAsFixed(1)}%",
+                          Text("${stock.weight.toStringAsFixed(2)}%",
                             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
                                 color: Colors.grey.shade700)),
                         ],

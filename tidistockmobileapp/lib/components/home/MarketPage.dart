@@ -11,7 +11,7 @@ import 'market/IpoListingPage.dart';
 import 'market/PreMarketDialog.dart';
 import 'market/StockAnalysisScreen.dart';
 import 'market/calculators/FinancialCalculatorsPage.dart';
-import 'market/OptionPulsePage.dart';
+import 'market/BestEtfPage.dart';
 import 'market/StockScanner.dart';
 import 'news/NewsScreen.dart';
 import '../../widgets/PortfolioSummaryCard.dart';
@@ -521,7 +521,7 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
                                 {'title': 'Calculators', 'icon': Icons.calculate_outlined, 'color': Colors.teal, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FinancialCalculatorsPage()))},
                                 {'title': 'IPO', 'icon': Icons.new_label_outlined, 'color': Colors.pinkAccent, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const IpoListingPage()))},
                                 {'title': 'FII DII', 'icon': Icons.cast_for_education, 'color': Colors.greenAccent, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FiiDiiDataPage()))},
-                                {'title': 'Option Pulse', 'icon': Icons.monitor_heart_outlined, 'color': Colors.redAccent, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OptionPulsePage()))},
+                                {'title': 'Best ETFs', 'icon': Icons.pie_chart_outline, 'color': Colors.teal.shade700, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BestEtfPage()))},
                                 {'title': 'Stock Scanner', 'icon': Icons.radar, 'color': Colors.indigo, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => StockScanner(preloadedStocks: stockData)))},
                               ];
 

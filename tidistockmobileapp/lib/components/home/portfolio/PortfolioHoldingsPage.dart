@@ -81,6 +81,8 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
         }
       }
       if (mounted) setState(() => loading = false);
+      // Fetch live LTP for P&L after holdings are loaded
+      await _fetchLiveLtp();
     } catch (e) {
       debugPrint('[Holdings] _fetchHoldings error: $e');
       if (mounted) setState(() => loading = false);
@@ -129,18 +131,9 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       }
     }
 
-    // Calculate totals
-    double invested = 0;
-    double current = 0;
-    for (final h in parsed) {
-      invested += h.investedValue;
-      current += h.currentValue;
-    }
-
     setState(() {
       holdings = parsed;
-      totalInvested = invested;
-      totalCurrent = current;
+      _recalcTotals();
     });
   }
 
@@ -150,6 +143,68 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       setState(() {
         hasPendingRebalance = latest.hasPendingExecution(widget.email);
       });
+    }
+  }
+
+  void _recalcTotals() {
+    double inv = 0, cur = 0;
+    for (final h in holdings) {
+      inv += h.investedValue;
+      cur += h.currentValue;
+    }
+    totalInvested = inv;
+    totalCurrent = cur;
+  }
+
+  /// Fetch live LTP for all holdings to compute real P&L.
+  Future<void> _fetchLiveLtp() async {
+    if (holdings.isEmpty) return;
+    try {
+      // fetchMarketDataLtp expects 'symbol' key (mapped to tradingSymbol internally)
+      final orders = holdings
+          .where((h) => h.symbol.isNotEmpty && !h.symbol.contains('CASH'))
+          .map((h) => {
+                'symbol': h.symbol,
+                'exchange': h.exchange ?? 'NSE',
+              })
+          .toList();
+      if (orders.isEmpty) return;
+
+      debugPrint('[Holdings] Fetching LTP for ${orders.length} symbols');
+      final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
+      debugPrint('[Holdings] LTP fetched: ${ltpMap.length} prices (${ltpMap.entries.take(3).map((e) => '${e.key}=${e.value}').join(', ')})');
+      if (ltpMap.isEmpty || !mounted) return;
+
+      // Update holdings with live LTP
+      // Result map is keyed by tradingSymbol (e.g. "MOTHERSON-EQ")
+      final updated = <PortfolioHolding>[];
+      for (final h in holdings) {
+        final ltp = ltpMap[h.symbol];
+        if (ltp != null && ltp > 0) {
+          final pnl = (ltp - h.avgPrice) * h.quantity;
+          final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+          updated.add(PortfolioHolding(
+            symbol: h.symbol,
+            quantity: h.quantity,
+            avgPrice: h.avgPrice,
+            ltp: ltp,
+            pnl: pnl,
+            pnlPercent: pnlPct,
+            allocationPercent: h.allocationPercent,
+            exchange: h.exchange,
+          ));
+        } else {
+          updated.add(h);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          holdings = updated;
+          _recalcTotals();
+        });
+      }
+    } catch (e) {
+      debugPrint('[Holdings] _fetchLiveLtp error: $e');
     }
   }
 
@@ -211,13 +266,10 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
     if (history.isEmpty) return const SizedBox.shrink();
 
     final latest = history.last;
-    final exec = latest.getExecutionForUser(widget.email);
     final dateStr = latest.rebalanceDate != null
         ? DateFormat("dd MMM yyyy").format(latest.rebalanceDate!)
-        : "Unknown";
+        : "—";
     final stockCount = latest.adviceEntries.length;
-    final statusLabel = exec?.isExecuted == true ? "Executed" : (exec?.status ?? "Pending");
-    final statusColor = exec?.isExecuted == true ? Colors.green : Colors.orange;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -242,18 +294,8 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
             children: [
               Icon(Icons.history_rounded, size: 18, color: Colors.grey.shade600),
               const SizedBox(width: 8),
-              const Text("Last Rebalance",
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: statusColor.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(statusLabel,
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: statusColor)),
-              ),
+              Text("Last Rebalance — $dateStr",
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
             ],
           ),
           children: [
