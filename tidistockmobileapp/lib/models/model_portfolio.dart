@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'portfolio_stock.dart';
@@ -258,6 +259,24 @@ class ModelPortfolio {
     if (pricing.isEmpty) pricing = _parsePricing(json['price']);
     if (pricing.isEmpty) pricing = _parsePricing(json['cost']);
     if (pricing.isEmpty) pricing = _parsePricing(json['subscriptionCost']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['subscription_amount']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['amount']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['plan_pricing']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['fees']);
+
+    if (pricing.isEmpty) {
+      // Log all keys so we can identify the correct pricing field from the backend
+      final name = json['model_name'] ?? json['name'] ?? '?';
+      debugPrint('[ModelPortfolio] WARNING: no pricing found for "$name". '
+          'API keys: ${json.keys.toList()}');
+      // Log any field that looks like it could contain pricing
+      for (final key in json.keys) {
+        final val = json[key];
+        if (val is num && val > 0 && val < 1000000) {
+          debugPrint('[ModelPortfolio]   potential pricing field: $key = $val');
+        }
+      }
+    }
 
     // Parse performance data if available
     final perfRaw = json['performance_data'] ?? json['performanceData'];
@@ -369,19 +388,58 @@ class ModelPortfolio {
   }
 
   /// Parse pricing tiers from Plans API response.
+  /// Handles multiple formats:
+  ///   Map   → {"monthly": 999, "quarterly": 2499}
+  ///   num   → 999  (treated as one-time)
+  ///   String → "999" (treated as one-time)
+  ///   List  → [{"tier": "monthly", "amount": 999}, ...]
   static Map<String, int> _parsePricing(dynamic raw) {
-    if (raw == null || raw is! Map) return {};
-    final result = <String, int>{};
-    for (final e in raw.entries) {
-      if (e.value == null) continue;
-      final parsed = e.value is num
-          ? e.value.toInt()
-          : int.tryParse(e.value.toString());
-      if (parsed != null && parsed != 0) {
-        result[e.key.toString()] = parsed;
-      }
+    if (raw == null) return {};
+
+    // Plain number → single "onetime" tier
+    if (raw is num) {
+      final val = raw.toInt();
+      return val > 0 ? {'onetime': val} : {};
     }
-    return result;
+
+    // Numeric string → single "onetime" tier
+    if (raw is String) {
+      final val = int.tryParse(raw);
+      return (val != null && val > 0) ? {'onetime': val} : {};
+    }
+
+    // List of tier objects → [{"tier": "monthly", "amount": 999}]
+    if (raw is List) {
+      final result = <String, int>{};
+      for (final item in raw) {
+        if (item is Map) {
+          final tier = (item['tier'] ?? item['name'] ?? item['duration'] ?? 'onetime').toString();
+          final amount = item['amount'] ?? item['price'] ?? item['cost'];
+          final parsed = amount is num ? amount.toInt() : int.tryParse(amount.toString());
+          if (parsed != null && parsed > 0) {
+            result[tier] = parsed;
+          }
+        }
+      }
+      return result;
+    }
+
+    // Map → standard format {"monthly": 999}
+    if (raw is Map) {
+      final result = <String, int>{};
+      for (final e in raw.entries) {
+        if (e.value == null) continue;
+        final parsed = e.value is num
+            ? e.value.toInt()
+            : int.tryParse(e.value.toString());
+        if (parsed != null && parsed != 0) {
+          result[e.key.toString()] = parsed;
+        }
+      }
+      return result;
+    }
+
+    return {};
   }
 
   /// Safely parse a dynamic value (num or String) to int.
