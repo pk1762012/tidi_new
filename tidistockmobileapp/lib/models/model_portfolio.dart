@@ -70,9 +70,11 @@ class PerformanceData {
       totalReturn:    _toDouble(returns['total']       ?? json['total_return'] ?? json['totalReturn']),
       ytdReturn:      _toDouble(returns['ytd']         ?? json['ytd_return']   ?? json['ytdReturn']),
       oneYearReturn:  _toDouble(returns['1y']          ?? returns['1yrReturn'] ?? json['one_year_return'] ?? json['oneYearReturn']),
-      volatility:     _toDoublePct(risk['volatility']    ?? json['volatility']),
-      valueAtRisk:    _toDoublePct(risk['var']           ?? json['value_at_risk'] ?? json['valueAtRisk']),
-      cvar:           _toDoublePct(risk['cvar']          ?? json['cvar']),
+      // Backend (cagr_quantstats.py run_all_dict) already multiplies by 100
+      // so these are already in percentage — don't double-multiply
+      volatility:     _toDouble(risk['volatility']    ?? risk['volatilityAnnual'] ?? json['volatility']),
+      valueAtRisk:    _toDouble(risk['var']           ?? json['value_at_risk'] ?? json['valueAtRisk']),
+      cvar:           _toDouble(risk['cvar']          ?? json['cvar']),
       ulcerIndex:     _toDouble(risk['ulcer_index']    ?? json['ulcer_index']  ?? json['ulcerIndex']),
       maxDrawdown:    _toDouble(json['drawdown']       ?? json['max_drawdown'] ?? json['maxDrawdown']),
       avgDrawdown:    _toDouble(json['avg_drawdown']   ?? json['avgDrawdown']),
