@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
@@ -35,6 +36,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   StreamSubscription? _channelSubscription;
   bool _isConnected = false;
   bool _isConnecting = false;
+  int _reconnectAttempts = 0;
 
   bool _isLoading = true;
   bool _hasError = false;
@@ -46,6 +48,16 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
   // Fallback: periodic HTTP refresh when WebSocket is down
   Timer? _httpFallbackTimer;
+
+  static final _rand = Random();
+
+  /// Exponential backoff with jitter to prevent thundering herd.
+  /// Base 3s, doubles each attempt, capped at 60s, plus random 0-3s jitter.
+  Duration _reconnectDelay() {
+    final base = 3 * pow(2, _reconnectAttempts.clamp(0, 4)); // 3, 6, 12, 24, 48 → cap 48
+    final jitter = _rand.nextInt(3000); // 0–3 seconds random jitter
+    return Duration(milliseconds: (base * 1000).toInt() + jitter);
+  }
 
   @override
   void initState() {
@@ -99,6 +111,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     }
 
     if (state == AppLifecycleState.resumed) {
+      _reconnectAttempts = 0; // fresh start on resume
       _startUiUpdateTimer();
       _startHttpFallbackTimer();
       // Skip HTTP fetch on resume if we already have valid data (4.3)
@@ -291,6 +304,95 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         }
       }
 
+      // Last-resort fallback: CCXT data-fetcher for Nifty (^NSEI), BankNifty (^NSEBANK), Sensex (^BSESN)
+      if (tempNifty == 0.0 || tempBankNifty == 0.0 || sensex == 0.0) {
+        final today = DateTime.now();
+        final yesterday = today.subtract(const Duration(days: 1));
+        final fmt = (DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+        final ccxtFutures = <Future>[];
+        if (tempNifty == 0.0) {
+          ccxtFutures.add(AqApiService.instance.getIndexData(
+            symbol: '^NSEI',
+            startDate: fmt(yesterday),
+            endDate: fmt(today),
+          ).timeout(const Duration(seconds: 8)).then((resp) {
+            if (resp.statusCode == 200) {
+              final body = json.decode(resp.body);
+              final dataList = body['data'];
+              if (dataList is List && dataList.isNotEmpty) {
+                final latest = dataList.last;
+                final close = (latest['Close'] ?? 0).toDouble();
+                final prevClose = dataList.length >= 2
+                    ? (dataList[dataList.length - 2]['Close'] ?? close).toDouble()
+                    : (latest['Open'] ?? close).toDouble();
+                if (close > 0) {
+                  tempNifty = double.parse(close.toStringAsFixed(2));
+                  tempNiftyChange = double.parse((close - prevClose).toStringAsFixed(2));
+                  gotData = true;
+                  print("[MarketData CCXT] Nifty fallback: $tempNifty ($tempNiftyChange)");
+                }
+              }
+            }
+          }).catchError((e) => print("Nifty CCXT fetch failed: $e")));
+        }
+
+        if (tempBankNifty == 0.0) {
+          ccxtFutures.add(AqApiService.instance.getIndexData(
+            symbol: '^NSEBANK',
+            startDate: fmt(yesterday),
+            endDate: fmt(today),
+          ).timeout(const Duration(seconds: 8)).then((resp) {
+            if (resp.statusCode == 200) {
+              final body = json.decode(resp.body);
+              final dataList = body['data'];
+              if (dataList is List && dataList.isNotEmpty) {
+                final latest = dataList.last;
+                final close = (latest['Close'] ?? 0).toDouble();
+                final prevClose = dataList.length >= 2
+                    ? (dataList[dataList.length - 2]['Close'] ?? close).toDouble()
+                    : (latest['Open'] ?? close).toDouble();
+                if (close > 0) {
+                  tempBankNifty = double.parse(close.toStringAsFixed(2));
+                  tempBankNiftyChange = double.parse((close - prevClose).toStringAsFixed(2));
+                  gotData = true;
+                  print("[MarketData CCXT] BankNifty fallback: $tempBankNifty ($tempBankNiftyChange)");
+                }
+              }
+            }
+          }).catchError((e) => print("BankNifty CCXT fetch failed: $e")));
+        }
+
+        if (sensex == 0.0) {
+          ccxtFutures.add(AqApiService.instance.getIndexData(
+            symbol: '^BSESN',
+            startDate: fmt(yesterday),
+            endDate: fmt(today),
+          ).timeout(const Duration(seconds: 8)).then((resp) {
+            if (resp.statusCode == 200) {
+              final body = json.decode(resp.body);
+              final dataList = body['data'];
+              if (dataList is List && dataList.isNotEmpty) {
+                final latest = dataList.last;
+                final close = (latest['Close'] ?? 0).toDouble();
+                final prevClose = dataList.length >= 2
+                    ? (dataList[dataList.length - 2]['Close'] ?? close).toDouble()
+                    : (latest['Open'] ?? close).toDouble();
+                if (close > 0) {
+                  sensex = double.parse(close.toStringAsFixed(2));
+                  sensexChange = double.parse((close - prevClose).toStringAsFixed(2));
+                  print("[MarketData CCXT] Sensex last-resort fallback: $sensex ($sensexChange)");
+                }
+              }
+            }
+          }).catchError((e) => print("Sensex CCXT last-resort fetch failed: $e")));
+        }
+
+        if (ccxtFutures.isNotEmpty) {
+          await Future.wait(ccxtFutures);
+        }
+      }
+
       if (!mounted) return;
       final gotAnyData = gotData || tempNifty > 0.0 || tempBankNifty > 0.0;
       if (gotAnyData) _hasReceivedData = true;
@@ -347,6 +449,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
       _isConnected = true;
       _isConnecting = false;
+      _reconnectAttempts = 0; // reset backoff on successful connection
 
       channel = IOWebSocketChannel(ws);
 
@@ -426,16 +529,18 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         onDone: () {
           _isConnected = false;
           _isConnecting = false;
+          _reconnectAttempts++;
           if (!mounted) return;
-          Future.delayed(const Duration(seconds: 5), () {
+          Future.delayed(_reconnectDelay(), () {
             if (mounted) connectWebSocket();
           });
         },
         onError: (error) {
           _isConnected = false;
           _isConnecting = false;
+          _reconnectAttempts++;
           if (!mounted) return;
-          Future.delayed(const Duration(seconds: 5), () {
+          Future.delayed(_reconnectDelay(), () {
             if (mounted) connectWebSocket();
           });
         },
@@ -445,6 +550,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       print("WebSocket connection timed out");
       _isConnecting = false;
       _isConnected = false;
+      _reconnectAttempts++;
       if (!mounted) return;
       if (_isLoading && !_hasReceivedData) {
         setState(() {
@@ -452,13 +558,14 @@ class MarketDataWidgetState extends State<MarketDataWidget>
           _isLoading = false;
         });
       }
-      Future.delayed(const Duration(seconds: 5), () {
+      Future.delayed(_reconnectDelay(), () {
         if (mounted) connectWebSocket();
       });
     } catch (e) {
       print("Connection error: $e");
       _isConnecting = false;
       _isConnected = false;
+      _reconnectAttempts++;
       if (!mounted) return;
       if (_isLoading && !_hasReceivedData) {
         setState(() {
@@ -466,7 +573,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
           _isLoading = false;
         });
       }
-      Future.delayed(const Duration(seconds: 5), () {
+      Future.delayed(_reconnectDelay(), () {
         if (mounted) connectWebSocket();
       });
     }

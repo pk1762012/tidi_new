@@ -27,7 +27,21 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   void preloadNextScreen() async {
-    String? accessToken = await storage.read(key: 'access_token');
+    // Global safety net: never stay on splash longer than 18 seconds
+    Future.delayed(const Duration(seconds: 18), () {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        debugPrint('[Splash] Safety timeout — forcing navigation');
+        _navigateTo(WelcomeScreen());
+      }
+    });
+
+    String? accessToken;
+    try {
+      accessToken = await storage.read(key: 'access_token')
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint('[Splash] Secure storage read timed out: $e');
+    }
 
     // Fire update check concurrently with splash delay (runs in parallel)
     final updateCheck = UpdateCheckService.checkForUpdate();
@@ -36,10 +50,14 @@ class _SplashScreenState extends State<SplashScreen> {
       await Future.delayed(const Duration(seconds: 2));
       if (!mounted) return;
 
-      // Show update prompt if available (blocks until user taps)
-      final updateResult = await updateCheck;
-      if (updateResult.updateAvailable && mounted) {
-        await UpdatePromptSheet.showIfNeeded(context, updateResult);
+      // Show update prompt if available — timeout so we never hang
+      try {
+        final updateResult = await updateCheck.timeout(const Duration(seconds: 6));
+        if (updateResult.updateAvailable && mounted) {
+          await UpdatePromptSheet.showIfNeeded(context, updateResult);
+        }
+      } catch (_) {
+        debugPrint('[Splash] Update check timed out (no token path)');
       }
       if (!mounted) return;
 
@@ -55,10 +73,14 @@ class _SplashScreenState extends State<SplashScreen> {
     await splashDelay;
     if (!mounted) return;
 
-    // Show update prompt if available (blocks until user taps)
-    final updateResult = await updateCheck;
-    if (updateResult.updateAvailable && mounted) {
-      await UpdatePromptSheet.showIfNeeded(context, updateResult);
+    // Show update prompt if available — timeout so we never hang
+    try {
+      final updateResult = await updateCheck.timeout(const Duration(seconds: 6));
+      if (updateResult.updateAvailable && mounted) {
+        await UpdatePromptSheet.showIfNeeded(context, updateResult);
+      }
+    } catch (_) {
+      debugPrint('[Splash] Update check timed out');
     }
     if (!mounted) return;
 
@@ -90,7 +112,8 @@ class _SplashScreenState extends State<SplashScreen> {
   Future<dynamic> fetchUserData() async {
     try {
       ApiService apiService = ApiService();
-      final response = await apiService.getUserDetails();
+      final response = await apiService.getUserDetails()
+          .timeout(const Duration(seconds: 12));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body)['data'];
