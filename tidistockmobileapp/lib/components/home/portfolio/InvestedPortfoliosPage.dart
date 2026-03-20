@@ -9,6 +9,8 @@ import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
+import 'package:tidistockmobileapp/service/LivePriceService.dart';
+
 import 'InvestmentModal.dart';
 import 'ModelPortfolioDetailPage.dart';
 import 'PendingOrdersPage.dart';
@@ -190,6 +192,26 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               holdings: parsedHoldings,
             );
           });
+
+
+          // Fetch live prices if holdings lack LTP (all P&L = 0)
+          if (parsedHoldings.isNotEmpty &&
+              parsedHoldings.every((h) => (h['pnl'] as num?)?.abs() == 0)) {
+            final (liveInvested, liveCurrent) =
+                await LivePriceService.instance.updateHoldingsWithLivePrices(parsedHoldings);
+            if (mounted && liveInvested > 0) {
+              setState(() {
+                summaries[modelName] = _PortfolioSummary(
+                  investedValue: liveInvested,
+                  currentValue: liveCurrent,
+                  holdingsCount: holdingsCount,
+                  broker: subData['user_broker'] ?? '',
+                  hasFinancialData: true,
+                  holdings: parsedHoldings,
+                );
+              });
+            }
+          }
         }
       }
     } catch (e) {

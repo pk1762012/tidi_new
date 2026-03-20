@@ -1652,7 +1652,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                         Row(
                           children: [
                             if (portfolio.performanceData!.cagr != null) ...[
-                              if (portfolio.performanceData!.cagr! <= -100 || portfolio.performanceData!.cagr!.isNaN)
+                              if (portfolio.performanceData!.cagr! < -90 || portfolio.performanceData!.cagr!.isNaN)
                                 _statChip(Icons.trending_up, "CAGR", "N/A", Colors.grey)
                               else
                                 _statChip(Icons.trending_up, "CAGR",

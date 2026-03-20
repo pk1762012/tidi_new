@@ -14,6 +14,7 @@ import 'package:tidistockmobileapp/models/rebalance_entry.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/service/LivePriceService.dart';
 import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 import 'package:tidistockmobileapp/models/portfolio_holding.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
@@ -461,62 +462,31 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   Future<void> _fetchLivePricesForHoldings() async {
-    final api = ApiService();
-    final futures = <Future>[];
+    final symbols = _holdings.map((h) => h.symbol).where((s) => s.isNotEmpty).toList();
+    final ltps = await LivePriceService.instance.fetchLtps(symbols);
+    if (ltps.isEmpty || !mounted) return;
 
+    double invested = 0, current = 0;
     for (int i = 0; i < _holdings.length; i++) {
       final h = _holdings[i];
-      // Strip -EQ suffix for quote lookup, then try with it
-      final baseSymbol = h.symbol.replaceAll('-EQ', '');
-      futures.add(_fetchLtpForHolding(api, i, baseSymbol, h.symbol));
-    }
-
-    await Future.wait(futures);
-
-    // Recompute totals from updated holdings
-    if (mounted) {
-      double invested = 0, current = 0;
-      for (final h in _holdings) {
-        invested += h.investedValue;
-        current += h.currentValue;
+      final ltp = ltps[h.symbol] ?? ltps[h.symbol.replaceAll('-EQ', '')];
+      if (ltp != null && ltp > 0) {
+        final pnl = (ltp - h.avgPrice) * h.quantity;
+        final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+        _holdings[i] = PortfolioHolding(
+          symbol: h.symbol, quantity: h.quantity, avgPrice: h.avgPrice,
+          ltp: ltp, pnl: pnl, pnlPercent: pnlPct,
+          allocationPercent: h.allocationPercent, exchange: h.exchange,
+        );
       }
+      invested += _holdings[i].investedValue;
+      current += _holdings[i].currentValue;
+    }
+    if (mounted) {
       setState(() {
         _totalInvested = invested;
         _totalCurrent = current;
       });
-    }
-  }
-
-  Future<void> _fetchLtpForHolding(
-      ApiService api, int index, String baseSymbol, String fullSymbol) async {
-    for (final sym in [fullSymbol, baseSymbol]) {
-      try {
-        final resp = await api.getMarketQuote(sym);
-        if (resp.statusCode == 200) {
-          final body = jsonDecode(resp.body);
-          final data = body['data'] ?? body;
-          final ltp =
-              (data['cmp'] ?? data['last'] ?? data['ltp'] ?? 0).toDouble();
-          if (ltp > 0 && index < _holdings.length) {
-            final h = _holdings[index];
-            final pnl = (ltp - h.avgPrice) * h.quantity;
-            final pnlPct =
-                h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
-            _holdings[index] = PortfolioHolding(
-              symbol: h.symbol,
-              quantity: h.quantity,
-              avgPrice: h.avgPrice,
-              ltp: ltp,
-              pnl: pnl,
-              pnlPercent: pnlPct,
-              allocationPercent: h.allocationPercent,
-              exchange: h.exchange,
-            );
-            if (mounted) setState(() {});
-            return;
-          }
-        }
-      } catch (_) {}
     }
   }
 
@@ -620,9 +590,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     // Extract just the date part (YYYY-MM-DD) — strip T10:00:00 etc.
     final rawStart = _performancePoints.first['date']?.toString() ?? '';
     final rawEnd = _performancePoints.last['date']?.toString() ?? '';
-    final startDate = rawStart.contains('T') ? rawStart.split('T')[0] : rawStart;
+    var startDate = rawStart.contains('T') ? rawStart.split('T')[0] : rawStart;
     final endDate = rawEnd.contains('T') ? rawEnd.split('T')[0] : rawEnd;
     if (startDate.isEmpty || endDate.isEmpty) return;
+
+    // Ensure at least 30 days range so the index line has enough points
+    try {
+      final start = DateTime.parse(startDate);
+      final end = DateTime.parse(endDate);
+      if (end.difference(start).inDays < 30) {
+        startDate = end.subtract(const Duration(days: 30)).toIso8601String().split('T')[0];
+      }
+    } catch (_) {}
 
     debugPrint('[DetailPage] _fetchIndexData: startDate=$startDate, endDate=$endDate');
 
@@ -964,7 +943,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final fmt = NumberFormat('#,##,###');
 
     final perf = portfolio.performanceData;
-    final cagrOk = perf?.cagr != null && perf!.cagr! > -100 && !perf.cagr!.isNaN;
+    final cagrOk = perf?.cagr != null && perf!.cagr! >= -90 && !perf.cagr!.isNaN;
     final sharpeOk = perf?.sharpeRatio != null && perf!.sharpeRatio!.abs() <= 6 && !perf.sharpeRatio!.isNaN;
     final cagrStr = cagrOk ? '${perf!.cagr!.toStringAsFixed(1)}%' : 'N/A';
     final sharpeStr = sharpeOk ? perf!.sharpeRatio!.toStringAsFixed(2) : 'N/A';
@@ -1634,7 +1613,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final volLabel = portfolio.volatilityLabel;
 
     // Validate: treat garbage values as N/A
-    final cagrOk = cagrVal != null && cagrVal > -100 && !cagrVal.isNaN;
+    final cagrOk = cagrVal != null && cagrVal >= -90 && !cagrVal.isNaN;
     final sharpeOk = sharpeVal != null && sharpeVal.abs() <= 6 && !sharpeVal.isNaN;
 
     // Determine volatility display and color
@@ -2150,9 +2129,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     if (_performancePoints.isEmpty) return const SizedBox.shrink();
 
     final portfolioSpots = _normalizeToBase100(_performancePoints);
-    final indexSpots = _indexData.containsKey(_selectedIndex)
+    // Resample index to match portfolio x-axis length
+    final rawIndexSpots = _indexData.containsKey(_selectedIndex)
         ? _normalizeToBase100(_indexData[_selectedIndex]!)
         : <FlSpot>[];
+    final indexSpots = rawIndexSpots.length != portfolioSpots.length && rawIndexSpots.length >= 2
+        ? _resampleSpots(rawIndexSpots, portfolioSpots.length)
+        : rawIndexSpots;
 
     final allY = [...portfolioSpots.map((s) => s.y), ...indexSpots.map((s) => s.y)];
     final minY = allY.isEmpty ? 0.0 : allY.reduce((a, b) => a < b ? a : b);
@@ -2286,6 +2269,24 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
+  /// Linearly resample spots to a target count, aligning x-axes.
+  List<FlSpot> _resampleSpots(List<FlSpot> source, int targetCount) {
+    if (source.isEmpty || targetCount <= 0) return [];
+    if (source.length == 1) {
+      // Single point — extend as flat line across the target range
+      return List.generate(targetCount, (i) => FlSpot(i.toDouble(), source.first.y));
+    }
+    return List.generate(targetCount, (i) {
+      final t = i / (targetCount - 1); // 0.0 to 1.0
+      final srcIdx = t * (source.length - 1);
+      final lo = srcIdx.floor().clamp(0, source.length - 2);
+      final hi = lo + 1;
+      final frac = srcIdx - lo;
+      final y = source[lo].y + (source[hi].y - source[lo].y) * frac;
+      return FlSpot(i.toDouble(), y);
+    });
+  }
+
   List<FlSpot> _normalizeToBase100(List<Map<String, dynamic>> points) {
     if (points.isEmpty) return [];
     final firstValue = (points.first['value'] as num?)?.toDouble() ??
@@ -2345,6 +2346,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Widget? _metricItem(String label, double? value, {bool isPercent = false}) {
     if (value == null) return null;
+    // Treat garbage values as N/A
+    if (value.isNaN || value.isInfinite || value < -90 || value > 1000) {
+      return _metricItemRaw(label, "N/A", valueColor: Colors.grey.shade500);
+    }
     final display = isPercent
         ? "${value.toStringAsFixed(2)}%"
         : value.toStringAsFixed(2);
