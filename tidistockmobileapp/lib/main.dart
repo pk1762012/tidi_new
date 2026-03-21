@@ -16,7 +16,7 @@ final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ScreenProtectionService.instance.disableProtection();
-  await dotenv.load(fileName: kReleaseMode ? ".env.production" : ".env.test");
+  await dotenv.load(fileName: kReleaseMode ? ".env.prod" : ".env.test");
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
