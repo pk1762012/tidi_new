@@ -97,7 +97,7 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
 
                   _menuCard(
                     icon: Icons.pie_chart_rounded,
-                    title: "TIDI Wealth Portfolio",
+                    title: "TIDI Wealth Plans",
                     subtitle: "Track & manage your investments",
                     gradient: const [
                       Color(0xFFE8F5E9), // light green
@@ -120,7 +120,7 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                   if (AppConfig.advisoryMode == AdvisoryPortfolioMode.modelPortfolio)
                     _menuCard(
                       icon: Icons.account_balance_rounded,
-                      title: "Model Portfolios",
+                      title: "TIDI Model Portfolios",
                       subtitle: "Expert-managed investment strategies",
                       gradient: const [
                         Color(0xFFF3E5F5),
