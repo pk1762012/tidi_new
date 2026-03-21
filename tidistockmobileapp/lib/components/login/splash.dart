@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../screens/homeScreen.dart';
 import '../../screens/welcomeScreen.dart';
 import '../../service/ApiService.dart';
+import '../../service/AqApiService.dart';
 import '../../service/CacheService.dart';
 import '../../service/UpdateCheckService.dart';
 import '../../service/UserIdentityService.dart';
@@ -112,6 +113,7 @@ class _SplashScreenState extends State<SplashScreen> {
         final email = data['email'] ?? data['Email'] ?? data['userEmail'] ?? data['emailAddress'];
         if (email != null && email.toString().isNotEmpty) {
           await storage.write(key: 'user_email', value: email.toString());
+          AqApiService.instance.userEmail = email.toString();
           debugPrint('[Splash] Stored user_email: ${email.toString()}');
         } else {
           // No email from TIDI API — generate synthetic locally (instant)
@@ -119,6 +121,7 @@ class _SplashScreenState extends State<SplashScreen> {
           if (phone != null && phone.toString().isNotEmpty) {
             final syntheticEmail = UserIdentityService.generateSyntheticEmail(phone.toString());
             await storage.write(key: 'user_email', value: syntheticEmail);
+            AqApiService.instance.userEmail = syntheticEmail;
             debugPrint('[Splash] Generated synthetic email: $syntheticEmail');
           } else {
             debugPrint('[Splash] WARNING: user_email not available and no phone for fallback');

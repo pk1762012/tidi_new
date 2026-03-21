@@ -605,6 +605,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
     debugPrint('[DetailPage] _fetchIndexData: startDate=$startDate, endDate=$endDate');
 
+    // Build a set of portfolio dates for filtering index data
+    final portfolioDates = <String>{};
+    for (final p in _performancePoints) {
+      final raw = p['date']?.toString() ?? '';
+      final dateOnly = raw.contains('T') ? raw.split('T')[0] : raw;
+      if (dateOnly.isNotEmpty) portfolioDates.add(dateOnly);
+    }
+
     final results = <String, List<Map<String, dynamic>>>{};
     await Future.wait(
       _indexSymbols.entries.map((entry) async {
@@ -620,13 +628,20 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             final data = body['data'] ?? body;
             if (data is List && data.isNotEmpty) {
               // Normalize keys: Close → close, so _normalizeToBase100 finds them
-              final normalized = data.map((d) => <String, dynamic>{
-                'date': d['Date'] ?? d['date'] ?? '',
-                'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
-                'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
-              }).toList();
-              results[entry.key] = normalized;
-              debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points');
+              final normalized = data.map((d) {
+                final rawDate = (d['Date'] ?? d['date'] ?? '').toString();
+                final dateOnly = rawDate.contains('T') ? rawDate.split('T')[0] : rawDate;
+                return <String, dynamic>{
+                  'date': dateOnly,
+                  'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                  'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                };
+              }).where((d) => portfolioDates.contains(d['date']))
+                .toList();
+              if (normalized.isNotEmpty) {
+                results[entry.key] = normalized;
+              }
+              debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points (filtered to portfolio dates)');
             }
           }
         } catch (e) {

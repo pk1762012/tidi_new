@@ -458,9 +458,15 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
     AqApiService.instance.setNoBrokerPreference(false);
     await BrokerSessionService.instance
         .saveSessionTime(widget.brokerConfig.name);
-    // Note: do NOT call changeBrokerModelPortfolio — it creates NEW empty
-    // records. ReviewBrokerRecordsSheet (migrateBrokerRecords) handles migration
-    // properly by updating existing records' user_broker field.
+
+    // Switch model portfolios to the newly connected broker.
+    // This must always happen so the user's portfolios are associated
+    // with the new broker — matching prod flow.
+    await AqApiService.instance.changeBrokerModelPortfolio(
+      email: widget.email,
+      broker: widget.brokerConfig.name,
+    );
+
     setState(() => _status = 'success');
     await Future.delayed(const Duration(seconds: 1));
     if (!mounted) return;

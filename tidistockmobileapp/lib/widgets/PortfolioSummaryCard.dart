@@ -66,12 +66,29 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
     // ── Step 1: Load local subscriptions first (for instant display) ──
     await _loadLocalSubscriptions();
 
-    // ── Step 2: Fetch all data in parallel ──
-    await Future.wait([
-      _fetchAllPortfolios(),
-      _fetchSubscribedStrategies(),
-      _fetchRebalanceStatuses(),
-    ]);
+    // ── Step 2: Wait for AQ registration to complete before fetching portfolios ──
+    try {
+      await AqApiService.ensureAqRegistration()
+          .timeout(const Duration(seconds: 10), onTimeout: () {
+        debugPrint('[PortfolioSummaryCard] AQ registration timed out, proceeding anyway');
+      });
+    } catch (e) {
+      debugPrint('[PortfolioSummaryCard] AQ registration error (proceeding): $e');
+    }
+
+    // ── Step 3: Fetch all data in parallel with a global timeout ──
+    try {
+      await Future.wait([
+        _fetchAllPortfolios(),
+        _fetchSubscribedStrategies(),
+        _fetchRebalanceStatuses(),
+      ]).timeout(const Duration(seconds: 15), onTimeout: () {
+        debugPrint('[PortfolioSummaryCard] API calls timed out, showing what we have');
+        return [null, null, null];
+      });
+    } catch (e) {
+      debugPrint('[PortfolioSummaryCard] Future.wait error: $e');
+    }
 
     if (mounted) {
       final subscribed = _subscribedPortfolios;
@@ -137,7 +154,8 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
     // ── 1. Try tidi_Front_back API first (resolves email from JWT internally) ──
     bool tidiApiSuccess = false;
     try {
-      final response = await ApiService().getUserModelPortfolioSubscriptions();
+      final response = await ApiService().getUserModelPortfolioSubscriptions()
+          .timeout(const Duration(seconds: 10));
       debugPrint('[PortfolioSummaryCard] tidi_subscriptions status=${response.statusCode}');
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final body = json.decode(response.body);
@@ -184,7 +202,8 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
     if (!tidiApiSuccess && _userEmail != null && _userEmail!.isNotEmpty) {
       debugPrint('[PortfolioSummaryCard] falling back to AlphaQuark API');
       try {
-        final response = await AqApiService.instance.getSubscribedStrategies(_userEmail!);
+        final response = await AqApiService.instance.getSubscribedStrategies(_userEmail!)
+            .timeout(const Duration(seconds: 10));
         debugPrint('[PortfolioSummaryCard] AQ subscribedStrategies status=${response.statusCode}');
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final body = json.decode(response.body);
@@ -265,11 +284,12 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
   Future<void> _fetchRebalanceStatuses() async {
     if (_userEmail == null || _userEmail!.isEmpty) return;
     try {
-      final connectedBroker = await RebalanceStatusService.fetchConnectedBrokerName(_userEmail!);
+      final connectedBroker = await RebalanceStatusService.fetchConnectedBrokerName(_userEmail!)
+          .timeout(const Duration(seconds: 10), onTimeout: () => null);
       final statuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
         _userEmail!,
         connectedBroker: connectedBroker,
-      );
+      ).timeout(const Duration(seconds: 10), onTimeout: () => <String, PortfolioRebalanceStatus>{});
       if (mounted) setState(() => _rebalanceStatusMap = statuses);
     } catch (e) {
       debugPrint('[PortfolioSummaryCard] fetchRebalanceStatuses error: $e');

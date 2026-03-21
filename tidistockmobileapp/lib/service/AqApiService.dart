@@ -21,6 +21,9 @@ class AqApiService {
   final String _apiKey = dotenv.env['AQ_API_KEY'] ?? '';
   final String _apiSecret = dotenv.env['AQ_API_SECRET'] ?? '';
 
+  /// Cached user email — set from outside (e.g., splash screen) for WS subscribe_me.
+  String userEmail = '';
+
   /// Configurable broker redirect URL matching RGX REACT_APP_BROKER_CONNECT_REDIRECT_URL.
   /// Derived from advisor subdomain (e.g., "https://prod.alphaquark.in/stock-recommendation").
   String get brokerRedirectUrl =>
@@ -1550,6 +1553,66 @@ class AqApiService {
     return result;
   }
 
+  /// Fetch previous close prices for market indices.
+  /// POST ccxt/misc/indices-previous-close — matching rgx_app MarketIndices.js.
+  Future<Map<String, double>> getIndicesPreviousClose(
+      List<Map<String, String>> symbols) async {
+    final result = <String, double>{};
+    try {
+      final response = await http.post(
+        Uri.parse('${ccxtUrl}misc/indices-previous-close'),
+        headers: _headers(),
+        body: jsonEncode({'symbols': symbols}),
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        if (body['success'] == true && body['data'] is Map) {
+          final data = body['data'] as Map<String, dynamic>;
+          for (final entry in data.entries) {
+            final val = entry.value;
+            if (val is num && val > 0) {
+              result[entry.key] = val.toDouble();
+            }
+          }
+        }
+      }
+      debugPrint('[AqApi] getIndicesPreviousClose: ${result.length} prices');
+    } catch (e) {
+      debugPrint('[AqApi] getIndicesPreviousClose error: $e');
+    }
+    return result;
+  }
+
+  /// Get the WebSocket base URL (https) for subscribe-array calls.
+  String get websocketBaseUrl {
+    final wsUrl = dotenv.env['AQ_CCXT_WS_URL'] ?? '';
+    return wsUrl
+        .replaceFirst('wss://', 'https://')
+        .replaceFirst('ws://', 'http://')
+        .replaceAll(RegExp(r'/ltp$'), '');
+  }
+
+  /// Subscribe symbols for LTP updates via websocket server.
+  /// POST websocket.alphaquark.in/subscribe-array — matching rgx_app WebSocketManager.js.
+  Future<void> subscribeArrayForLtp(
+      List<Map<String, String>> symbolExchange) async {
+    try {
+      final base = websocketBaseUrl;
+      if (base.isEmpty) return;
+      await http.post(
+        Uri.parse('$base/subscribe-array'),
+        headers: _headers(),
+        body: jsonEncode({
+          'symbolExchange': symbolExchange,
+          'dbName': advisorSubdomain,
+        }),
+      ).timeout(const Duration(seconds: 10));
+    } catch (e) {
+      debugPrint('[AqApi] subscribeArrayForLtp error: $e');
+    }
+  }
+
   /// Check for upcoming corporate actions (splits, dividends) within N days.
   /// POST /rebalance/corporate-actions/upcoming
   Future<http.Response> getUpcomingCorporateActions({
@@ -1866,15 +1929,18 @@ class AqApiService {
   // Deferred AQ registration (called after HomeScreen loads)
   // ---------------------------------------------------------------------------
 
-  static bool _aqRegistrationDone = false;
+  static Future<void>? _aqRegistrationFuture;
 
   /// Ensures the user exists on AQ backend. If the stored email is synthetic,
   /// first checks if a real AQ email exists for this phone. If not, registers
-  /// the synthetic user on AQ. Safe to call multiple times — runs only once.
-  static Future<void> ensureAqRegistration() async {
-    if (_aqRegistrationDone) return;
-    _aqRegistrationDone = true;
+  /// the synthetic user on AQ. Safe to call multiple times — concurrent callers
+  /// await the same Future.
+  static Future<void> ensureAqRegistration() {
+    _aqRegistrationFuture ??= _doAqRegistration();
+    return _aqRegistrationFuture!;
+  }
 
+  static Future<void> _doAqRegistration() async {
     try {
       const storage = FlutterSecureStorage();
       final email = await storage.read(key: 'user_email');
@@ -1913,7 +1979,7 @@ class AqApiService {
 
   /// Reset the registration flag (call on logout).
   static void resetAqRegistration() {
-    _aqRegistrationDone = false;
+    _aqRegistrationFuture = null;
   }
 
   /// Convert pricing tier name to duration in days
