@@ -60,7 +60,8 @@ class ApiService {
 
     _tokenCompleter = Completer<String?>();
     try {
-      _cachedToken = await secureStorage.read(key: 'access_token');
+      _cachedToken = await secureStorage.read(key: 'access_token')
+          .timeout(const Duration(seconds: 5));
       _tokenCompleter!.complete(_cachedToken);
     } catch (e) {
       _tokenCompleter!.completeError(e);
