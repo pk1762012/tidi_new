@@ -659,9 +659,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 };
               }).where((d) => portfolioDates.contains(d['date']))
                 .toList();
-              // If date filtering removed too many points, use all data unfiltered
+              // If exact date filtering removed too many points, trim index data
+              // to start from the portfolio's first date (not before)
               if (normalized.length < 2) {
-                final unfiltered = data.map((d) {
+                final allParsed = data.map((d) {
                   final rawDate = (d['Date'] ?? d['date'] ?? '').toString();
                   String dateOnly;
                   if (rawDate.contains('T')) {
@@ -676,10 +677,16 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
                   };
                 }).toList();
-                if (unfiltered.length >= 2) {
-                  results[entry.key] = unfiltered;
+                // Trim to start from portfolio's first date
+                final trimmed = allParsed.where((d) {
+                  return d['date'].toString().compareTo(startDate) >= 0;
+                }).toList();
+                if (trimmed.length >= 2) {
+                  results[entry.key] = trimmed;
+                } else if (allParsed.length >= 2) {
+                  results[entry.key] = allParsed;
                 }
-                debugPrint('[DetailPage] _fetchIndexData ${entry.key}: filtered=${normalized.length}, using unfiltered=${unfiltered.length}');
+                debugPrint('[DetailPage] _fetchIndexData ${entry.key}: filtered=${normalized.length}, trimmed=${trimmed.length}');
               } else {
                 results[entry.key] = normalized;
                 debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points');
