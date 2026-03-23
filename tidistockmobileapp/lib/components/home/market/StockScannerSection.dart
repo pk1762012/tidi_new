@@ -559,17 +559,39 @@ class _StockScannerSectionState extends State<StockScannerSection>
   void _showScanStocksDialog(String scanName) {
     final List<Map<String, dynamic>> filtered = [];
 
+    if (stockData.isNotEmpty) {
+      final first = stockData.first as Map<String, dynamic>? ?? {};
+      debugPrint('[ScanDialog] scanName=$scanName, totalStocks=${stockData.length}');
+      debugPrint('[ScanDialog] first stock keys: ${first.keys.take(10)}');
+      debugPrint('[ScanDialog] first.Weekly=${first['Weekly']} (type=${first['Weekly'].runtimeType})');
+      debugPrint('[ScanDialog] first.Daily_180_Bullish=${first['Daily_180_Bullish']}');
+      // Count how many stocks have non-null Weekly values
+      int wkBull = 0, wkBear = 0, d180b = 0, d180br = 0;
+      for (var raw in stockData) {
+        final s = raw as Map<String, dynamic>? ?? {};
+        final w = s['Weekly'];
+        if (w is Map) {
+          if (w['Weekly_High_Breakout'] != null) wkBull++;
+          if (w['Weekly_Low_Breakdown'] != null) wkBear++;
+        }
+        if (s['Daily_180_Bullish'] != null) d180b++;
+        if (s['Daily_180_Bearish'] != null) d180br++;
+      }
+      debugPrint('[ScanDialog] RAW COUNTS: wkBull=$wkBull, wkBear=$wkBear, d180Bull=$d180b, d180Bear=$d180br');
+    }
+
     for (var raw in stockData) {
       final s = raw as Map<String, dynamic>? ?? {};
 
-      // helper to get value with fallbacks
+      // helper to get value with fallbacks — check containsKey to avoid
+      // short-circuiting on maps that exist but don't have the nested key
       dynamic getScan(String topKey, [String? nestedKey]) {
         if (s.containsKey(topKey)) return s[topKey];
-        if (nestedKey != null && s.containsKey('Technical_Scans') && s['Technical_Scans'] != null) {
-          return s['Technical_Scans'][nestedKey];
-        }
-        if (nestedKey != null && s.containsKey('Weekly') && s['Weekly'] != null) {
-          return s['Weekly'][nestedKey];
+        if (nestedKey != null) {
+          final ts = s['Technical_Scans'];
+          if (ts is Map && ts.containsKey(nestedKey)) return ts[nestedKey];
+          final wk = s['Weekly'];
+          if (wk is Map && wk.containsKey(nestedKey)) return wk[nestedKey];
         }
         return null;
       }
