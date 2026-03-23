@@ -51,4 +51,12 @@ class SubscriptionService {
     final status = await getStatus();
     return status.hasAccess;
   }
+
+  /// Full paid subscription only — no trial access.
+  /// Use for premium features like Stock Recommendations.
+  static Future<bool> hasPaidAccess() async {
+    final isSubscribed = await _storage.read(key: 'is_subscribed');
+    final isPaid = await _storage.read(key: 'is_paid');
+    return isSubscribed == 'true' && isPaid == 'true';
+  }
 }

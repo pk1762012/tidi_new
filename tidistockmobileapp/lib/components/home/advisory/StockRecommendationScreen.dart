@@ -89,8 +89,8 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                       ],
 
                       onTap: () async {
-                        await loadSubscriptionStatus();
-                        if (!isSubscribed) {
+                        final hasPaid = await SubscriptionService.hasPaidAccess();
+                        if (!hasPaid) {
                           SubscriptionPromptDialog.show(context);
                         } else {
                           Navigator.push(
