@@ -235,6 +235,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
     int macdBullish = 0, macdBearish = 0;
     int smaAbove = 0, smaBelow = 0;
     int rule180Bull = 0, rule180Bear = 0;
+    int daily180Bull = 0, daily180Bear = 0;
     int openLow = 0, openHigh = 0;
     int weeklyHigh = 0, weeklyLow = 0;
 
@@ -264,6 +265,9 @@ class _StockScannerSectionState extends State<StockScannerSection>
       if (s['Open_Low'] != null && s['Open_Low'] != 'None') openLow++;
       if (s['Open_High'] != null && s['Open_High'] != 'None') openHigh++;
 
+      if (s['Daily_180_Bullish'] != null && s['Daily_180_Bullish'] != 'None') daily180Bull++;
+      if (s['Daily_180_Bearish'] != null && s['Daily_180_Bearish'] != 'None') daily180Bear++;
+
       // -------- WEEKLY / LONG TERM --------
       double rsiW = (s['Weekly_RSI_14'] ?? 50).toDouble();
       if (rsiW > 70) rsiOverWeekly++;
@@ -282,6 +286,8 @@ class _StockScannerSectionState extends State<StockScannerSection>
       // ---------- SHORT TERM ----------
       UnifiedScan(title: "180 Bullish", count: rule180Bull, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "180 Bearish", count: rule180Bear, color: Colors.redAccent, isLongTerm: false),
+      UnifiedScan(title: "Daily 180 Bullish", count: daily180Bull, color: Colors.green, isLongTerm: false),
+      UnifiedScan(title: "Daily 180 Bearish", count: daily180Bear, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Overbought", count: rsiOver, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Oversold", count: rsiUnder, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "SMA 20 Above 50", count: smaAbove, color: Colors.green, isLongTerm: false),
@@ -289,12 +295,11 @@ class _StockScannerSectionState extends State<StockScannerSection>
       UnifiedScan(title: "MACD Bullish", count: macdBullish, color: Colors.blue, isLongTerm: false),
       UnifiedScan(title: "MACD Bearish", count: macdBearish, color: Colors.orange, isLongTerm: false),
 
-
       // ---------- LONG TERM ----------
+      UnifiedScan(title: "Weekly 180 Bullish", count: weeklyHigh, color: Colors.green, isLongTerm: true),
+      UnifiedScan(title: "Weekly 180 Bearish", count: weeklyLow, color: Colors.redAccent, isLongTerm: true),
       UnifiedScan(title: "RSI Overbought Weekly", count: rsiOverWeekly, color: Colors.red, isLongTerm: true),
       UnifiedScan(title: "RSI Oversold Weekly", count: rsiUnderWeekly, color: Colors.green, isLongTerm: true),
-      UnifiedScan(title: "Weekly High Breakouts", count: weeklyHigh, color: Colors.green, isLongTerm: true),
-      UnifiedScan(title: "Weekly Low Breakdowns", count: weeklyLow, color: Colors.redAccent, isLongTerm: true),
     ];
   }
 
@@ -620,12 +625,23 @@ class _StockScannerSectionState extends State<StockScannerSection>
           if (val180 != null && val180.contains('bear')) matches = true;
           break;
 
-      // ---------- WEEKLY ----------
-        case 'Weekly High Breakouts':
+      // ---------- DAILY 180 ----------
+        case 'Daily 180 Bullish':
+          final d180b = s['Daily_180_Bullish']?.toString().toLowerCase();
+          if (d180b != null && d180b != 'none') matches = true;
+          break;
+
+        case 'Daily 180 Bearish':
+          final d180bear = s['Daily_180_Bearish']?.toString().toLowerCase();
+          if (d180bear != null && d180bear != 'none') matches = true;
+          break;
+
+      // ---------- WEEKLY 180 ----------
+        case 'Weekly 180 Bullish':
           if (weeklyHigh != null && weeklyHigh != 'none') matches = true;
           break;
 
-        case 'Weekly Low Breakdowns':
+        case 'Weekly 180 Bearish':
           if (weeklyLow != null && weeklyLow != 'none') matches = true;
           break;
       }
