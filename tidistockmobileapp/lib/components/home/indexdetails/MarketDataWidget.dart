@@ -183,6 +183,32 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       _comparisonType = 'opening';
     }
 
+    // Use previous close as display fallback before trying CCXT
+    if (!_hasReceivedData && _basePrices.isNotEmpty) {
+      if (nifty == 0.0 && _basePrices.containsKey('nifty50')) {
+        nifty = _basePrices['nifty50']!;
+        niftyChange = 0.0;
+      }
+      if (bankNifty == 0.0 && _basePrices.containsKey('bankNifty')) {
+        bankNifty = _basePrices['bankNifty']!;
+        bankNiftyChange = 0.0;
+      }
+      if (sensex == 0.0 && _basePrices.containsKey('sensex')) {
+        sensex = _basePrices['sensex']!;
+        sensexChange = 0.0;
+      }
+      if (nifty > 0.0 || bankNifty > 0.0 || sensex > 0.0) {
+        _hasReceivedData = true;
+        _loadingTimeoutTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _hasError = false;
+          });
+        }
+      }
+    }
+
     // Last-resort fallback: CCXT data-fetcher for current prices
     if (!_hasReceivedData && (nifty == 0.0 || bankNifty == 0.0 || sensex == 0.0)) {
       await _fetchCcxtFallback();
@@ -192,7 +218,8 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   Future<void> _fetchCcxtFallback() async {
     try {
       final today = DateTime.now();
-      final yesterday = today.subtract(const Duration(days: 1));
+      // Look back 5 days to cover weekends and holidays
+      final lookback = today.subtract(const Duration(days: 5));
       final fmt = (DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
       double tempNifty = nifty;
@@ -205,7 +232,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       if (tempNifty == 0.0) {
         ccxtFutures.add(AqApiService.instance.getIndexData(
           symbol: '^NSEI',
-          startDate: fmt(yesterday),
+          startDate: fmt(lookback),
           endDate: fmt(today),
         ).timeout(const Duration(seconds: 8)).then((resp) {
           if (resp.statusCode == 200) {
@@ -230,7 +257,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       if (tempBankNifty == 0.0) {
         ccxtFutures.add(AqApiService.instance.getIndexData(
           symbol: '^NSEBANK',
-          startDate: fmt(yesterday),
+          startDate: fmt(lookback),
           endDate: fmt(today),
         ).timeout(const Duration(seconds: 8)).then((resp) {
           if (resp.statusCode == 200) {
@@ -255,7 +282,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       if (sensex == 0.0) {
         ccxtFutures.add(AqApiService.instance.getIndexData(
           symbol: '^BSESN',
-          startDate: fmt(yesterday),
+          startDate: fmt(lookback),
           endDate: fmt(today),
         ).timeout(const Duration(seconds: 8)).then((resp) {
           if (resp.statusCode == 200) {
