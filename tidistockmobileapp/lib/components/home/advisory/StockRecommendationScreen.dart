@@ -110,16 +110,11 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                         Color(0xFFF3E5F5),
                         Color(0xFFE1BEE7),
                       ],
-                      onTap: () async {
-                        await loadSubscriptionStatus();
-                        if (!isSubscribed) {
-                          SubscriptionPromptDialog.show(context);
-                        } else {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const ModelPortfolioListPage()),
-                          );
-                        }
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const ModelPortfolioListPage()),
+                        );
                       },
                     ),
 
