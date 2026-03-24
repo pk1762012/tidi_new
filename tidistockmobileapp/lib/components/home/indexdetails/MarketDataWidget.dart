@@ -7,7 +7,6 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:socket_io_client/socket_io_client.dart' as sio;
 import 'package:tidistockmobileapp/service/AqApiService.dart';
-import 'package:web_socket_channel/io.dart';
 import 'MarketIndexBar.dart';
 
 /// Indices configuration matching rgx_app MarketIndices.js.
@@ -50,16 +49,6 @@ const _indicesConfig = {
     displayName: 'FinNifty',
     alternativeSymbols: ['FINNIFTY', 'NIFTY FINANCIAL SERVICES', 'Nifty Fin Service', 'NIFTY_FIN_SERVICE'],
   ),
-/// Instrument name mapping from server → our display keys.
-/// Server sends: NIFTY_50, NIFTY, NIFTY_BANK, BANKNIFTY, SENSEX, NIFTY_FIN_SERVICE
-const _instrumentMap = {
-  'NIFTY_50': 'nifty50',
-  'NIFTY': 'nifty50',
-  'NIFTY_BANK': 'bankNifty',
-  'BANKNIFTY': 'bankNifty',
-  'SENSEX': 'sensex',
-  'NIFTY_FIN_SERVICE': 'finNifty',
-  'FINNIFTY': 'finNifty',
 };
 
 class MarketDataWidget extends StatefulWidget {
@@ -81,8 +70,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   double sensexChange = 0.0;
 
   Map<String, Map<String, double>> otherIndices = {};
-  final String _password = dotenv.env['MARKET_DATA_PASSWORD'] ?? '';
-  final String _wsUrl = dotenv.env['MARKET_WS_URL'] ?? '';
 
   // Previous close prices (base for change calculation)
   final Map<String, double> _basePrices = {};
@@ -90,9 +77,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   bool _isLoading = true;
   bool _hasReceivedData = false;
 
-  IOWebSocketChannel? _channel;
-  StreamSubscription? _wsSubscription;
-  bool _wsConnected = false;
   // ── Primary: /ws/indices raw WebSocket (broadcasts live index data) ──
   IOWebSocketChannel? _wsChannel;
   StreamSubscription? _wsSubscription;
@@ -112,14 +96,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   Timer? _uiUpdateTimer;
   bool _hasPendingUpdate = false;
 
-  // Overall timeout to stop showing spinner if no data arrives
-  Timer? _loadingTimeoutTimer;
-
-  // Reconnect timer
-  Timer? _reconnectTimer;
-  int _reconnectAttempts = 0;
-  static const int _maxReconnectAttempts = 50;
-
   @override
   void initState() {
     super.initState();
@@ -128,15 +104,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     _fetchPreviousClose();
     _connectIndicesWs();
     _connectSocketIo();
-    _connectWebSocket();
-    _loadingTimeoutTimer = Timer(const Duration(seconds: 10), () {
-      if (mounted && _isLoading && !_hasReceivedData) {
-        setState(() {
-          _hasError = true;
-          _isLoading = false;
-        });
-      }
-    });
   }
 
   @override
@@ -145,7 +112,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       _disconnectAll();
-      _disconnect();
     }
     if (state == AppLifecycleState.resumed) {
       _wsReconnectAttempts = 0;
@@ -153,7 +119,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       _connectIndicesWs();
       _connectSocketIo();
       if (!_hasReceivedData) _fetchPreviousClose();
-      _connectWebSocket();
     }
   }
 
@@ -167,7 +132,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     });
   }
 
-  // ── WebSocket connection to /ws/indices ──────────────────────────────
   Duration _wsReconnectDelay() {
     final base = 3 * pow(2, _wsReconnectAttempts.clamp(0, 4));
     final jitter = _rand.nextInt(3000);
@@ -253,53 +217,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   void _handleIndicesSnapshot(List<dynamic> data) {
     if (!mounted) return;
 
-  void _connectWebSocket() {
-    if (_wsConnected || _channel != null) return;
-    if (_wsUrl.isEmpty) {
-      debugPrint('[MarketData] MARKET_WS_URL not configured');
-      return;
-    }
-
-    try {
-      // Clean password (remove surrounding quotes if present in .env)
-      final cleanPassword = _password.replaceAll('"', '').replaceAll("'", '');
-
-      _channel = IOWebSocketChannel.connect(
-        _wsUrl,
-        headers: {
-          if (cleanPassword.isNotEmpty)
-            'Authorization': 'Bearer $cleanPassword',
-        },
-      );
-
-      _wsConnected = true;
-      _reconnectAttempts = 0;
-      debugPrint('[MarketData] WebSocket connecting to $_wsUrl');
-
-      _wsSubscription = _channel!.stream.listen(
-        (message) {
-          _handleMessage(message);
-        },
-        onError: (error) {
-          debugPrint('[MarketData] WebSocket error: $error');
-          _wsConnected = false;
-          _scheduleReconnect();
-        },
-        onDone: () {
-          debugPrint('[MarketData] WebSocket closed');
-          _wsConnected = false;
-          _scheduleReconnect();
-        },
-      );
-    } catch (e) {
-      debugPrint('[MarketData] WebSocket connect failed: $e');
-      _wsConnected = false;
-      _scheduleReconnect();
-    }
-  }
-
-  void _handleMessage(dynamic rawMessage) {
-    if (!mounted) return;
     for (var item in data) {
       final instrument = (item['instrument'] ?? '').toString();
       final cmp = (item['cmp'] is num) ? (item['cmp'] as num).toDouble() : 0.0;
@@ -370,22 +287,19 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         .replaceFirst('ws://', 'http://')
         .replaceAll(RegExp(r'/ltp$'), '');
 
-    try {
-      final msg = json.decode(rawMessage.toString());
-      final type = msg['type']?.toString() ?? '';
+    _socket = sio.io('$baseUrl/ltp', <String, dynamic>{
+      'transports': ['websocket'],
+      'autoConnect': true,
+      'reconnection': true,
+      'reconnectionAttempts': 999,
+      'reconnectionDelay': 1000,
+      'timeout': 20000,
+    });
 
-      if (type == 'indices_snapshot') {
-        final data = msg['data'];
-        if (data is! List) return;
+    _socket!.onConnect((_) {
+      debugPrint('[MarketData] Socket.IO connected');
+      _socketConnected = true;
 
-        for (final item in data) {
-          final instrument = item['instrument']?.toString() ?? '';
-          final cmp = (item['cmp'] is num)
-              ? (item['cmp'] as num).toDouble()
-              : double.tryParse(item['cmp']?.toString() ?? '');
-          final prevClose = (item['prev_close'] is num)
-              ? (item['prev_close'] as num).toDouble()
-              : double.tryParse(item['prev_close']?.toString() ?? '');
       _socket!.emit('subscribe_me', {
         'userEmail': AqApiService.instance.userEmail,
         'dbName': AqApiService.instance.advisorSubdomain,
@@ -396,15 +310,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         _subscribeAllIndices();
       });
     });
-          if (instrument.isEmpty || cmp == null || cmp <= 0) continue;
 
-          final key = _instrumentMap[instrument];
-          if (key == null) continue;
-
-          final change = (prevClose != null && prevClose > 0)
-              ? double.parse((cmp - prevClose).toStringAsFixed(2))
-              : 0.0;
-          final price = double.parse(cmp.toStringAsFixed(2));
     _socket!.on('ltp_update', (data) {
       if (data == null || data is! Map) return;
       final symbol = data['symbol']?.toString() ?? '';
@@ -467,24 +373,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       final change = double.parse((ltp - basePrice).toStringAsFixed(2));
       final price = double.parse(ltp.toStringAsFixed(2));
 
-          switch (key) {
-            case 'nifty50':
-              nifty = price;
-              niftyChange = change;
-              break;
-            case 'bankNifty':
-              bankNifty = price;
-              bankNiftyChange = change;
-              break;
-            case 'sensex':
-              sensex = price;
-              sensexChange = change;
-              break;
-            case 'finNifty':
-              otherIndices['FinNifty'] = {'cmp': price, 'change': change};
-              break;
-          }
-        }
       switch (key) {
         case 'nifty50':
           nifty = price;
@@ -503,51 +391,11 @@ class MarketDataWidgetState extends State<MarketDataWidget>
           break;
       }
 
-        _isLoading = false;
-        _hasError = false;
-        _hasReceivedData = true;
-        _hasPendingUpdate = true;
-        _loadingTimeoutTimer?.cancel();
-      }
-    } catch (e) {
-      debugPrint('[MarketData] Error parsing message: $e');
       _isLoading = false;
       _hasReceivedData = true;
       _hasPendingUpdate = true;
       break;
     }
-  }
-
-  void _scheduleReconnect() {
-    _reconnectTimer?.cancel();
-    if (_reconnectAttempts >= _maxReconnectAttempts) return;
-
-    _reconnectAttempts++;
-    final delay = Duration(seconds: _reconnectAttempts.clamp(1, 10));
-    debugPrint('[MarketData] Reconnecting in ${delay.inSeconds}s (attempt $_reconnectAttempts)');
-
-    _reconnectTimer = Timer(delay, () {
-      if (mounted) {
-        _cleanup();
-        _connectWebSocket();
-      }
-    });
-  }
-
-  void _cleanup() {
-    _wsSubscription?.cancel();
-    _wsSubscription = null;
-    _channel?.sink.close();
-    _channel = null;
-    _wsConnected = false;
-  }
-
-  void _disconnect() {
-    _uiUpdateTimer?.cancel();
-    _uiUpdateTimer = null;
-    _loadingTimeoutTimer?.cancel();
-    _reconnectTimer?.cancel();
-    _cleanup();
   }
 
   // ══════════════════════════════════════════════════════════════════════
@@ -669,17 +517,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       if (!mounted) return;
       if (gotData || tempNifty > 0.0 || tempBankNifty > 0.0) {
         _hasReceivedData = true;
-  void retryConnection() {
-    setState(() {
-      _isLoading = true;
-      _hasError = false;
-    });
-    _reconnectAttempts = 0;
-    _disconnect();
-    _startUiUpdateTimer();
-    _connectWebSocket();
-    _loadingTimeoutTimer = Timer(const Duration(seconds: 10), () {
-      if (mounted && _isLoading && !_hasReceivedData) {
         setState(() {
           nifty = tempNifty;
           niftyChange = tempNiftyChange;
@@ -725,7 +562,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _disconnect();
     _disconnectAll();
     super.dispose();
   }
