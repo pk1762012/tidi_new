@@ -6,7 +6,6 @@ import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../config/app_config.dart';
 import '../../../service/SubscriptionService.dart';
-import 'StockPortfolioPage.dart';
 import 'StockRecommendationPage.dart';
 import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../portfolio/ModelPortfolioListPage.dart';
@@ -89,32 +88,17 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                         Color(0xFFBBDEFB),
                       ],
 
-                      onTap: () {Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const StockRecommendationsPage()),
-                  );}
-                  ),
-
-                  _menuCard(
-                    icon: Icons.pie_chart_rounded,
-                    title: "TIDI Wealth Plans",
-                    subtitle: "Track & manage your investments",
-                    gradient: const [
-                      Color(0xFFE8F5E9), // light green
-                      Color(0xFFC8E6C9),
-                    ],
-
-                    onTap: () async {
-                      await loadSubscriptionStatus();
-                      if (!isSubscribed) {
-                        SubscriptionPromptDialog.show(context);
-                      } else {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const StockPortfolioPage()),
-                        );
-                      }
-                    },
+                      onTap: () async {
+                        final hasPaid = await SubscriptionService.hasPaidAccess();
+                        if (!hasPaid) {
+                          SubscriptionPromptDialog.show(context);
+                        } else {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const StockRecommendationsPage()),
+                          );
+                        }
+                      },
                   ),
 
                   if (AppConfig.advisoryMode == AdvisoryPortfolioMode.modelPortfolio)

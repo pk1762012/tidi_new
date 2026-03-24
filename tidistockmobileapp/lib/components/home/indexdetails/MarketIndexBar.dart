@@ -311,13 +311,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.isLoading) {
-      return _buildLoadingState();
-    }
-
-    if (widget.hasError) {
-      return _buildErrorState();
-    }
+    final bool showData = !widget.isLoading && !widget.hasError;
 
     return Column(
       children: [
@@ -325,7 +319,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: Colors.white,//lightColorScheme.secondary.withValues(alpha: 0.1),
+            color: Colors.white,
             borderRadius: BorderRadius.circular(22),
             boxShadow: [
               BoxShadow(
@@ -339,11 +333,12 @@ class _MarketIndexBarState extends State<MarketIndexBar>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               InkWell(
-                onTap: () => _openTradingView("NIFTY"),
+                onTap: showData ? () => _openTradingView("NIFTY") : null,
                 child: _buildIndexCard(
                   title: "NIFTY 50",
                   value: widget.nifty,
                   change: widget.niftyChange,
+                  loading: !showData && widget.nifty == 0,
                 ),
               ),
               FadeTransition(
@@ -358,11 +353,12 @@ class _MarketIndexBarState extends State<MarketIndexBar>
                 ),
               ),
               InkWell(
-                onTap: () => _openTradingView("BANKNIFTY"),
+                onTap: showData ? () => _openTradingView("BANKNIFTY") : null,
                 child: _buildIndexCard(
                   title: "BANK NIFTY",
                   value: widget.bankNifty,
                   change: widget.bankNiftyChange,
+                  loading: !showData && widget.bankNifty == 0,
                 ),
               ),
             ],
@@ -416,6 +412,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
     required String title,
     required double value,
     required double change,
+    bool loading = false,
   }) {
     final percentageChange =
     (value - change != 0) ? (change / (value - change)) * 100 : 0;
@@ -433,30 +430,44 @@ class _MarketIndexBarState extends State<MarketIndexBar>
           ),
         ),
         const SizedBox(height: 6),
-        Text(
-          value.toStringAsFixed(2),
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
+        // Show "Loading..." when data hasn't arrived (matching rgx_app)
+        loading
+            ? Text(
+                'Loading...',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.grey.shade400,
+                ),
+              )
+            : Text(
+                value.toStringAsFixed(2),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
         const SizedBox(height: 5),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: changeColor.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)} '
-                '(${percentageChange.toStringAsFixed(2)}%)',
-            style: TextStyle(
-              color: changeColor,
-              fontWeight: FontWeight.w700,
-              fontSize: 12,
+        // Hide change row while loading (matching rgx_app)
+        if (!loading)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: changeColor.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)} '
+                  '(${percentageChange.toStringAsFixed(2)}%)',
+              style: TextStyle(
+                color: changeColor,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
             ),
           ),
-        ),
+        if (loading)
+          const SizedBox(height: 20), // reserve space for change row
       ],
     );
   }

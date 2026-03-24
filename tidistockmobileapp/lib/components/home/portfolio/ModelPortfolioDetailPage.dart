@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
@@ -612,6 +613,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       final dateOnly = raw.contains('T') ? raw.split('T')[0] : raw;
       if (dateOnly.isNotEmpty) portfolioDates.add(dateOnly);
     }
+    debugPrint('[DetailPage] portfolioDates (${portfolioDates.length}): ${portfolioDates.take(5)}...');
 
     final results = <String, List<Map<String, dynamic>>>{};
     await Future.wait(
@@ -627,10 +629,29 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             final body = await DataRepository.parseJsonMap(response.body);
             final data = body['data'] ?? body;
             if (data is List && data.isNotEmpty) {
-              // Normalize keys: Close → close, so _normalizeToBase100 finds them
+              // Normalize keys and dates. CCXT returns dates in various formats:
+              // ISO: "2026-02-18T00:00:00", RFC2822: "Mon, 18 Feb 2026 00:00:00 GMT",
+              // or epoch milliseconds. Normalize all to YYYY-MM-DD.
               final normalized = data.map((d) {
                 final rawDate = (d['Date'] ?? d['date'] ?? '').toString();
-                final dateOnly = rawDate.contains('T') ? rawDate.split('T')[0] : rawDate;
+                String dateOnly;
+                if (rawDate.contains('T')) {
+                  dateOnly = rawDate.split('T')[0];
+                } else {
+                  // Try parsing RFC2822 or other formats
+                  try {
+                    final parsed = DateTime.parse(rawDate);
+                    dateOnly = parsed.toIso8601String().split('T')[0];
+                  } catch (_) {
+                    try {
+                      // RFC 2822: "Mon, 18 Feb 2026 00:00:00 GMT"
+                      final parsed = HttpDate.parse(rawDate);
+                      dateOnly = parsed.toIso8601String().split('T')[0];
+                    } catch (_) {
+                      dateOnly = rawDate;
+                    }
+                  }
+                }
                 return <String, dynamic>{
                   'date': dateOnly,
                   'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
@@ -638,10 +659,38 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 };
               }).where((d) => portfolioDates.contains(d['date']))
                 .toList();
-              if (normalized.isNotEmpty) {
+              // If exact date filtering removed too many points, trim index data
+              // to start from the portfolio's first date (not before)
+              if (normalized.length < 2) {
+                final allParsed = data.map((d) {
+                  final rawDate = (d['Date'] ?? d['date'] ?? '').toString();
+                  String dateOnly;
+                  if (rawDate.contains('T')) {
+                    dateOnly = rawDate.split('T')[0];
+                  } else {
+                    try { dateOnly = DateTime.parse(rawDate).toIso8601String().split('T')[0]; }
+                    catch (_) { try { dateOnly = HttpDate.parse(rawDate).toIso8601String().split('T')[0]; } catch (_) { dateOnly = rawDate; } }
+                  }
+                  return <String, dynamic>{
+                    'date': dateOnly,
+                    'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                    'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                  };
+                }).toList();
+                // Trim to start from portfolio's first date
+                final trimmed = allParsed.where((d) {
+                  return d['date'].toString().compareTo(startDate) >= 0;
+                }).toList();
+                if (trimmed.length >= 2) {
+                  results[entry.key] = trimmed;
+                } else if (allParsed.length >= 2) {
+                  results[entry.key] = allParsed;
+                }
+                debugPrint('[DetailPage] _fetchIndexData ${entry.key}: filtered=${normalized.length}, trimmed=${trimmed.length}');
+              } else {
                 results[entry.key] = normalized;
+                debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points');
               }
-              debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points (filtered to portfolio dates)');
             }
           }
         } catch (e) {
@@ -1559,16 +1608,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           [
             _metricItem("CAGR", perf.cagr, isPercent: true),
             _metricItem("Total Return", perf.totalReturn, isPercent: true),
+          ],
+          [
             _metricItem("YTD Return", perf.ytdReturn, isPercent: true),
-            _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
+            _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
+            _metricItem("CVaR", perf.cvar, isPercent: true),
           ],
           [
             _metricItem("Volatility", perf.volatility, isPercent: true),
             _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
-            _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
-            _metricItem("CVaR", perf.cvar, isPercent: true),
+            _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
           ],
-        ]),
+        ], groupColumns: [2, 3, 3]),
         _metricsCardGrouped("Ratios & Timing", [
           [
             _metricItem("Sharpe Ratio", perf.sharpeRatio),
@@ -2321,16 +2372,16 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       children: [
         _metricsCardGrouped("Returns & Risk", [
           [
-            _metricItem("Total Return", perf.totalReturn, isPercent: true),
             _metricItem("YTD Return", perf.ytdReturn, isPercent: true),
-            _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
-          ],
-          [
-            _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
             _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
             _metricItem("CVaR", perf.cvar, isPercent: true),
           ],
-        ]),
+          [
+            _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
+            _metricItem("Total Return", perf.totalReturn, isPercent: true),
+            _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
+          ],
+        ], groupColumns: [3, 3]),
         _metricsCardGrouped("Ratios & Timing", [
           [
             _metricItem("Sortino Ratio", perf.sortinoRatio),
@@ -2371,11 +2422,54 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return _metricItemRaw(label, display, valueColor: value >= 0 ? Colors.green.shade700 : Colors.red.shade700);
   }
 
+  static const Map<String, String> _metricTooltips = {
+    'CAGR': 'Compound Annual Growth Rate — annualized return over the entire period.',
+    'Total Return': 'Total cumulative return from inception to date.',
+    'YTD Return': 'Year-to-date return — performance since Jan 1 of this year.',
+    '1Y Return': 'Return over the last 12 months (252 trading days).',
+    'Volatility': 'Annualized standard deviation of daily returns — measures price fluctuation risk.',
+    'Max Drawdown': 'Largest peak-to-trough decline — worst-case loss if you bought at the peak.',
+    'Value at Risk': 'VaR (95%) — maximum expected daily loss with 95% confidence.',
+    'CVaR': 'Conditional VaR — average loss on days that exceed the VaR threshold (tail risk).',
+    'Sharpe Ratio': 'Risk-adjusted return — excess return per unit of total risk. Above 1 is good, above 2 is excellent.',
+    'Sortino Ratio': 'Like Sharpe but only penalizes downside volatility. Higher is better.',
+    'Profit Factor': 'Gross profit / gross loss. Above 1.5 indicates a profitable strategy.',
+    'Gain to Pain': 'Sum of all returns / sum of negative returns. Higher means better risk/reward.',
+    'Win Rate': 'Percentage of days with positive returns.',
+    'Avg Drawdown': 'Average depth of all drawdown periods.',
+    'Ulcer Index': 'Measures downside volatility based on drawdown depth and duration. Lower is better.',
+    'Best Day': 'Highest single-day return.',
+    'Worst Day': 'Lowest single-day return.',
+    'Time in Market': 'Percentage of time the portfolio was invested (not in cash).',
+  };
+
   Widget _metricItemRaw(String label, String display, {Color? valueColor}) {
+    final tooltip = _metricTooltips[label];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+        tooltip != null
+            ? GestureDetector(
+                onTap: () {
+                  showDialog(
+                    context: context,
+                    builder: (_) => AlertDialog(
+                      title: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      content: Text(tooltip, style: const TextStyle(fontSize: 14, height: 1.5)),
+                      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text("OK"))],
+                    ),
+                  );
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                    const SizedBox(width: 3),
+                    Icon(Icons.info_outline, size: 12, color: Colors.grey.shade400),
+                  ],
+                ),
+              )
+            : Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
         const SizedBox(height: 2),
         Text(display,
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
@@ -2384,21 +2478,24 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
-  Widget _metricsGrid(List<Widget?> items) {
+  Widget _metricsGrid(List<Widget?> items, {int columns = 2}) {
     final valid = items.whereType<Widget>().toList();
     if (valid.isEmpty) return const SizedBox.shrink();
     final rows = <Widget>[];
-    for (var i = 0; i < valid.length; i += 2) {
+    for (var i = 0; i < valid.length; i += columns) {
+      final rowChildren = <Widget>[];
+      for (var j = 0; j < columns; j++) {
+        if (j > 0) rowChildren.add(const SizedBox(width: 12));
+        rowChildren.add(
+          Expanded(child: i + j < valid.length ? valid[i + j] : const SizedBox.shrink()),
+        );
+      }
       rows.add(
         Padding(
           padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: valid[i]),
-              const SizedBox(width: 16),
-              Expanded(child: i + 1 < valid.length ? valid[i + 1] : const SizedBox.shrink()),
-            ],
+            children: rowChildren,
           ),
         ),
       );
@@ -2406,7 +2503,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return Column(children: rows);
   }
 
-  Widget _metricsCardGrouped(String title, List<List<Widget?>> groups) {
+  Widget _metricsCardGrouped(String title, List<List<Widget?>> groups, {List<int>? groupColumns}) {
     final groupWidgets = <Widget>[];
     for (var i = 0; i < groups.length; i++) {
       final valid = groups[i].whereType<Widget>().toList();
@@ -2417,7 +2514,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           child: Divider(height: 1, color: Colors.grey.shade200),
         ));
       }
-      groupWidgets.add(_metricsGrid(valid));
+      final cols = (groupColumns != null && i < groupColumns.length) ? groupColumns[i] : 2;
+      groupWidgets.add(_metricsGrid(valid, columns: cols));
     }
     if (groupWidgets.isEmpty) return const SizedBox.shrink();
     return _section(title, Column(crossAxisAlignment: CrossAxisAlignment.start, children: groupWidgets));
