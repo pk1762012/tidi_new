@@ -33,7 +33,10 @@ class CurrentHoldingsPreviewPage extends StatefulWidget {
   /// When true, opens directly in edit mode.
   final bool openedFromEdit;
 
-  /// Broker name for the user.
+  /// Full broker connection with credentials (passed from detail page).
+  final BrokerConnection? brokerConnection;
+
+  /// Legacy: broker name string (for backward compatibility).
   final String? userBroker;
 
   /// Optional callbacks for custom navigation.
@@ -47,6 +50,7 @@ class CurrentHoldingsPreviewPage extends StatefulWidget {
     this.rebalanceFlag = 0,
     this.isConfirmingFailed = false,
     this.openedFromEdit = false,
+    this.brokerConnection,
     this.userBroker,
     this.onProceed,
     this.proceedLabel,
@@ -121,6 +125,7 @@ class _CurrentHoldingsPreviewPageState
 
   // Resolved broker (may change if user connects via palette)
   String? _resolvedBroker;
+  BrokerConnection? _resolvedBrokerConnection;
 
   // Confirm-failed state: index → confirmed
   Map<int, bool> _confirmedStocks = {};
@@ -150,14 +155,14 @@ class _CurrentHoldingsPreviewPageState
 
   /// Matching prod handleCheckStatus: check broker connection before showing
   /// holdings. If broker was already resolved by the previous screen (passed
-  /// via widget.userBroker), trust it — don't re-check and re-prompt.
+  /// via widget.brokerConnection), trust it — don't re-check and re-prompt.
   /// Only show broker selection if no broker was passed at all.
   Future<void> _initWithBrokerCheck() async {
-    _resolvedBroker = widget.userBroker;
+    // Use full BrokerConnection if passed, fallback to legacy string
+    _resolvedBroker = widget.brokerConnection?.broker ?? widget.userBroker;
+    _resolvedBrokerConnection = widget.brokerConnection;
 
     // If broker was already selected (including DummyBroker), skip re-check.
-    // Matching prod: once user chose "Continue without broker", the DummyBroker
-    // selection carries through the entire flow without re-prompting.
     if (_resolvedBroker != null && _resolvedBroker!.isNotEmpty) {
       _fetchHoldings();
       return;
@@ -321,29 +326,42 @@ class _CurrentHoldingsPreviewPageState
     }
 
     try {
-      // Get credentials from getUserDetails
-      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
-      if (userDetails == null) {
-        debugPrint('[MPStatus] getUserDetails returned null — skipping cross-ref');
-        return;
+      // Use passed BrokerConnection credentials if available, else fetch fresh
+      String currentBroker = broker!;
+      String jwtToken = '';
+      String clientCode = '';
+      String sid = '';
+      String serverId = '';
+
+      if (_resolvedBrokerConnection != null &&
+          (_resolvedBrokerConnection!.jwtToken ?? '').isNotEmpty) {
+        jwtToken = _resolvedBrokerConnection!.jwtToken ?? '';
+        clientCode = _resolvedBrokerConnection!.clientCode ?? '';
+        sid = _resolvedBrokerConnection!.sid ?? '';
+        serverId = _resolvedBrokerConnection!.serverId ?? '';
+        debugPrint('[MPStatus] Using passed BrokerConnection credentials');
+      } else {
+        // Fallback: fetch from getUserDetails
+        final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+        if (userDetails == null) {
+          debugPrint('[MPStatus] getUserDetails returned null — skipping cross-ref');
+          return;
+        }
+        currentBroker = (userDetails['user_broker'] ?? broker).toString();
+        final brokerStatus = (userDetails['connect_broker_status'] ?? '').toString();
+        jwtToken = (userDetails['jwtToken'] ?? '').toString();
+        clientCode = (userDetails['clientCode'] ?? '').toString();
+        sid = (userDetails['sid'] ?? '').toString();
+        serverId = (userDetails['serverId'] ?? '').toString();
+
+        if (currentBroker.isEmpty || currentBroker.toLowerCase() == 'dummybroker' ||
+            brokerStatus.toLowerCase() != 'connected') {
+          debugPrint('[MPStatus] Broker not connected — skipping cross-ref');
+          return;
+        }
       }
 
-      final currentBroker = (userDetails['user_broker'] ?? '').toString();
-      final brokerStatus = (userDetails['connect_broker_status'] ?? '').toString();
-      final jwtToken = (userDetails['jwtToken'] ?? '').toString();
-      final clientCode = (userDetails['clientCode'] ?? '').toString();
-      final sid = (userDetails['sid'] ?? '').toString();
-      final serverId = (userDetails['serverId'] ?? '').toString();
-
-      debugPrint('[MPStatus] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus, jwtToken=${jwtToken.isNotEmpty ? "present" : "empty"}');
-
-      // Validate broker connection
-      if (currentBroker.isEmpty ||
-          currentBroker.toLowerCase() == 'dummybroker' ||
-          brokerStatus.toLowerCase() != 'connected') {
-        debugPrint('[MPStatus] Broker not connected — skipping cross-ref');
-        return;
-      }
+      debugPrint('[MPStatus] Using broker=$currentBroker, jwtToken=${jwtToken.isNotEmpty ? "present" : "empty"}');
 
       if (jwtToken.isEmpty) {
         debugPrint('[MPStatus] Broker $currentBroker has no jwtToken — skipping cross-ref');
@@ -746,25 +764,47 @@ class _CurrentHoldingsPreviewPageState
   // Navigation
   // ---------------------------------------------------------------------------
 
-  void _proceedToRebalance() {
+  void _proceedToRebalance() async {
     if (widget.onProceed != null) {
       widget.onProceed!();
-    } else {
-      // Pass held symbols to Step 3 so it can filter sell orders for unheld stocks
-      // (matching prod flow where handleCheckStatus validates holdings before rebalance)
-      final heldSymbols = _stocks.map((s) => s.symbol.toUpperCase()).toSet();
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => RebalanceReviewPage(
-            portfolio: widget.portfolio,
-            email: widget.email,
-            rebalanceFlag: widget.rebalanceFlag,
-            heldSymbols: heldSymbols,
-          ),
-        ),
-      );
+      return;
     }
+
+    // Refresh broker credentials before proceeding (matching prod Step 4:
+    // refreshBrokerStatus() again before /rebalance/calculate, since creds
+    // may have gone stale while user was editing holdings).
+    BrokerConnection? freshBroker = _resolvedBrokerConnection;
+    if (freshBroker != null && freshBroker.broker != 'DummyBroker') {
+      AqApiService.instance.invalidateUserCache();
+      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+      if (userDetails != null) {
+        freshBroker = BrokerConnection(
+          broker: (userDetails['user_broker'] ?? freshBroker.broker).toString(),
+          jwtToken: (userDetails['jwtToken'] ?? '').toString(),
+          clientCode: (userDetails['clientCode'] ?? '').toString(),
+          apiKey: (userDetails['apiKey'] ?? '').toString(),
+          secretKey: (userDetails['secretKey'] ?? '').toString(),
+          sid: (userDetails['sid'] ?? '').toString(),
+          serverId: (userDetails['serverId'] ?? '').toString(),
+          status: 'connected',
+        );
+      }
+    }
+
+    final heldSymbols = _stocks.map((s) => s.symbol.toUpperCase()).toSet();
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RebalanceReviewPage(
+          portfolio: widget.portfolio,
+          email: widget.email,
+          rebalanceFlag: widget.rebalanceFlag,
+          heldSymbols: heldSymbols,
+          brokerConnection: freshBroker,
+        ),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------

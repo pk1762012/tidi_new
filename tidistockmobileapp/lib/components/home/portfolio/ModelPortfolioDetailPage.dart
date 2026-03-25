@@ -876,6 +876,26 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                           if (broker == null || !mounted) return;
                           final prefFlag = await _showRebalancePreferenceSheet();
                           if (prefFlag == null || !mounted) return;
+                          // Validate broker token via fetchFunds (matching prod Step 2)
+                          if (broker.broker != 'DummyBroker') {
+                            try {
+                              final fundsResp = await AqApiService.instance.fetchFunds(
+                                broker: broker.broker, email: userEmail!,
+                                jwtToken: broker.jwtToken, apiKey: broker.apiKey,
+                                clientCode: broker.clientCode, secretKey: broker.secretKey,
+                                sid: broker.sid, serverId: broker.serverId,
+                              );
+                              if (fundsResp.statusCode == 200) {
+                                final fd = jsonDecode(fundsResp.body);
+                                if (fd['status'] == 1 || fd['status'] == 2) {
+                                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('${broker.broker} session expired. Please reconnect.'), backgroundColor: Colors.red.shade700));
+                                  return;
+                                }
+                              }
+                            } catch (_) {}
+                          }
+                          if (!mounted) return;
                           Navigator.push(
                             context,
                             MaterialPageRoute(
@@ -883,7 +903,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                                 portfolio: portfolio,
                                 email: userEmail!,
                                 rebalanceFlag: prefFlag,
-                                userBroker: broker.broker,
+                                brokerConnection: broker,
                               ),
                             ),
                           ).then((_) => _checkPendingRebalance());

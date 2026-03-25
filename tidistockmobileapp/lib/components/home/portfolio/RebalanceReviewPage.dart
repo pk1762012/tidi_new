@@ -29,12 +29,17 @@ class RebalanceReviewPage extends StatefulWidget {
   /// Matches prod flow where handleCheckStatus validates holdings before rebalance.
   final Set<String>? heldSymbols;
 
+  /// Broker connection with full credentials (passed from CurrentHoldingsPreviewPage).
+  /// When provided, skips redundant broker gate and prefetch in _initRebalance.
+  final BrokerConnection? brokerConnection;
+
   const RebalanceReviewPage({
     super.key,
     required this.portfolio,
     required this.email,
     this.rebalanceFlag,
     this.heldSymbols,
+    this.brokerConnection,
   });
 
   @override
@@ -122,26 +127,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // Check for research report link
     _researchReportLink = latestRebalance!.researchReportLink;
 
-    // ── Step 1: Refresh broker status (matching prod refreshBrokerStatus) ──
-    await _prefetchBroker();
-
-    // ── Step 2: Broker gate (matching prod RebalanceCard.js + AllBrokerList.js) ──
-    // If no broker connected, show selection modal BEFORE checking execution status.
-    // This matches prod where broker check happens in handleAcceptClick() before
-    // the rebalance modal opens.
-    if (_connectedBroker == null) {
-      final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
-      if (!hasNoBrokerPref && mounted) {
-        final result = await BrokerSelectionPage.show(context, email: widget.email);
-        if (result != null && result.broker != 'DummyBroker') {
-          // Broker was just connected — re-fetch fresh credentials from DB
-          // (the BrokerSelectionPage's minimal BrokerConnection may not have
-          // jwtToken/apiKey since it was constructed before server propagated).
-          AqApiService.instance.invalidateUserCache();
-          await _prefetchBroker();
-          _connectedBroker ??= result;
+    // ── Step 1: Use broker passed from previous screen, or fetch fresh ──
+    // Matching prod: broker is already resolved by this point (done in
+    // ModelPortfolioDetailPage._ensureBrokerConnected + CurrentHoldingsPreviewPage).
+    if (widget.brokerConnection != null) {
+      _connectedBroker = widget.brokerConnection;
+      debugPrint('[RebalanceReview] Using passed broker: ${_connectedBroker?.broker}');
+    } else {
+      // Fallback for deep links or direct navigation
+      await _prefetchBroker();
+      if (_connectedBroker == null && mounted) {
+        final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
+        if (!hasNoBrokerPref) {
+          final result = await BrokerSelectionPage.show(context, email: widget.email);
+          if (result != null && result.broker != 'DummyBroker') {
+            AqApiService.instance.invalidateUserCache();
+            await _prefetchBroker();
+            _connectedBroker ??= result;
+          }
         }
-        // If user dismissed or chose "Continue without broker", _connectedBroker stays null
       }
     }
 
@@ -645,10 +649,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           }
           // "less than required minimum" = market value dropped below subscription
           // amount. Not a user-actionable error — treat as aligned (0 trades).
-          if (serverMessage.toLowerCase().contains('less than required minimum')) {
+          if (msgLower.contains('less than required minimum')) {
             debugPrint('[RebalanceReview] Portfolio value dropped below subscription — treating as aligned');
             // Fall through to empty buy/sell → _computeRebalanceActions handles as aligned
           }
+
+          // ── Generic status=1 catch-all (matching prod isRebalanceErrorResponse) ──
+          // Any unmatched status:1 with a message is an error — do NOT fall through
+          // to empty buy/sell which would be treated as "already aligned".
+          else if (serverStatus == 1) {
+            _serverErrorMessage = serverMessage;
+            debugPrint('[RebalanceReview] Server status=1 error (unmatched): $serverMessage');
+            return null;
+          }
+        } else if (serverStatus == 1) {
+          // status=1 with empty message — generic server error
+          _serverErrorMessage = 'Rebalance calculation failed. Please try again.';
+          debugPrint('[RebalanceReview] Server status=1 error (no message)');
+          return null;
         }
 
         // Extract CA pending info (matching alphab2b)
