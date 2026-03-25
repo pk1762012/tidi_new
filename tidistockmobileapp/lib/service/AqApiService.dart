@@ -1593,6 +1593,57 @@ class AqApiService {
     return result;
   }
 
+  /// Fetch index quote from tidistock-node backend.
+  /// GET API_URL/index/quote/:symbol — returns cmp, prev_close, change, change_percent.
+  /// This is the primary reliable source for index data (30s server cache, NSE API + Yahoo fallback).
+  Future<Map<String, double>> fetchIndexQuote(String symbol) async {
+    final result = <String, double>{};
+    try {
+      final apiUrl = dotenv.env['API_URL'] ?? '';
+      if (apiUrl.isEmpty) return result;
+
+      final response = await http.get(
+        Uri.parse('${apiUrl}index/quote/${Uri.encodeComponent(symbol)}'),
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        final data = body['data'] ?? body;
+        if (data is Map) {
+          final cmp = data['cmp'] ?? data['current_value'];
+          final prevClose = data['prev_close'] ?? data['previous_close'];
+          final change = data['change'];
+          final changePct = data['change_percent'];
+          if (cmp is num && cmp > 0) result['cmp'] = cmp.toDouble();
+          if (prevClose is num && prevClose > 0) result['prev_close'] = prevClose.toDouble();
+          if (change is num) result['change'] = change.toDouble();
+          if (changePct is num) result['change_percent'] = changePct.toDouble();
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApi] fetchIndexQuote($symbol) error: $e');
+    }
+    return result;
+  }
+
+  /// Fetch all major index quotes in parallel from tidistock-node.
+  /// Returns map of {displayKey: {cmp, prev_close, change, change_percent}}.
+  Future<Map<String, Map<String, double>>> fetchAllIndicesQuotes() async {
+    final indices = {
+      'nifty50': '^NSEI',
+      'sensex': '^BSESN',
+      'bankNifty': '^NSEBANK',
+    };
+
+    final results = <String, Map<String, double>>{};
+    final futures = indices.entries.map((entry) async {
+      final quote = await fetchIndexQuote(entry.value);
+      if (quote.isNotEmpty) results[entry.key] = quote;
+    });
+    await Future.wait(futures);
+    return results;
+  }
+
   /// Fetch previous close prices for market indices.
   /// POST ccxt/misc/indices-previous-close — matching rgx_app MarketIndices.js.
   Future<Map<String, double>> getIndicesPreviousClose(

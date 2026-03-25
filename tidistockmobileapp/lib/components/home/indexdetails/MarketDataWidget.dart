@@ -1,10 +1,7 @@
-import 'dart:convert';
 import 'dart:async';
-import 'dart:io';
-import 'dart:math';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:web_socket_channel/io.dart';
 import 'package:socket_io_client/socket_io_client.dart' as sio;
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'MarketIndexBar.dart';
@@ -71,21 +68,21 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
   Map<String, Map<String, double>> otherIndices = {};
 
-  // Previous close prices (base for change calculation)
+  // Previous close prices (base for change calculation via Socket.IO LTP)
   final Map<String, double> _basePrices = {};
 
   bool _isLoading = true;
   bool _hasReceivedData = false;
 
-  // ── Primary: /ws/indices raw WebSocket (broadcasts live index data) ──
-  IOWebSocketChannel? _wsChannel;
-  StreamSubscription? _wsSubscription;
-  bool _wsConnected = false;
-  bool _wsConnecting = false;
-  int _wsReconnectAttempts = 0;
-  static final _rand = Random();
+  // ── Primary: ccxt-india Socket.IO /indices (real-time, 5s broadcast) ──
+  sio.Socket? _indicesSocket;
+  bool _indicesSocketConnected = false;
 
-  // ── Secondary: Socket.IO /ltp (for individual stock LTP, rgx_app pattern) ──
+  // ── Fallback: tidistock-node REST /index/quote/:symbol (reliable, 30s cache) ──
+  Timer? _restPollTimer;
+  static const _restPollInterval = Duration(seconds: 30);
+
+  // ── Secondary: Socket.IO /ltp (for individual stock LTP updates) ──
   sio.Socket? _socket;
   bool _socketConnected = false;
   final Map<String, Set<String>> _subscribedSymbols = {};
@@ -96,18 +93,14 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   Timer? _uiUpdateTimer;
   bool _hasPendingUpdate = false;
 
-  // Staleness check: if no WS data after this long, fetch via REST
-  Timer? _stalenessTimer;
-  static const _stalenessTimeout = Duration(seconds: 15);
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _startUiUpdateTimer();
-    _startStalenessTimer();
-    _fetchPreviousClose();
-    _connectIndicesWs();
+    _fetchPreviousClose(); // ccxt API for prev_close (dedicated endpoint)
+    _connectIndicesSocketIo();
+    _fetchIndicesFromBackend();
     _connectSocketIo();
   }
 
@@ -119,13 +112,12 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       _disconnectAll();
     }
     if (state == AppLifecycleState.resumed) {
-      _wsReconnectAttempts = 0;
       _hasReceivedData = false;
       _startUiUpdateTimer();
-      _startStalenessTimer();
-      _connectIndicesWs();
-      _connectSocketIo();
       _fetchPreviousClose();
+      _connectIndicesSocketIo();
+      _fetchIndicesFromBackend();
+      _connectSocketIo();
     }
   }
 
@@ -139,148 +131,65 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     });
   }
 
-  /// If no live data arrives within [_stalenessTimeout], fetch via REST as safety net.
-  void _startStalenessTimer() {
-    _stalenessTimer?.cancel();
-    _stalenessTimer = Timer(_stalenessTimeout, () {
-      if (mounted && !_hasReceivedData) {
-        debugPrint('[MarketData] Staleness timeout — WS not delivering data, fetching REST fallback');
-        _fetchRestLivePrices();
-      }
-    });
-  }
-
-  /// REST fallback: fetch live LTP for indices when WebSocket isn't delivering.
-  Future<void> _fetchRestLivePrices() async {
-    try {
-      final orders = _indicesConfig.values
-          .map((c) => {'symbol': c.symbol, 'exchange': c.exchange})
-          .toList();
-      final prices = await AqApiService.instance.fetchMarketDataLtp(orders);
-      if (!mounted || prices.isEmpty) return;
-
-      for (final entry in _indicesConfig.entries) {
-        final config = entry.value;
-        double? ltp = prices[config.symbol];
-        if (ltp == null) {
-          for (final alt in config.alternativeSymbols) {
-            if (prices.containsKey(alt)) { ltp = prices[alt]; break; }
-          }
-        }
-        if (ltp == null || ltp <= 0) continue;
-
-        final basePrice = _basePrices[entry.key] ?? ltp;
-        final change = double.parse((ltp - basePrice).toStringAsFixed(2));
-        final price = double.parse(ltp.toStringAsFixed(2));
-
-        switch (entry.key) {
-          case 'nifty50': nifty = price; niftyChange = change; break;
-          case 'bankNifty': bankNifty = price; bankNiftyChange = change; break;
-          case 'sensex': sensex = price; sensexChange = change; break;
-          case 'finNifty':
-            otherIndices['NIFTY FIN SERVICE'] = {'cmp': price, 'change': change};
-            break;
-        }
-      }
-
-      _isLoading = false;
-      _hasReceivedData = true;
-      _hasPendingUpdate = true;
-    } catch (e) {
-      debugPrint('[MarketData] REST live price fallback error: $e');
-    }
-  }
-
-  Duration _wsReconnectDelay() {
-    final base = 3 * pow(2, _wsReconnectAttempts.clamp(0, 4));
-    final jitter = _rand.nextInt(3000);
-    return Duration(milliseconds: (base * 1000).toInt() + jitter);
-  }
-
   // ══════════════════════════════════════════════════════════════════════
-  // PRIMARY: /ws/indices WebSocket — live index data with prev_close
+  // PRIMARY: ccxt-india Socket.IO /indices namespace (5s broadcast)
+  // Receives indices_snapshot with instrument, cmp, prev_close.
   // ══════════════════════════════════════════════════════════════════════
 
-  Future<void> _connectIndicesWs() async {
-    if (_wsConnecting || _wsConnected) return;
-    _wsConnecting = true;
+  void _connectIndicesSocketIo() {
+    if (_indicesSocketConnected || _indicesSocket != null) return;
 
-    try {
-      await _wsSubscription?.cancel();
-      await _wsChannel?.sink.close();
+    final wsUrl = dotenv.env['MARKET_WS_URL'] ?? dotenv.env['AQ_CCXT_WS_URL'] ?? '';
+    if (wsUrl.isEmpty) return;
 
-      final wsUrl = dotenv.env['MARKET_WS_URL'] ?? '';
-      if (wsUrl.isEmpty) {
-        _wsConnecting = false;
-        return;
-      }
-      final host = Uri.parse(wsUrl).host;
-      final token = dotenv.env['MARKET_DATA_PASSWORD'] ?? '';
+    // Convert wss://websocket.alphaquark.in/ws/indices → https://websocket.alphaquark.in
+    final baseUrl = wsUrl
+        .replaceFirst('wss://', 'https://')
+        .replaceFirst('ws://', 'http://')
+        .replaceAll(RegExp(r'/ws/indices$'), '')
+        .replaceAll(RegExp(r'/ltp$'), '');
 
-      // Clean password: strip surrounding quotes that .env files may include
-      final cleanToken = token.replaceAll('"', '').replaceAll("'", '');
+    debugPrint('[MarketData] Connecting Socket.IO /indices to $baseUrl');
 
-      final wsUri = 'wss://$host/ws/indices';
-      debugPrint('[MarketData WS] Connecting to $wsUri');
-      final ws = await WebSocket.connect(
-        wsUri,
-        headers: {
-          if (cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
-        },
-      ).timeout(const Duration(seconds: 10));
-
-      debugPrint('[MarketData WS] Connected successfully');
-      _wsConnected = true;
-      _wsConnecting = false;
-      _wsReconnectAttempts = 0;
-      _wsChannel = IOWebSocketChannel(ws);
-
-      _wsSubscription = _wsChannel!.stream.listen(
-        (message) {
-          try {
-            final decoded = json.decode(message);
-            if (decoded['type'] == 'indices_snapshot') {
-              _handleIndicesSnapshot(decoded['data'] as List<dynamic>);
-            }
-          } catch (e) {
-            debugPrint('[MarketData WS] decode error: $e');
-          }
-        },
-        onDone: () => _onWsDisconnect(),
-        onError: (e) {
-          debugPrint('[MarketData WS] stream error: $e');
-          // Don't disconnect on transient errors — let the stream continue
-        },
-      );
-    } on TimeoutException {
-      _wsConnecting = false;
-      _wsConnected = false;
-      _scheduleWsReconnect();
-    } catch (e) {
-      debugPrint('[MarketData WS] connect error: $e');
-      _wsConnecting = false;
-      _wsConnected = false;
-      _scheduleWsReconnect();
-    }
-  }
-
-  void _onWsDisconnect() {
-    _wsConnected = false;
-    _wsConnecting = false;
-    _wsReconnectAttempts++;
-    _scheduleWsReconnect();
-  }
-
-  void _scheduleWsReconnect() {
-    if (!mounted) return;
-    Future.delayed(_wsReconnectDelay(), () {
-      if (mounted) _connectIndicesWs();
+    _indicesSocket = sio.io('$baseUrl/indices', <String, dynamic>{
+      'transports': ['websocket'],
+      'autoConnect': true,
+      'reconnection': true,
+      'reconnectionAttempts': 999,
+      'reconnectionDelay': 2000,
+      'timeout': 20000,
     });
+
+    _indicesSocket!.onConnect((_) {
+      debugPrint('[MarketData] Socket.IO /indices connected');
+      _indicesSocketConnected = true;
+    });
+
+    _indicesSocket!.on('indices_snapshot', (data) {
+      if (data == null) return;
+      // Format: {type: 'indices_snapshot', data: [{instrument, cmp, prev_close}]}
+      final payload = data is Map ? data : null;
+      if (payload == null) return;
+      final items = payload['data'];
+      if (items is! List) return;
+      _handleIndicesSnapshot(items);
+    });
+
+    _indicesSocket!.onDisconnect((_) {
+      debugPrint('[MarketData] Socket.IO /indices disconnected');
+      _indicesSocketConnected = false;
+    });
+
+    _indicesSocket!.onConnectError((e) {
+      debugPrint('[MarketData] Socket.IO /indices connect error: $e');
+      _indicesSocketConnected = false;
+    });
+
+    _indicesSocket!.connect();
   }
 
   void _handleIndicesSnapshot(List<dynamic> data) {
     if (!mounted) return;
-    _stalenessTimer?.cancel(); // WS is delivering data
 
     for (var item in data) {
       final instrument = (item['instrument'] ?? '').toString();
@@ -294,7 +203,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       final price = double.parse(cmp.toStringAsFixed(2));
       final upper = instrument.toUpperCase();
 
-      // Match instrument to config
+      // Match NIFTY_50 → nifty50, SENSEX → sensex, NIFTY_BANK → bankNifty
       String? matchedKey;
       for (final entry in _indicesConfig.entries) {
         final config = entry.value;
@@ -306,29 +215,19 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       }
 
       if (matchedKey != null) {
-        // Store prev_close for base price
         if (prevClose > 0) _basePrices[matchedKey] = prevClose;
 
         switch (matchedKey) {
           case 'nifty50':
-            nifty = price;
-            niftyChange = change;
-            break;
+            nifty = price; niftyChange = change; break;
           case 'bankNifty':
-            bankNifty = price;
-            bankNiftyChange = change;
-            break;
+            bankNifty = price; bankNiftyChange = change; break;
           case 'sensex':
-            sensex = price;
-            sensexChange = change;
-            break;
+            sensex = price; sensexChange = change; break;
           case 'finNifty':
             otherIndices['NIFTY FIN SERVICE'] = {'cmp': price, 'change': change};
             break;
         }
-      } else {
-        // Unknown index → put in otherIndices
-        otherIndices[instrument] = {'cmp': price, 'change': change};
       }
     }
 
@@ -338,7 +237,74 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // SECONDARY: Socket.IO /ltp (for stock LTP, rgx_app pattern)
+  // FALLBACK REST: tidistock-node /index/quote/:symbol (30s poll)
+  // Used for initial load and as fallback if Socket.IO /indices isn't up.
+  // ══════════════════════════════════════════════════════════════════════
+
+  Future<void> _fetchIndicesFromBackend() async {
+    _restPollTimer?.cancel();
+
+    try {
+      debugPrint('[MarketData] Fetching indices from tidistock-node REST API');
+      final quotes = await AqApiService.instance.fetchAllIndicesQuotes();
+
+      if (!mounted) return;
+
+      if (quotes.isNotEmpty) {
+        for (final entry in quotes.entries) {
+          final key = entry.key;
+          final q = entry.value;
+          final cmp = q['cmp'] ?? 0.0;
+          final prevClose = q['prev_close'] ?? 0.0;
+          final change = q['change'] ?? (prevClose > 0 ? cmp - prevClose : 0.0);
+
+          if (cmp <= 0) continue;
+
+          final price = double.parse(cmp.toStringAsFixed(2));
+          final chg = double.parse(change.toStringAsFixed(2));
+
+          // Store prev_close for Socket.IO LTP change calculation
+          if (prevClose > 0) _basePrices[key] = prevClose;
+
+          switch (key) {
+            case 'nifty50':
+              nifty = price;
+              niftyChange = chg;
+              break;
+            case 'bankNifty':
+              bankNifty = price;
+              bankNiftyChange = chg;
+              break;
+            case 'sensex':
+              sensex = price;
+              sensexChange = chg;
+              break;
+          }
+        }
+
+        _isLoading = false;
+        _hasReceivedData = true;
+        _hasPendingUpdate = true;
+        debugPrint('[MarketData] REST fetch success: nifty=$nifty sensex=$sensex bankNifty=$bankNifty');
+      } else {
+        debugPrint('[MarketData] REST fetch returned empty — trying CCXT fallback');
+        if (!_hasReceivedData) await _fetchCcxtFallback();
+      }
+    } catch (e) {
+      debugPrint('[MarketData] REST fetch error: $e');
+      if (!_hasReceivedData) await _fetchCcxtFallback();
+    }
+
+    // Schedule next poll
+    if (mounted) {
+      _restPollTimer = Timer(_restPollInterval, () {
+        if (mounted) _fetchIndicesFromBackend();
+      });
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // SECONDARY: Socket.IO /ltp (real-time updates between REST polls)
   // ══════════════════════════════════════════════════════════════════════
 
   void _connectSocketIo() {
@@ -370,7 +336,6 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         'dbName': AqApiService.instance.advisorSubdomain,
       });
 
-      // Subscribe indices via Socket.IO as backup
       Future.delayed(const Duration(milliseconds: 200), () {
         _subscribeAllIndices();
       });
@@ -464,7 +429,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // FALLBACK: Previous close + CCXT historical
+  // PREVIOUS CLOSE: ccxt POST /misc/indices-previous-close (dedicated API)
   // ══════════════════════════════════════════════════════════════════════
 
   Future<void> _fetchPreviousClose() async {
@@ -490,44 +455,40 @@ class MarketDataWidgetState extends State<MarketDataWidget>
             _basePrices[entry.key] = price;
           }
         }
+        debugPrint('[MarketData] Previous close fetched: $_basePrices');
       }
     } catch (e) {
-      debugPrint("[MarketData] Previous close fetch failed: $e");
-    }
-
-    // If WebSocket hasn't delivered data yet, try CCXT as fallback
-    if (!_hasReceivedData) {
-      await _fetchCcxtFallback();
+      debugPrint('[MarketData] Previous close fetch failed: $e');
     }
   }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // FALLBACK: CCXT historical (last resort if backend is down)
+  // ══════════════════════════════════════════════════════════════════════
 
   Future<void> _fetchCcxtFallback() async {
     try {
       final today = DateTime.now();
       final lookback = today.subtract(const Duration(days: 5));
-      final fmt = (DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      fmt(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-      double tempNifty = nifty;
-      double tempNiftyChange = niftyChange;
-      double tempBankNifty = bankNifty;
-      double tempBankNiftyChange = bankNiftyChange;
       bool gotData = false;
 
       final ccxtFutures = <Future>[];
-      if (tempNifty == 0.0) {
+      if (nifty == 0.0) {
         ccxtFutures.add(AqApiService.instance.getIndexData(
           symbol: '^NSEI', startDate: fmt(lookback), endDate: fmt(today),
         ).timeout(const Duration(seconds: 8)).then((resp) {
           if (resp.statusCode == 200) {
-            final dataList = json.decode(resp.body)['data'];
-            if (dataList is List && dataList.isNotEmpty) {
+            final dataList = (resp.body.isNotEmpty ? _tryParseList(resp.body) : null);
+            if (dataList != null && dataList.isNotEmpty) {
               final close = (dataList.last['Close'] ?? 0).toDouble();
               final prev = dataList.length >= 2
                   ? (dataList[dataList.length - 2]['Close'] ?? close).toDouble()
                   : (dataList.last['Open'] ?? close).toDouble();
               if (close > 0) {
-                tempNifty = double.parse(close.toStringAsFixed(2));
-                tempNiftyChange = double.parse((close - prev).toStringAsFixed(2));
+                nifty = double.parse(close.toStringAsFixed(2));
+                niftyChange = double.parse((close - prev).toStringAsFixed(2));
                 gotData = true;
               }
             }
@@ -535,20 +496,20 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         }).catchError((e) => debugPrint("Nifty CCXT: $e")));
       }
 
-      if (tempBankNifty == 0.0) {
+      if (bankNifty == 0.0) {
         ccxtFutures.add(AqApiService.instance.getIndexData(
           symbol: '^NSEBANK', startDate: fmt(lookback), endDate: fmt(today),
         ).timeout(const Duration(seconds: 8)).then((resp) {
           if (resp.statusCode == 200) {
-            final dataList = json.decode(resp.body)['data'];
-            if (dataList is List && dataList.isNotEmpty) {
+            final dataList = (resp.body.isNotEmpty ? _tryParseList(resp.body) : null);
+            if (dataList != null && dataList.isNotEmpty) {
               final close = (dataList.last['Close'] ?? 0).toDouble();
               final prev = dataList.length >= 2
                   ? (dataList[dataList.length - 2]['Close'] ?? close).toDouble()
                   : (dataList.last['Open'] ?? close).toDouble();
               if (close > 0) {
-                tempBankNifty = double.parse(close.toStringAsFixed(2));
-                tempBankNiftyChange = double.parse((close - prev).toStringAsFixed(2));
+                bankNifty = double.parse(close.toStringAsFixed(2));
+                bankNiftyChange = double.parse((close - prev).toStringAsFixed(2));
                 gotData = true;
               }
             }
@@ -561,8 +522,8 @@ class MarketDataWidgetState extends State<MarketDataWidget>
           symbol: '^BSESN', startDate: fmt(lookback), endDate: fmt(today),
         ).timeout(const Duration(seconds: 8)).then((resp) {
           if (resp.statusCode == 200) {
-            final dataList = json.decode(resp.body)['data'];
-            if (dataList is List && dataList.isNotEmpty) {
+            final dataList = (resp.body.isNotEmpty ? _tryParseList(resp.body) : null);
+            if (dataList != null && dataList.isNotEmpty) {
               final close = (dataList.last['Close'] ?? 0).toDouble();
               final prev = dataList.length >= 2
                   ? (dataList[dataList.length - 2]['Close'] ?? close).toDouble()
@@ -580,18 +541,30 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       if (ccxtFutures.isNotEmpty) await Future.wait(ccxtFutures);
 
       if (!mounted) return;
-      if (gotData || tempNifty > 0.0 || tempBankNifty > 0.0) {
+      if (gotData) {
         _hasReceivedData = true;
-        setState(() {
-          nifty = tempNifty;
-          niftyChange = tempNiftyChange;
-          bankNifty = tempBankNifty;
-          bankNiftyChange = tempBankNiftyChange;
-          _isLoading = false;
-        });
+        _isLoading = false;
+        _hasPendingUpdate = true;
       }
     } catch (e) {
       debugPrint("CCXT fallback error: $e");
+    }
+  }
+
+  List<dynamic>? _tryParseList(String body) {
+    try {
+      final decoded = _safeJsonDecode(body);
+      if (decoded is Map) return decoded['data'] as List?;
+      if (decoded is List) return decoded;
+    } catch (_) {}
+    return null;
+  }
+
+  dynamic _safeJsonDecode(String s) {
+    try {
+      return const JsonDecoder().convert(s);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -600,30 +573,26 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   void retryConnection() {
     setState(() { _isLoading = true; });
     _disconnectAll();
-    // Reset so fresh connections and CCXT fallback can run
-    _wsReconnectAttempts = 0;
     _hasReceivedData = false;
     _startUiUpdateTimer();
-    _startStalenessTimer();
-    _fetchPreviousClose();
-    _connectIndicesWs();
+    _connectIndicesSocketIo();
+    _fetchIndicesFromBackend();
     _connectSocketIo();
   }
 
   void _disconnectAll() {
     _uiUpdateTimer?.cancel();
     _uiUpdateTimer = null;
-    _stalenessTimer?.cancel();
+    _restPollTimer?.cancel();
+    _restPollTimer = null;
     for (final t in _fallbackTimers.values) { t.cancel(); }
     _fallbackTimers.clear();
-    // WS
-    _wsSubscription?.cancel();
-    _wsSubscription = null;
-    _wsChannel?.sink.close();
-    _wsChannel = null;
-    _wsConnected = false;
-    _wsConnecting = false;
-    // Socket.IO
+    // Socket.IO /indices
+    _indicesSocket?.disconnect();
+    _indicesSocket?.dispose();
+    _indicesSocket = null;
+    _indicesSocketConnected = false;
+    // Socket.IO /ltp
     _socket?.disconnect();
     _socket?.dispose();
     _socket = null;
@@ -653,7 +622,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       sensexChange: sensexChange,
       otherIndices: allOtherIndices,
       isLoading: _isLoading,
-      hasError: false, // never show error — always show loading shimmer
+      hasError: false,
       onRetry: retryConnection,
     );
   }
