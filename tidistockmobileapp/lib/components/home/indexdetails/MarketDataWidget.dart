@@ -178,9 +178,16 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         (message) {
           try {
             final decoded = json.decode(message);
-            if (decoded['type'] == 'indices_snapshot') {
-              _handleIndicesSnapshot(decoded['data'] as List<dynamic>);
+            final type = decoded['type']?.toString() ?? '';
+            if (type == 'indices_snapshot') {
+              final data = decoded['data'];
+              if (data is List && data.isNotEmpty) {
+                // Log first item for debugging
+                debugPrint('[MarketData WS] snapshot: ${data.first}');
+                _handleIndicesSnapshot(data);
+              }
             }
+            // Ignore heartbeat messages
           } catch (e) {
             debugPrint('[MarketData WS] decode error: $e');
           }
@@ -221,12 +228,9 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     for (var item in data) {
       final instrument = (item['instrument'] ?? '').toString();
       final cmp = (item['cmp'] is num) ? (item['cmp'] as num).toDouble() : 0.0;
-      final prevClose = (item['prev_close'] is num) ? (item['prev_close'] as num).toDouble() : 0.0;
+      final wsPrevClose = (item['prev_close'] is num) ? (item['prev_close'] as num).toDouble() : 0.0;
       if (cmp <= 0) continue;
 
-      final change = prevClose > 0
-          ? double.parse((cmp - prevClose).toStringAsFixed(2))
-          : 0.0;
       final price = double.parse(cmp.toStringAsFixed(2));
       final upper = instrument.toUpperCase();
 
@@ -242,7 +246,15 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       }
 
       if (matchedKey != null) {
-        if (prevClose > 0) _basePrices[matchedKey] = prevClose;
+        // Prefer prev_close from ccxt API (_basePrices) over WS value.
+        // Only update _basePrices from WS if we don't have one yet.
+        if (wsPrevClose > 0 && !_basePrices.containsKey(matchedKey)) {
+          _basePrices[matchedKey] = wsPrevClose;
+        }
+        final prevClose = _basePrices[matchedKey] ?? wsPrevClose;
+        final change = prevClose > 0
+            ? double.parse((price - prevClose).toStringAsFixed(2))
+            : 0.0;
 
         switch (matchedKey) {
           case 'nifty50':
