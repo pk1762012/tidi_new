@@ -119,21 +119,56 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     latestRebalance = history.last;
     previousRebalance = history.length > 1 ? history[history.length - 2] : null;
 
-    // Check execution status for the latest rebalance
-    final execForUser = latestRebalance!.getExecutionForUser(widget.email);
-    if (execForUser != null) {
-      if (execForUser.isExecuted) {
-        _alreadyExecuted = true;
-      } else if (execForUser.status.toLowerCase() == 'partial') {
-        _partiallyExecuted = true;
-      }
-    }
-
     // Check for research report link
     _researchReportLink = latestRebalance!.researchReportLink;
 
-    // Pre-fetch connected broker for credential passthrough
+    // ── Step 1: Refresh broker status (matching prod refreshBrokerStatus) ──
     await _prefetchBroker();
+
+    // ── Step 2: Broker gate (matching prod RebalanceCard.js + AllBrokerList.js) ──
+    // If no broker connected, show selection modal BEFORE checking execution status.
+    // This matches prod where broker check happens in handleAcceptClick() before
+    // the rebalance modal opens.
+    if (_connectedBroker == null) {
+      final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
+      if (!hasNoBrokerPref && mounted) {
+        final result = await BrokerSelectionPage.show(context, email: widget.email);
+        if (result != null && result.broker != 'DummyBroker') {
+          _connectedBroker = result;
+        }
+        // If user dismissed or chose "Continue without broker", _connectedBroker stays null
+      }
+    }
+
+    // ── Step 3: Check execution status (matching prod DashboardLayout.js) ──
+    // Prod logic: prioritize DummyBroker execution, but if a real broker is now
+    // connected, we should call /rebalance/calculate which resets status to "toExecute".
+    final allExecs = latestRebalance!.subscriberExecutions
+        .where((e) => e.userEmail == widget.email)
+        .toList();
+
+    // Find execution matching current broker context
+    SubscriberExecution? relevantExec;
+    if (_connectedBroker != null && _connectedBroker!.broker != 'DummyBroker') {
+      // Real broker connected — check if there's an execution for THIS broker
+      relevantExec = allExecs.where((e) =>
+          e.userBroker?.toLowerCase() == _connectedBroker!.broker.toLowerCase()
+      ).firstOrNull;
+      // If no execution for this broker, it's a fresh execution (toExecute)
+      // Do NOT use DummyBroker's "executed" status here
+    } else {
+      // No real broker — use prod priority: DummyBroker first, then any
+      relevantExec = allExecs.where((e) => e.userBroker == 'DummyBroker').firstOrNull
+          ?? allExecs.firstOrNull;
+    }
+
+    if (relevantExec != null) {
+      if (relevantExec.isExecuted) {
+        _alreadyExecuted = true;
+      } else if (relevantExec.status.toLowerCase() == 'partial') {
+        _partiallyExecuted = true;
+      }
+    }
 
     // Use pre-selected preference if provided (from CurrentHoldingsPreviewPage flow),
     // otherwise show the preference modal (matching prod RebalanceCard.js step order).
@@ -143,35 +178,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       await _showRebalancePreferenceModal();
     }
 
-    // If already executed, skip /rebalance/calculate entirely.
-    // The calculate endpoint resets subscriberExecution to toExecute internally,
-    // which would undo the executed status.
+    // If already executed with the SAME broker context, skip calculate.
     if (_alreadyExecuted) {
       setState(() => loading = false);
       return;
     }
 
+    // ── Step 4: Calculate rebalance ──
+    // This also resets subscriberExecution to "toExecute" on the backend.
     await _computeRebalanceActions(history);
 
-    // Broker connection gate (matching prod AllBrokerList.js):
-    // If no broker is connected, show BrokerSelectionPage so the user can
-    // connect one. Only enter DummyBroker mode if the user explicitly
-    // chose "Continue without connecting broker" previously.
+    // DummyBroker mode if still no broker connected
     if (_connectedBroker == null && actions.isNotEmpty) {
-      final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
-      if (hasNoBrokerPref) {
-        _isDummyBrokerMode = true;
-        _initEditableData();
-      } else if (mounted) {
-        final result = await BrokerSelectionPage.show(context, email: widget.email);
-        if (result != null && result.broker != 'DummyBroker') {
-          _connectedBroker = result;
-        } else {
-          // User chose "Continue without broker" or dismissed the modal
-          _isDummyBrokerMode = true;
-          _initEditableData();
-        }
-      }
+      _isDummyBrokerMode = true;
+      _initEditableData();
     }
   }
 
