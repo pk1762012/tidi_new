@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:socket_io_client/socket_io_client.dart' as sio;
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'MarketIndexBar.dart';
@@ -74,9 +76,12 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   bool _isLoading = true;
   bool _hasReceivedData = false;
 
-  // ── Primary: ccxt-india Socket.IO /indices (real-time, 5s broadcast) ──
-  sio.Socket? _indicesSocket;
-  bool _indicesSocketConnected = false;
+  // ── Primary: raw WebSocket /ws/indices (real-time, 1s broadcast from server) ──
+  IOWebSocketChannel? _wsChannel;
+  StreamSubscription? _wsSubscription;
+  bool _wsConnected = false;
+  bool _wsConnecting = false;
+  int _wsReconnectAttempts = 0;
 
   // ── Fallback: tidistock-node REST /index/quote/:symbol (reliable, 30s cache) ──
   Timer? _restPollTimer;
@@ -113,6 +118,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     }
     if (state == AppLifecycleState.resumed) {
       _hasReceivedData = false;
+      _wsReconnectAttempts = 0;
       _startUiUpdateTimer();
       _fetchPreviousClose();
       _connectIndicesSocketIo();
@@ -132,60 +138,81 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // PRIMARY: ccxt-india Socket.IO /indices namespace (5s broadcast)
-  // Receives indices_snapshot with instrument, cmp, prev_close.
+  // PRIMARY: raw WebSocket /ws/indices (server broadcasts every 1s)
+  // Server is Starlette/FastAPI with Bearer auth, sends indices_snapshot.
   // ══════════════════════════════════════════════════════════════════════
 
-  void _connectIndicesSocketIo() {
-    if (_indicesSocketConnected || _indicesSocket != null) return;
+  Future<void> _connectIndicesSocketIo() async {
+    if (_wsConnecting || _wsConnected) return;
+    _wsConnecting = true;
 
-    final wsUrl = dotenv.env['MARKET_WS_URL'] ?? dotenv.env['AQ_CCXT_WS_URL'] ?? '';
-    if (wsUrl.isEmpty) return;
+    try {
+      await _wsSubscription?.cancel();
+      await _wsChannel?.sink.close();
 
-    // Convert wss://websocket.alphaquark.in/ws/indices → https://websocket.alphaquark.in
-    final baseUrl = wsUrl
-        .replaceFirst('wss://', 'https://')
-        .replaceFirst('ws://', 'http://')
-        .replaceAll(RegExp(r'/ws/indices$'), '')
-        .replaceAll(RegExp(r'/ltp$'), '');
+      final wsUrl = dotenv.env['MARKET_WS_URL'] ?? '';
+      if (wsUrl.isEmpty) { _wsConnecting = false; return; }
 
-    debugPrint('[MarketData] Connecting Socket.IO /indices to $baseUrl');
+      // Ensure the URL is wss:// and ends with /ws/indices
+      final host = Uri.parse(wsUrl).host;
+      final token = (dotenv.env['MARKET_DATA_PASSWORD'] ?? '')
+          .replaceAll('"', '').replaceAll("'", '');
 
-    _indicesSocket = sio.io('$baseUrl/indices', <String, dynamic>{
-      'transports': ['websocket'],
-      'autoConnect': true,
-      'reconnection': true,
-      'reconnectionAttempts': 999,
-      'reconnectionDelay': 2000,
-      'timeout': 20000,
+      final wsUri = 'wss://$host/ws/indices';
+      debugPrint('[MarketData WS] Connecting to $wsUri');
+
+      final ws = await WebSocket.connect(
+        wsUri,
+        headers: {
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 10));
+
+      debugPrint('[MarketData WS] Connected successfully');
+      _wsConnected = true;
+      _wsConnecting = false;
+      _wsReconnectAttempts = 0;
+      _wsChannel = IOWebSocketChannel(ws);
+
+      _wsSubscription = _wsChannel!.stream.listen(
+        (message) {
+          try {
+            final decoded = json.decode(message);
+            if (decoded['type'] == 'indices_snapshot') {
+              _handleIndicesSnapshot(decoded['data'] as List<dynamic>);
+            }
+          } catch (e) {
+            debugPrint('[MarketData WS] decode error: $e');
+          }
+        },
+        onDone: () {
+          _wsConnected = false;
+          _wsConnecting = false;
+          _wsReconnectAttempts++;
+          _scheduleWsReconnect();
+        },
+        onError: (e) {
+          debugPrint('[MarketData WS] stream error: $e');
+        },
+      );
+    } on TimeoutException {
+      _wsConnecting = false;
+      _wsConnected = false;
+      _scheduleWsReconnect();
+    } catch (e) {
+      debugPrint('[MarketData WS] connect error: $e');
+      _wsConnecting = false;
+      _wsConnected = false;
+      _scheduleWsReconnect();
+    }
+  }
+
+  void _scheduleWsReconnect() {
+    if (!mounted) return;
+    final delay = Duration(seconds: 3 * (1 << _wsReconnectAttempts.clamp(0, 4)));
+    Future.delayed(delay, () {
+      if (mounted) _connectIndicesSocketIo();
     });
-
-    _indicesSocket!.onConnect((_) {
-      debugPrint('[MarketData] Socket.IO /indices connected');
-      _indicesSocketConnected = true;
-    });
-
-    _indicesSocket!.on('indices_snapshot', (data) {
-      if (data == null) return;
-      // Format: {type: 'indices_snapshot', data: [{instrument, cmp, prev_close}]}
-      final payload = data is Map ? data : null;
-      if (payload == null) return;
-      final items = payload['data'];
-      if (items is! List) return;
-      _handleIndicesSnapshot(items);
-    });
-
-    _indicesSocket!.onDisconnect((_) {
-      debugPrint('[MarketData] Socket.IO /indices disconnected');
-      _indicesSocketConnected = false;
-    });
-
-    _indicesSocket!.onConnectError((e) {
-      debugPrint('[MarketData] Socket.IO /indices connect error: $e');
-      _indicesSocketConnected = false;
-    });
-
-    _indicesSocket!.connect();
   }
 
   void _handleIndicesSnapshot(List<dynamic> data) {
@@ -574,6 +601,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     setState(() { _isLoading = true; });
     _disconnectAll();
     _hasReceivedData = false;
+    _wsReconnectAttempts = 0;
     _startUiUpdateTimer();
     _connectIndicesSocketIo();
     _fetchIndicesFromBackend();
@@ -587,11 +615,13 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     _restPollTimer = null;
     for (final t in _fallbackTimers.values) { t.cancel(); }
     _fallbackTimers.clear();
-    // Socket.IO /indices
-    _indicesSocket?.disconnect();
-    _indicesSocket?.dispose();
-    _indicesSocket = null;
-    _indicesSocketConnected = false;
+    // Raw WebSocket /ws/indices
+    _wsSubscription?.cancel();
+    _wsSubscription = null;
+    _wsChannel?.sink.close();
+    _wsChannel = null;
+    _wsConnected = false;
+    _wsConnecting = false;
     // Socket.IO /ltp
     _socket?.disconnect();
     _socket?.dispose();
