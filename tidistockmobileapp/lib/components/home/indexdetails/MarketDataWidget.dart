@@ -247,11 +247,16 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
       if (matchedKey != null) {
         // Prefer prev_close from ccxt API (_basePrices) over WS value.
-        // Only update _basePrices from WS if we don't have one yet.
         if (wsPrevClose > 0 && !_basePrices.containsKey(matchedKey)) {
           _basePrices[matchedKey] = wsPrevClose;
         }
         final prevClose = _basePrices[matchedKey] ?? wsPrevClose;
+
+        // Skip stale WS data: when cmp == prev_close the Redis cache is
+        // returning yesterday's closing price (market closed / no live feed).
+        // The REST endpoint has the authoritative value — don't overwrite it.
+        if (prevClose > 0 && (price - prevClose).abs() < 0.01) continue;
+
         final change = prevClose > 0
             ? double.parse((price - prevClose).toStringAsFixed(2))
             : 0.0;
