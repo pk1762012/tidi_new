@@ -153,11 +153,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     await _computeRebalanceActions(history);
 
-    // Check if user is in DummyBroker (non-broker) mode
-    // matching alphab2b UpdateRebalanceModal.js selectNonBroker check
+    // Broker connection gate (matching prod AllBrokerList.js):
+    // If no broker is connected, show BrokerSelectionPage so the user can
+    // connect one. Only enter DummyBroker mode if the user explicitly
+    // chose "Continue without connecting broker" previously.
     if (_connectedBroker == null && actions.isNotEmpty) {
-      _isDummyBrokerMode = true;
-      _initEditableData();
+      final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
+      if (hasNoBrokerPref) {
+        _isDummyBrokerMode = true;
+        _initEditableData();
+      } else if (mounted) {
+        final result = await BrokerSelectionPage.show(context, email: widget.email);
+        if (result != null && result.broker != 'DummyBroker') {
+          _connectedBroker = result;
+        } else {
+          // User chose "Continue without broker" or dismissed the modal
+          _isDummyBrokerMode = true;
+          _initEditableData();
+        }
+      }
     }
   }
 
