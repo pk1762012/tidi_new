@@ -1385,6 +1385,46 @@ class AqApiService {
   }
 
   // ---------------------------------------------------------------------------
+  // Order book polling (matching prod brokerPublisher.js + UpdateRebalanceModal)
+  // ---------------------------------------------------------------------------
+
+  /// Returns the CCXT order book endpoint for a given broker.
+  /// Matching prod getOrderBookEndpoint() in brokerPublisher.js.
+  String? getOrderBookEndpoint(String broker) {
+    final slug = {
+      'Zerodha': 'zerodha',
+      'Fyers': 'fyers',
+    }[broker];
+    if (slug != null) return '${ccxtUrl}$slug/order-book';
+    return null;
+  }
+
+  /// Fetch broker order book for order-polling fallback.
+  /// POST {ccxtBaseUrl}{broker}/order-book with userEmail.
+  /// Returns list of orders (each with orderId, tradingsymbol, etc.).
+  Future<List<Map<String, dynamic>>> fetchOrderBook(String broker, String email) async {
+    final endpoint = getOrderBookEndpoint(broker);
+    if (endpoint == null) return [];
+    try {
+      final response = await http.post(
+        Uri.parse(endpoint),
+        headers: _headers(),
+        body: jsonEncode({'userEmail': email}),
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final orderBook = data['orderBook'];
+        if (orderBook is List) {
+          return orderBook.cast<Map<String, dynamic>>();
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApi] fetchOrderBook error: $e');
+    }
+    return [];
+  }
+
+  // ---------------------------------------------------------------------------
   // MPStatusModal helpers (matching prod MPStatusModal.js)
   // ---------------------------------------------------------------------------
 

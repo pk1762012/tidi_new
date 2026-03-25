@@ -96,11 +96,16 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   Timer? _uiUpdateTimer;
   bool _hasPendingUpdate = false;
 
+  // Staleness check: if no WS data after this long, fetch via REST
+  Timer? _stalenessTimer;
+  static const _stalenessTimeout = Duration(seconds: 15);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _startUiUpdateTimer();
+    _startStalenessTimer();
     _fetchPreviousClose();
     _connectIndicesWs();
     _connectSocketIo();
@@ -115,10 +120,12 @@ class MarketDataWidgetState extends State<MarketDataWidget>
     }
     if (state == AppLifecycleState.resumed) {
       _wsReconnectAttempts = 0;
+      _hasReceivedData = false;
       _startUiUpdateTimer();
+      _startStalenessTimer();
       _connectIndicesWs();
       _connectSocketIo();
-      if (!_hasReceivedData) _fetchPreviousClose();
+      _fetchPreviousClose();
     }
   }
 
@@ -130,6 +137,58 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         setState(() {});
       }
     });
+  }
+
+  /// If no live data arrives within [_stalenessTimeout], fetch via REST as safety net.
+  void _startStalenessTimer() {
+    _stalenessTimer?.cancel();
+    _stalenessTimer = Timer(_stalenessTimeout, () {
+      if (mounted && !_hasReceivedData) {
+        debugPrint('[MarketData] Staleness timeout — WS not delivering data, fetching REST fallback');
+        _fetchRestLivePrices();
+      }
+    });
+  }
+
+  /// REST fallback: fetch live LTP for indices when WebSocket isn't delivering.
+  Future<void> _fetchRestLivePrices() async {
+    try {
+      final orders = _indicesConfig.values
+          .map((c) => {'symbol': c.symbol, 'exchange': c.exchange})
+          .toList();
+      final prices = await AqApiService.instance.fetchMarketDataLtp(orders);
+      if (!mounted || prices.isEmpty) return;
+
+      for (final entry in _indicesConfig.entries) {
+        final config = entry.value;
+        double? ltp = prices[config.symbol];
+        if (ltp == null) {
+          for (final alt in config.alternativeSymbols) {
+            if (prices.containsKey(alt)) { ltp = prices[alt]; break; }
+          }
+        }
+        if (ltp == null || ltp <= 0) continue;
+
+        final basePrice = _basePrices[entry.key] ?? ltp;
+        final change = double.parse((ltp - basePrice).toStringAsFixed(2));
+        final price = double.parse(ltp.toStringAsFixed(2));
+
+        switch (entry.key) {
+          case 'nifty50': nifty = price; niftyChange = change; break;
+          case 'bankNifty': bankNifty = price; bankNiftyChange = change; break;
+          case 'sensex': sensex = price; sensexChange = change; break;
+          case 'finNifty':
+            otherIndices['NIFTY FIN SERVICE'] = {'cmp': price, 'change': change};
+            break;
+        }
+      }
+
+      _isLoading = false;
+      _hasReceivedData = true;
+      _hasPendingUpdate = true;
+    } catch (e) {
+      debugPrint('[MarketData] REST live price fallback error: $e');
+    }
   }
 
   Duration _wsReconnectDelay() {
@@ -158,12 +217,15 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       final host = Uri.parse(wsUrl).host;
       final token = dotenv.env['MARKET_DATA_PASSWORD'] ?? '';
 
+      // Clean password: strip surrounding quotes that .env files may include
+      final cleanToken = token.replaceAll('"', '').replaceAll("'", '');
+
       final wsUri = 'wss://$host/ws/indices';
       debugPrint('[MarketData WS] Connecting to $wsUri');
       final ws = await WebSocket.connect(
         wsUri,
         headers: {
-          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          if (cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
         },
       ).timeout(const Duration(seconds: 10));
 
@@ -185,8 +247,10 @@ class MarketDataWidgetState extends State<MarketDataWidget>
           }
         },
         onDone: () => _onWsDisconnect(),
-        onError: (_) => _onWsDisconnect(),
-        cancelOnError: true,
+        onError: (e) {
+          debugPrint('[MarketData WS] stream error: $e');
+          // Don't disconnect on transient errors — let the stream continue
+        },
       );
     } on TimeoutException {
       _wsConnecting = false;
@@ -216,6 +280,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
 
   void _handleIndicesSnapshot(List<dynamic> data) {
     if (!mounted) return;
+    _stalenessTimer?.cancel(); // WS is delivering data
 
     for (var item in data) {
       final instrument = (item['instrument'] ?? '').toString();
@@ -535,6 +600,11 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   void retryConnection() {
     setState(() { _isLoading = true; });
     _disconnectAll();
+    // Reset so fresh connections and CCXT fallback can run
+    _wsReconnectAttempts = 0;
+    _hasReceivedData = false;
+    _startUiUpdateTimer();
+    _startStalenessTimer();
     _fetchPreviousClose();
     _connectIndicesWs();
     _connectSocketIo();
@@ -543,6 +613,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
   void _disconnectAll() {
     _uiUpdateTimer?.cancel();
     _uiUpdateTimer = null;
+    _stalenessTimer?.cancel();
     for (final t in _fallbackTimers.values) { t.cancel(); }
     _fallbackTimers.clear();
     // WS

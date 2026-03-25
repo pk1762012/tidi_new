@@ -63,6 +63,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // Delayed status poll timer
   Timer? _statusPollTimer;
 
+  // ── Order book polling fallback (matching prod UpdateRebalanceModal.js) ──
+  // When Kite basket redirect doesn't fire, we poll the broker order book
+  // to detect when new orders appear that match our stocks.
+  bool _publisherProcessed = false;
+  Timer? _orderPollingTimer;
+  Timer? _orderPollingTimeout;
+  Set<String> _baselineOrderIds = {};
+  static const _pollIntervalMs = 5000; // 5 seconds
+  static const _pollTimeoutMs = 240000; // 4 minutes
+
   // Execution date recorded when orders are placed
   final DateTime _executionDate = DateTime.now();
 
@@ -89,6 +99,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   @override
   void dispose() {
     _statusPollTimer?.cancel();
+    _stopOrderPolling();
     super.dispose();
   }
 
@@ -380,10 +391,111 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   }
 
   // ---------------------------------------------------------------------------
+  // Order book polling fallback (matching prod UpdateRebalanceModal.js)
+  // ---------------------------------------------------------------------------
+
+  void _stopOrderPolling() {
+    _orderPollingTimer?.cancel();
+    _orderPollingTimer = null;
+    _orderPollingTimeout?.cancel();
+    _orderPollingTimeout = null;
+  }
+
+  /// Start polling the broker order book after the Kite basket WebView opens.
+  /// Captures baseline orders, then polls every 5s for new matching orders.
+  Future<void> _startOrderPolling(List<Map<String, dynamic>> stockDetails) async {
+    final broker = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+        ? OrderExecutionService.instance.lastUsedBrokerName
+        : 'Zerodha';
+
+    // 1. Capture baseline order book
+    final baseline = await AqApiService.instance.fetchOrderBook(broker, widget.email);
+    _baselineOrderIds = baseline
+        .map((o) => (o['orderId'] ?? o['order_id'] ?? '').toString())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    debugPrint('[OrderPolling] Baseline: ${_baselineOrderIds.length} existing orders');
+
+    // 2. Build expected symbols set (normalised, lowercase, no -EQ/-BE suffix)
+    final expectedSymbols = stockDetails
+        .map((s) => (s['tradingSymbol'] ?? s['symbol'] ?? '')
+            .toString()
+            .toLowerCase()
+            .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), ''))
+        .where((s) => s.isNotEmpty)
+        .toSet();
+
+    // 3. Poll every 5 seconds
+    _orderPollingTimer = Timer.periodic(
+      const Duration(milliseconds: _pollIntervalMs),
+      (_) async {
+        if (_publisherProcessed || !mounted) {
+          _stopOrderPolling();
+          return;
+        }
+
+        final current = await AqApiService.instance.fetchOrderBook(broker, widget.email);
+        final newOrders = current.where((o) {
+          final id = (o['orderId'] ?? o['order_id'] ?? '').toString();
+          return id.isNotEmpty && !_baselineOrderIds.contains(id);
+        }).toList();
+
+        if (newOrders.isEmpty) return;
+
+        // Check if any new orders match our expected stocks
+        final matchingOrders = newOrders.where((o) {
+          final sym = (o['tradingsymbol'] ?? o['symbol'] ?? o['tradingSymbol'] ?? '')
+              .toString()
+              .toLowerCase()
+              .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), '');
+          return expectedSymbols.contains(sym);
+        }).toList();
+
+        if (matchingOrders.isNotEmpty && !_publisherProcessed) {
+          debugPrint('[OrderPolling] Detected ${matchingOrders.length} new matching orders — triggering post-order flow');
+          _publisherProcessed = true;
+          _stopOrderPolling();
+          _handleZerodhaBasketSuccess();
+        }
+      },
+    );
+
+    // 4. Timeout after 4 minutes
+    _orderPollingTimeout = Timer(
+      const Duration(milliseconds: _pollTimeoutMs),
+      () {
+        if (_orderPollingTimer != null && !_publisherProcessed && mounted) {
+          debugPrint('[OrderPolling] Timed out after 4 minutes');
+          _stopOrderPolling();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'No new orders were detected. It seems the order was not placed in the broker window. Please try again.',
+              ),
+              backgroundColor: Colors.amber.shade700,
+              duration: const Duration(seconds: 10),
+            ),
+          );
+          if (mounted) {
+            setState(() {
+              _state = 'error';
+              hasError = true;
+              errorMessage = 'No orders detected from Kite. Please try again.';
+            });
+          }
+        }
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // Zerodha WebView Basket Flow
   // ---------------------------------------------------------------------------
 
   void _setupZerodhaWebView(String apiKey, List<Map<String, dynamic>> basketItems) {
+    // Reset dedup flag for this execution attempt
+    _publisherProcessed = false;
+
     final basketJson = jsonEncode(basketItems);
     final html = '''
 <html>
@@ -422,6 +534,13 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       ..loadHtmlString(html);
 
     setState(() => _state = 'zerodha_webview');
+
+    // Start order book polling as fallback (matching prod UpdateRebalanceModal.js).
+    // If the Kite redirect fires first, _handleZerodhaBasketSuccess sets
+    // _publisherProcessed=true and stops polling. If it doesn't, polling
+    // detects new orders and triggers the same flow.
+    debugPrint('[OrderPolling] Kite basket WebView opened — starting order book polling');
+    _startOrderPolling(_zerodhaStockDetails ?? widget.orders);
   }
 
   bool _isZerodhaSuccessUrl(String url) {
@@ -437,7 +556,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   }
 
   Future<void> _handleZerodhaBasketSuccess() async {
-    if (_state == 'recording') return;
+    // Dedup: prevent double-processing if both callback AND polling fire
+    if (_state == 'recording' || _publisherProcessed) return;
+    _publisherProcessed = true;
+    _stopOrderPolling();
     setState(() => _state = 'recording');
 
     try {

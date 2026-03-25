@@ -175,6 +175,16 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
         final any = connectedBrokers.where((b) => b.isConnected).firstOrNull;
         if (any != null) {
           Navigator.pop(context, any);
+        } else {
+          // Auth succeeded (result == true) but server hasn't propagated yet.
+          // Return a minimal connection so the caller can proceed — matching
+          // the fact that BrokerAuthPage already called connect-broker API.
+          Navigator.pop(context, BrokerConnection(
+            id: '',
+            broker: brokerConfig.name,
+            clientCode: '',
+            status: 'connected',
+          ));
         }
       }
     }
