@@ -134,7 +134,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       if (!hasNoBrokerPref && mounted) {
         final result = await BrokerSelectionPage.show(context, email: widget.email);
         if (result != null && result.broker != 'DummyBroker') {
-          _connectedBroker = result;
+          // Broker was just connected — re-fetch fresh credentials from DB
+          // (the BrokerSelectionPage's minimal BrokerConnection may not have
+          // jwtToken/apiKey since it was constructed before server propagated).
+          AqApiService.instance.invalidateUserCache();
+          await _prefetchBroker();
+          _connectedBroker ??= result;
         }
         // If user dismissed or chose "Continue without broker", _connectedBroker stays null
       }
@@ -594,12 +599,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         final serverStatus = data['status'];
         final serverMessage = (data['message'] ?? '').toString();
 
-        // Server may return empty buy/sell with a message explaining why
-        // (e.g. subscription amount not set). Detect by message text regardless
-        // of status value, since status:1 is normal success.
+        // Server may return empty buy/sell with a message explaining why.
+        // status:1 with auth errors means broker credentials are invalid — do NOT
+        // treat as "already aligned". Matching prod: error states prevent execution.
         if (serverMessage.isNotEmpty) {
+          // Broker auth error (invalid token, expired session, etc.)
+          // Do NOT treat empty buy/sell as "aligned" — this is a credential issue.
+          final msgLower = serverMessage.toLowerCase();
+          if (msgLower.contains('invalid') && (msgLower.contains('api_key') ||
+              msgLower.contains('access_token') || msgLower.contains('token')) ||
+              msgLower.contains('session expired') ||
+              msgLower.contains('unauthorized') ||
+              msgLower.contains('authentication')) {
+            _serverErrorMessage = 'Broker session expired. Please reconnect your broker and try again.';
+            debugPrint('[RebalanceReview] Broker auth error: $serverMessage');
+            return null;
+          }
+
           // "Subscription Amount Not Set" — amount cleared or never set
-          if (serverMessage.toLowerCase().contains('subscription amount')) {
+          if (msgLower.contains('subscription amount')) {
             _subscriptionAmountNotSet = true;
             _serverErrorMessage = serverMessage;
             final minVal = data['minInvestmentValue'];
