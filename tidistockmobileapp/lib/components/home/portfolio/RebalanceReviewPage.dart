@@ -8,6 +8,7 @@ import 'package:tidistockmobileapp/models/rebalance_entry.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/OrderExecutionService.dart';
+import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'BrokerSelectionPage.dart';
@@ -149,33 +150,45 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
     }
 
-    // ── Step 3: Check execution status (matching prod DashboardLayout.js) ──
-    // Prod logic: prioritize DummyBroker execution, but if a real broker is now
-    // connected, we should call /rebalance/calculate which resets status to "toExecute".
-    final allExecs = latestRebalance!.subscriberExecutions
-        .where((e) => e.userEmail == widget.email)
-        .toList();
-
-    // Find execution matching current broker context
-    SubscriberExecution? relevantExec;
-    if (_connectedBroker != null && _connectedBroker!.broker != 'DummyBroker') {
-      // Real broker connected — check if there's an execution for THIS broker
-      relevantExec = allExecs.where((e) =>
-          e.userBroker?.toLowerCase() == _connectedBroker!.broker.toLowerCase()
-      ).firstOrNull;
-      // If no execution for this broker, it's a fresh execution (toExecute)
-      // Do NOT use DummyBroker's "executed" status here
-    } else {
-      // No real broker — use prod priority: DummyBroker first, then any
-      relevantExec = allExecs.where((e) => e.userBroker == 'DummyBroker').firstOrNull
-          ?? allExecs.firstOrNull;
-    }
-
-    if (relevantExec != null) {
-      if (relevantExec.isExecuted) {
-        _alreadyExecuted = true;
-      } else if (relevantExec.status.toLowerCase() == 'partial') {
-        _partiallyExecuted = true;
+    // ── Step 3: Check execution status FRESH from API ──
+    // Fetch fresh status instead of relying on stale in-memory data —
+    // the status may have been reset (e.g., after modify investment).
+    final currentBrokerName = _connectedBroker?.broker ?? 'DummyBroker';
+    try {
+      final freshStatuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
+        widget.email,
+        connectedBroker: currentBrokerName,
+      );
+      final freshStatus = freshStatuses[widget.portfolio.modelName];
+      if (freshStatus != null) {
+        if (freshStatus.cardState == RebalanceCardState.executed) {
+          _alreadyExecuted = true;
+        } else if (freshStatus.cardState == RebalanceCardState.partiallyExecuted) {
+          _partiallyExecuted = true;
+        }
+        debugPrint('[RebalanceReview] Fresh status for ${widget.portfolio.modelName}: ${freshStatus.cardState} (broker=$currentBrokerName)');
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] Fresh status fetch failed, falling back to in-memory: $e');
+      // Fallback to in-memory data
+      final allExecs = latestRebalance!.subscriberExecutions
+          .where((e) => e.userEmail == widget.email)
+          .toList();
+      SubscriberExecution? relevantExec;
+      if (_connectedBroker != null && _connectedBroker!.broker != 'DummyBroker') {
+        relevantExec = allExecs.where((e) =>
+            e.userBroker?.toLowerCase() == _connectedBroker!.broker.toLowerCase()
+        ).firstOrNull;
+      } else {
+        relevantExec = allExecs.where((e) => e.userBroker == 'DummyBroker').firstOrNull
+            ?? allExecs.firstOrNull;
+      }
+      if (relevantExec != null) {
+        if (relevantExec.isExecuted) {
+          _alreadyExecuted = true;
+        } else if (relevantExec.status.toLowerCase() == 'partial') {
+          _partiallyExecuted = true;
+        }
       }
     }
 
@@ -197,8 +210,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // This also resets subscriberExecution to "toExecute" on the backend.
     await _computeRebalanceActions(history);
 
-    // DummyBroker mode if still no broker connected
-    if (_connectedBroker == null && actions.isNotEmpty) {
+    // DummyBroker mode if no broker connected or DummyBroker is the broker
+    if ((_connectedBroker == null || _connectedBroker!.broker == 'DummyBroker') && actions.isNotEmpty) {
       _isDummyBrokerMode = true;
       _initEditableData();
     }
@@ -647,11 +660,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             debugPrint('[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)');
             return null;
           }
-          // "less than required minimum" = market value dropped below subscription
-          // amount. Not a user-actionable error — treat as aligned (0 trades).
+          // "less than required minimum" = portfolio value is below subscription
+          // amount. Show as error so user knows to update investment amount.
+          // Do NOT treat as aligned — that would reset status to "executed".
           if (msgLower.contains('less than required minimum')) {
-            debugPrint('[RebalanceReview] Portfolio value dropped below subscription — treating as aligned');
-            // Fall through to empty buy/sell → _computeRebalanceActions handles as aligned
+            _lowAllowedBalance = true;
+            _serverErrorMessage = serverMessage;
+            final totalVal = data['totalValue'];
+            if (totalVal != null && totalVal is num) {
+              _portfolioCurrentValue = totalVal.toDouble();
+            }
+            // Parse required minimum from message: "...required minimum amount (250000.00)..."
+            final reqMatch = RegExp(r'required minimum amount \((\d+\.?\d*)\)').firstMatch(serverMessage);
+            if (reqMatch != null) {
+              _requiredMinimumAmount = double.tryParse(reqMatch.group(1)!);
+            }
+            debugPrint('[RebalanceReview] Portfolio value below subscription — showing error (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)');
+            return null;
           }
 
           // ── Generic status=1 catch-all (matching prod isRebalanceErrorResponse) ──

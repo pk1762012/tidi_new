@@ -679,11 +679,12 @@ class _InvestmentModalState extends State<InvestmentModal>
       final modelId = widget.portfolio.rebalanceHistory.isNotEmpty
           ? widget.portfolio.rebalanceHistory.last.modelId
           : widget.portfolio.id;
+      final brokerName = widget.brokerName ?? 'DummyBroker';
       await AqApiService.instance.insertUserDoc(
         email: widget.email,
         model: widget.portfolio.modelName,
         advisor: widget.portfolio.advisor,
-        broker: widget.brokerName ?? 'DummyBroker',
+        broker: brokerName,
         modelId: modelId,
         subscriptionAmountRaw: [
           {
@@ -692,6 +693,20 @@ class _InvestmentModalState extends State<InvestmentModal>
           },
         ],
       );
+      // Reset execution status to toExecute — investment amount changed,
+      // so portfolio needs to be rebalanced with the new amount.
+      try {
+        await AqApiService.instance.updateSubscriberExecution(
+          email: widget.email,
+          modelName: widget.portfolio.modelName,
+          advisor: widget.portfolio.advisor,
+          broker: brokerName,
+          executionStatus: 'toExecute',
+        );
+        debugPrint('[InvestmentModal] Reset execution status to toExecute after modify');
+      } catch (e) {
+        debugPrint('[InvestmentModal] resetExecution failed (non-fatal): $e');
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

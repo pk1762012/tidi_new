@@ -1300,7 +1300,7 @@ class AqApiService {
       Uri.parse('${ccxtUrl}rebalance/update/subscriber-execution'),
       headers: _headers(),
       body: jsonEncode({
-        'user_email': email,
+        'userEmail': email,
         'user_broker': broker,
         'modelName': modelName,
         'advisor': advisor,

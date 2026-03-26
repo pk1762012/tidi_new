@@ -793,6 +793,13 @@ class _CurrentHoldingsPreviewPageState
         );
       }
     }
+    // For DummyBroker: pass a BrokerConnection so RebalanceReviewPage
+    // doesn't re-prompt for broker selection.
+    final resolvedBroker = _resolvedBroker ?? widget.userBroker;
+    if (freshBroker == null &&
+        (resolvedBroker == null || resolvedBroker == 'DummyBroker' || resolvedBroker!.isEmpty)) {
+      freshBroker = BrokerConnection(broker: 'DummyBroker', status: 'connected');
+    }
 
     final heldSymbols = _stocks.map((s) => s.symbol.toUpperCase()).toSet();
     if (!mounted) return;

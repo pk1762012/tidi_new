@@ -6,10 +6,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 
+import '../components/home/portfolio/BrokerSelectionPage.dart';
 import '../components/home/portfolio/CurrentHoldingsPreviewPage.dart';
 import '../components/home/portfolio/ModelPortfolioDetailPage.dart';
 import '../components/home/portfolio/ModelPortfolioListPage.dart';
 import '../components/home/portfolio/PendingOrdersPage.dart';
+import '../models/broker_connection.dart';
 import '../models/model_portfolio.dart';
 import '../service/RebalanceStatusService.dart';
 
@@ -512,14 +514,44 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
             ),
           );
         } else {
-          // Pending/partial/failed → rebalance flow
+          // Pending/partial/failed → broker check first, then rebalance flow
+          // Matching prod RebalanceCard.js: handleCheckStatus checks broker FIRST
+          BrokerConnection? broker;
+          try {
+            AqApiService.instance.invalidateUserCache();
+            final userDetails = await AqApiService.instance.getUserDetails(_userEmail!);
+            final currentBroker = (userDetails?['user_broker'] ?? '').toString();
+            final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+
+            if (currentBroker.isEmpty || brokerStatus != 'connected') {
+              // No broker → show broker selection
+              if (!context.mounted) return;
+              final result = await BrokerSelectionPage.show(context, email: _userEmail!);
+              if (result == null) return; // user cancelled
+              broker = result;
+              AqApiService.instance.invalidateUserCache();
+            } else if (currentBroker != 'DummyBroker') {
+              broker = BrokerConnection(
+                broker: currentBroker,
+                jwtToken: (userDetails?['jwtToken'] ?? '').toString(),
+                clientCode: (userDetails?['clientCode'] ?? '').toString(),
+                sid: (userDetails?['sid'] ?? '').toString(),
+                serverId: (userDetails?['serverId'] ?? '').toString(),
+              );
+            }
+          } catch (e) {
+            debugPrint('[PortfolioSummaryCard] broker check error: $e');
+          }
+
+          if (!context.mounted) return;
           await Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => CurrentHoldingsPreviewPage(
                 portfolio: portfolio,
                 email: _userEmail!,
-                userBroker: status?.broker,
+                brokerConnection: broker,
+                userBroker: broker?.broker ?? status?.broker,
               ),
             ),
           );
