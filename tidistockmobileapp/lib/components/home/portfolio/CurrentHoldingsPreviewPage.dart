@@ -218,10 +218,13 @@ class _CurrentHoldingsPreviewPageState
     });
 
     // Primary: user-portfolio/latest
+    // Pass the resolved broker so the backend fetches data for the correct
+    // broker (e.g., DummyBroker execution data when user later connects Dhan).
     try {
       final response = await AqApiService.instance.getLatestUserPortfolio(
         email: widget.email,
         modelName: widget.portfolio.modelName,
+        broker: _resolvedBroker,
       );
       debugPrint('[MPStatus] getLatestUserPortfolio status=${response.statusCode}');
 

@@ -56,43 +56,6 @@ class PortfolioRebalanceStatus {
     }
   }
 
-  /// Determine card state with broker-match check (mirrors rgx_app).
-  ///
-  /// If the execution was done with a different broker than the user's
-  /// currently connected broker, treat it as "pending" so the user can
-  /// re-execute with their actual broker.
-  static RebalanceCardState cardStateWithBrokerMatch(
-    String status,
-    String? executionBroker,
-    String? connectedBroker,
-  ) {
-    final rawState = cardStateFromStatus(status);
-
-    // If no connected broker info, fall back to raw status
-    if (connectedBroker == null || connectedBroker.isEmpty) return rawState;
-
-    // If execution broker is empty/null/DummyBroker, the broker doesn't affect state.
-    // Matching prod: DummyBroker execution is a valid execution — if status is
-    // "executed", show as executed (user chose "Continue without broker").
-    if (executionBroker == null ||
-        executionBroker.isEmpty ||
-        executionBroker == 'DummyBroker') {
-      return rawState;
-    }
-
-    // Broker match check: if execution broker != connected broker,
-    // override executed/partial/pending states to "pending" (toExecute)
-    final brokerMatches =
-        executionBroker.toLowerCase() == connectedBroker.toLowerCase();
-    if (!brokerMatches &&
-        (rawState == RebalanceCardState.executed ||
-         rawState == RebalanceCardState.partiallyExecuted ||
-         rawState == RebalanceCardState.pendingVerification)) {
-      return RebalanceCardState.pending;
-    }
-
-    return rawState;
-  }
 }
 
 /// Represents a pending rebalance that needs user attention.
@@ -168,6 +131,8 @@ class RebalanceStatusService {
     String? connectedBroker,
   }) async {
     if (email.isEmpty) return [];
+    // No broker connected → fall back to DummyBroker
+    connectedBroker ??= 'DummyBroker';
 
     try {
       final subscriptions = await _fetchSubscriptions(email);
@@ -190,29 +155,37 @@ class RebalanceStatusService {
               rebalance['subscriberExecutions'] ??
               rebalance;
 
+          // Find execution matching (user_email, user_broker) — prod pattern:
+          // each broker has its own execution record in subscriberExecutions.
           Map<String, dynamic>? execData;
           if (rawExec is List) {
             if (rawExec.isEmpty) {
-              // Empty subscriberExecutions → user hasn't acted yet → treat as pending
               execData = {'executionStatus': 'toExecute'};
             } else {
-              // subscriberExecutions is a List of per-user entries — find ours
+              // Match by email AND connected broker
               for (final item in rawExec) {
                 if (item is Map) {
                   final execEmail = (item['user_email'] ?? '').toString().toLowerCase();
-                  if (execEmail == email.toLowerCase()) {
+                  final execBroker = (item['user_broker'] ?? item['broker'] ?? '').toString().toLowerCase();
+                  if (execEmail == email.toLowerCase() &&
+                      execBroker == connectedBroker.toLowerCase()) {
                     execData = Map<String, dynamic>.from(item);
                     break;
                   }
                 }
               }
-              // Fallback: use first entry if no email match
-              if (execData == null && rawExec.first is Map) {
-                execData = Map<String, dynamic>.from(rawExec.first);
-              }
+              // No record for this broker → fresh for this broker
+              execData ??= {'executionStatus': 'toExecute'};
             }
           } else if (rawExec is Map) {
-            execData = Map<String, dynamic>.from(rawExec);
+            // Single execution object — check if broker matches
+            final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
+            if (execBroker.isEmpty || execBroker == connectedBroker.toLowerCase()) {
+              execData = Map<String, dynamic>.from(rawExec);
+            } else {
+              // Execution is for a different broker → fresh for current broker
+              execData = {'executionStatus': 'toExecute'};
+            }
           }
           if (execData == null) continue;
 
@@ -223,34 +196,17 @@ class RebalanceStatusService {
               .toString()
               .toLowerCase();
 
-          // Check broker match — if execution was with a different broker,
-          // treat as pending regardless of raw status
-          final execBroker = (execData['user_broker'] ?? execData['broker'])?.toString();
-          final brokerMismatch = connectedBroker != null &&
-              connectedBroker.isNotEmpty &&
-              execBroker != null &&
-              execBroker.isNotEmpty &&
-              execBroker != 'DummyBroker' &&
-              execBroker.toLowerCase() != connectedBroker.toLowerCase();
-          // DummyBroker execution is always valid — matching prod RebalanceCard.js:
-          // if status is "executed", show as executed (user chose "Continue without broker").
-          // Only treat DummyBroker as pending for partial/pending (not executed).
-          final isDummyExecution = execBroker == 'DummyBroker' &&
-              (status == 'partial' || status == 'pending');
-
-          // Check for pending/toExecute/partial statuses, or broker mismatch
+          // Check for pending/toExecute/partial statuses
           if (status == 'toexecute' ||
               status == 'pending' ||
               status == 'partial' ||
-              status == '' ||
-              brokerMismatch ||
-              isDummyExecution) {
+              status == '') {
             pending.add(PendingRebalance(
               modelName: modelName,
               modelId: sub['_id']?.toString() ?? sub['id']?.toString() ?? sub['model_id']?.toString() ?? '',
               rebalanceDate: (rebalance['rebalanceDate'] ?? rebalance['date'])?.toString(),
               executionStatus: status,
-              broker: (execData['user_broker'] ?? execData['broker'] ?? 'DummyBroker').toString(),
+              broker: (execData['user_broker'] ?? execData['broker'] ?? connectedBroker ?? 'DummyBroker').toString(),
               advisor: (model['advisor'] ?? sub['advisor'] ?? '').toString(),
             ));
             break;
@@ -270,14 +226,16 @@ class RebalanceStatusService {
   /// Returns a map of modelName → PortfolioRebalanceStatus.
   ///
   /// [connectedBroker] — the user's currently connected broker name.
-  /// When provided, execution statuses are checked against this broker:
-  /// if the execution was done with a different broker, the card state
-  /// is overridden to "pending" (matching rgx_app's brokerMatchesExecution).
+  /// When provided, finds the execution record matching this specific broker
+  /// (prod pattern: each broker has its own entry in subscriberExecutions).
+  /// If no record exists for this broker, status defaults to "toExecute".
   static Future<Map<String, PortfolioRebalanceStatus>> fetchAllRebalanceStatuses(
     String email, {
     String? connectedBroker,
   }) async {
     if (email.isEmpty) return {};
+    // No broker connected → fall back to DummyBroker
+    connectedBroker ??= 'DummyBroker';
 
     try {
       final subscriptions = await _fetchSubscriptions(email);
@@ -310,27 +268,37 @@ class RebalanceStatusService {
               rebalance['subscriberExecutions'] ??
               rebalance;
 
+          // Find execution matching (user_email, user_broker) — prod pattern:
+          // each broker has its own execution record in subscriberExecutions.
           Map<String, dynamic>? execData;
           if (rawExec is List) {
             if (rawExec.isEmpty) {
-              // Empty subscriberExecutions → user hasn't acted yet → treat as pending
               execData = {'executionStatus': 'toExecute'};
             } else {
+              // Match by email AND connected broker
               for (final item in rawExec) {
                 if (item is Map) {
                   final execEmail = (item['user_email'] ?? '').toString().toLowerCase();
-                  if (execEmail == email.toLowerCase()) {
+                  final execBroker = (item['user_broker'] ?? item['broker'] ?? '').toString().toLowerCase();
+                  if (execEmail == email.toLowerCase() &&
+                      execBroker == connectedBroker.toLowerCase()) {
                     execData = Map<String, dynamic>.from(item);
                     break;
                   }
                 }
               }
-              if (execData == null && rawExec.first is Map) {
-                execData = Map<String, dynamic>.from(rawExec.first);
-              }
+              // No record for this broker → fresh for this broker
+              execData ??= {'executionStatus': 'toExecute'};
             }
           } else if (rawExec is Map) {
-            execData = Map<String, dynamic>.from(rawExec);
+            // Single execution object — check if broker matches
+            final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
+            if (execBroker.isEmpty || execBroker == connectedBroker.toLowerCase()) {
+              execData = Map<String, dynamic>.from(rawExec);
+            } else {
+              // Execution is for a different broker → fresh for current broker
+              execData = {'executionStatus': 'toExecute'};
+            }
           }
           if (execData == null) continue;
 
@@ -344,7 +312,7 @@ class RebalanceStatusService {
           final modelId = sub['_id']?.toString() ??
               sub['id']?.toString() ??
               sub['model_id']?.toString() ?? '';
-          final broker = (execData['user_broker'] ?? execData['broker'] ?? 'DummyBroker').toString();
+          final broker = (execData['user_broker'] ?? execData['broker'] ?? connectedBroker ?? 'DummyBroker').toString();
           final executionBroker = (execData['user_broker'] ?? execData['broker'])?.toString();
           final advisor = (model['advisor'] ?? sub['advisor'] ?? '').toString();
           final rebalanceDate = (rebalance['rebalanceDate'] ?? rebalance['date'])?.toString();
@@ -357,10 +325,7 @@ class RebalanceStatusService {
             broker: broker,
             executionBroker: executionBroker,
             advisor: advisor,
-            cardState: connectedBroker != null
-                ? PortfolioRebalanceStatus.cardStateWithBrokerMatch(
-                    status, executionBroker, connectedBroker)
-                : PortfolioRebalanceStatus.cardStateFromStatus(status),
+            cardState: PortfolioRebalanceStatus.cardStateFromStatus(status),
           );
           break; // only latest rebalance
         }
@@ -374,28 +339,36 @@ class RebalanceStatusService {
     }
   }
 
-  /// Fetch the user's currently connected broker name (fresh, not cached).
+  /// Fetch the user's currently active broker name (fresh, not cached).
+  ///
+  /// Priority (matching prod RebalanceCard.js — uses userDetails.user_broker):
+  ///   1. user_broker — the actively selected broker
+  ///   2. primary_broker — explicit primary selection (multi-broker support)
+  ///   3. First "connected" entry in connected_brokers array
+  ///   4. null → caller defaults to DummyBroker
   static Future<String?> fetchConnectedBrokerName(String email) async {
     try {
-      // Invalidate cache to get fresh broker status (matches rgx_app behavior)
-      CacheService.instance.invalidate('aq/user/brokers:$email');
-      final response = await AqApiService.instance.getConnectedBrokers(email);
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final rawData = data['data'];
-        final List<dynamic> brokerList;
-        if (rawData is List) {
-          brokerList = rawData;
-        } else if (rawData is Map) {
-          brokerList = rawData['connected_brokers'] ?? [];
-        } else {
-          brokerList = data['connected_brokers'] ?? [];
-        }
-        for (final b in brokerList) {
-          if (b is Map) {
-            final status = (b['status'] ?? b['broker_status'] ?? '').toString().toLowerCase();
-            if (status == 'connected') {
-              return (b['broker'] ?? b['broker_name'] ?? b['user_broker'] ?? '').toString();
+      AqApiService.instance.invalidateUserCache();
+      final userDetails = await AqApiService.instance.getUserDetails(email);
+      if (userDetails != null) {
+        // 1. user_broker — single source of truth (matches prod)
+        final userBroker = (userDetails['user_broker'] ?? '').toString();
+        if (userBroker.isNotEmpty) return userBroker;
+
+        // 2. primary_broker — multi-broker primary selection
+        final primaryBroker = (userDetails['primary_broker'] ?? '').toString();
+        if (primaryBroker.isNotEmpty) return primaryBroker;
+
+        // 3. First connected broker from connected_brokers array
+        final connectedBrokers = userDetails['connected_brokers'];
+        if (connectedBrokers is List) {
+          for (final b in connectedBrokers) {
+            if (b is Map) {
+              final status = (b['status'] ?? '').toString().toLowerCase();
+              if (status == 'connected') {
+                final name = (b['broker'] ?? b['broker_name'] ?? '').toString();
+                if (name.isNotEmpty) return name;
+              }
             }
           }
         }

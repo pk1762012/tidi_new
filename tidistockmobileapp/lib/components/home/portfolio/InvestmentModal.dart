@@ -17,12 +17,16 @@ class InvestmentModal extends StatefulWidget {
   final ModelPortfolio portfolio;
   final String email;
   final String? brokerName;
+  /// When true, only allows saving the subscription amount (no order review).
+  /// Used from Rebalance page's "Update Subscription Amount" button.
+  final bool updateAmountOnly;
 
   const InvestmentModal({
     super.key,
     required this.portfolio,
     required this.email,
     this.brokerName,
+    this.updateAmountOnly = false,
   });
 
   @override
@@ -266,7 +270,7 @@ class _InvestmentModalState extends State<InvestmentModal>
       allowBackNavigation: true,
       displayActions: false,
       imageUrl: null,
-      menu: _isModifyMode ? "Modify Investment" : "Invest",
+      menu: _isModifyMode ? "Modify Investment" : widget.updateAmountOnly ? "Update Amount" : "Invest",
       child: Column(
         children: [
           Expanded(
@@ -627,6 +631,44 @@ class _InvestmentModalState extends State<InvestmentModal>
     );
   }
 
+  /// Save subscription amount (update-amount-only mode) and pop back.
+  Future<void> _saveSubscriptionAmount() async {
+    final investmentAmount = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+    if (investmentAmount < widget.portfolio.minInvestment) return;
+
+    try {
+      final modelId = widget.portfolio.rebalanceHistory.isNotEmpty
+          ? widget.portfolio.rebalanceHistory.last.modelId
+          : widget.portfolio.id;
+      await AqApiService.instance.insertUserDoc(
+        email: widget.email,
+        model: widget.portfolio.modelName,
+        advisor: widget.portfolio.advisor,
+        broker: widget.brokerName ?? 'DummyBroker',
+        modelId: modelId,
+        subscriptionAmountRaw: [
+          {
+            'amount': investmentAmount,
+            'dateTime': DateTime.now().toUtc().toIso8601String(),
+          },
+        ],
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Investment amount set to \u20B9${_currencyFormat.format(investmentAmount.round())}"),
+          backgroundColor: Colors.green.shade700,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Failed to update: $e"), backgroundColor: Colors.red.shade700),
+      );
+    }
+  }
+
   /// Save updated subscription amount (modify mode) and pop back.
   /// Matching prod ModifyInvestmentModal.js handleRebalanceConfirm.
   Future<void> _confirmModifyAllocation() async {
@@ -692,6 +734,37 @@ class _InvestmentModalState extends State<InvestmentModal>
                 elevation: 0,
               ),
               child: const Text("Confirm Allocation",
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Update-amount-only mode: just save the subscription amount and go back
+    if (widget.updateAmountOnly) {
+      final entered = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+      final isValid = entered > 0 && entered >= widget.portfolio.minInvestment && errorMessage == null;
+      return Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, -4))],
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton(
+              onPressed: isValid ? _saveSubscriptionAmount : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                disabledBackgroundColor: Colors.grey.shade300,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                elevation: 0,
+              ),
+              child: const Text("Save Investment Amount",
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
             ),
           ),

@@ -2045,6 +2045,16 @@ class AqApiService {
         return;
       }
 
+      // First check if Tidi backend has a real email (e.g. set by admin)
+      final tidiEmail = await _fetchTidiUserEmail(storage);
+      if (tidiEmail != null &&
+          tidiEmail.isNotEmpty &&
+          !UserIdentityService.isSyntheticEmail(tidiEmail)) {
+        await storage.write(key: 'user_email', value: tidiEmail);
+        debugPrint('[AQ] Found real email from Tidi backend: $tidiEmail');
+        return;
+      }
+
       // Try to find an existing AQ user by phone
       final existingEmail = await instance.findEmailByPhone(phone);
       if (existingEmail != null && existingEmail.isNotEmpty) {
@@ -2066,6 +2076,38 @@ class AqApiService {
     } catch (e) {
       debugPrint('[AQ] ensureAqRegistration failed (non-blocking): $e');
     }
+  }
+
+  /// Fetch the user's email from the Tidi backend (GET /api/user).
+  /// Returns the email if set by admin or user, or null.
+  static Future<String?> _fetchTidiUserEmail(FlutterSecureStorage storage) async {
+    try {
+      final token = await storage.read(key: 'token');
+      if (token == null || token.isEmpty) return null;
+
+      final apiUrl = dotenv.env['API_URL'] ?? '';
+      if (apiUrl.isEmpty) return null;
+
+      final resp = await http.get(
+        Uri.parse('${apiUrl}api/user'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 8));
+
+      if (resp.statusCode == 200) {
+        final body = jsonDecode(resp.body);
+        final data = body['data'];
+        if (data != null) {
+          final email = data['email'] as String?;
+          if (email != null && email.isNotEmpty) return email;
+        }
+      }
+    } catch (e) {
+      debugPrint('[AQ] _fetchTidiUserEmail failed: $e');
+    }
+    return null;
   }
 
   /// Reset the registration flag (call on logout).

@@ -1949,6 +1949,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       portfolio: widget.portfolio,
                       email: widget.email,
                       brokerName: _connectedBroker?.broker,
+                      updateAmountOnly: true,
                     ),
                   ),
                 ).then((_) {
@@ -2071,6 +2072,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       portfolio: widget.portfolio,
                       email: widget.email,
                       brokerName: _connectedBroker?.broker,
+                      updateAmountOnly: true,
                     ),
                   ),
                 ).then((_) {
