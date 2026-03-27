@@ -299,26 +299,34 @@ class _CurrentHoldingsPreviewPageState
       debugPrint('[MPStatus] getLatestUserPortfolio error: $e');
     }
 
-    // Fallback: subscription-raw-amount
-    try {
-      final response = await AqApiService.instance.getSubscriptionRawAmount(
-        email: widget.email,
-        modelName: widget.portfolio.modelName,
-      );
+    // Fallback: subscription-raw-amount — only for DummyBroker.
+    // For real brokers, if user-portfolio/latest returns no data, it means
+    // the user hasn't executed any orders for this portfolio with their current
+    // broker yet → show "No Holdings Yet" (matching prod which only uses
+    // user-portfolio/latest, no subscription-raw-amount fallback).
+    if (_resolvedBroker == null || _resolvedBroker!.isEmpty || _resolvedBroker == 'DummyBroker') {
+      try {
+        final response = await AqApiService.instance.getSubscriptionRawAmount(
+          email: widget.email,
+          modelName: widget.portfolio.modelName,
+        );
 
-      if (response.statusCode == 200 && mounted) {
-        final data = jsonDecode(response.body);
-        final subData = data is Map ? data['data'] : null;
-        if (subData is Map) {
-          _parseSubscriptionData(subData as Map<String, dynamic>);
+        if (response.statusCode == 200 && mounted) {
+          final data = jsonDecode(response.body);
+          final subData = data is Map ? data['data'] : null;
+          if (subData is Map) {
+            _parseSubscriptionData(subData as Map<String, dynamic>);
+          }
         }
+      } catch (e) {
+        debugPrint('[MPStatus] getSubscriptionRawAmount error: $e');
       }
-    } catch (e) {
-      debugPrint('[MPStatus] getSubscriptionRawAmount error: $e');
-    }
 
-    // Cross-reference with live broker holdings for fallback path too
-    await _capHoldingsAtBrokerQty();
+      // Cross-reference with live broker holdings for fallback path too
+      await _capHoldingsAtBrokerQty();
+    } else {
+      debugPrint('[MPStatus] No execution data for $_resolvedBroker — showing No Holdings Yet');
+    }
 
     if (mounted) setState(() => _loading = false);
   }
