@@ -453,8 +453,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
         if (matchingOrders.isNotEmpty && !_publisherProcessed) {
           debugPrint('[OrderPolling] Detected ${matchingOrders.length} new matching orders — triggering post-order flow');
-          _publisherProcessed = true;
           _stopOrderPolling();
+          // Call handler directly — it will set _publisherProcessed itself
           _handleZerodhaBasketSuccess();
         }
       },
@@ -557,7 +557,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   Future<void> _handleZerodhaBasketSuccess() async {
     // Dedup: prevent double-processing if both callback AND polling fire
-    if (_state == 'recording' || _publisherProcessed) return;
+    if (_state == 'recording') return;
     _publisherProcessed = true;
     _stopOrderPolling();
     setState(() => _state = 'recording');
