@@ -291,12 +291,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       return;
     }
 
-    // Matching prod UpdateRebalanceModal.js for non-publisher (CCXT) brokers:
-    // Frontend only calls add-user/status-check-queue after process-trade.
-    // The backend's process-trade endpoint handles updating user_net_pf_model
-    // and subscriber execution status internally.
-    // (Note: add-user/status-check-queue is already called inside
-    // OrderExecutionService.executeOrders)
+    // Process-trade backend handles DB updates (user_net_pf_model, advice_executed)
+    // but we also explicitly set execution status from frontend to ensure the
+    // latest execution always reflects the correct state — matching the pattern
+    // used in the Zerodha publisher flow. This prevents stale statuses from
+    // previous executions or manual confirmations overriding the current result.
+    final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+        ? OrderExecutionService.instance.lastUsedBrokerName
+        : 'DummyBroker';
+
+    await _updateExecutionStatus(orderResults, brokerName);
 
     CacheService.instance.invalidatePortfolioData(
       widget.email,
@@ -304,7 +308,6 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     );
 
     // Extract per-order errors from failed results
-    // (matching alphab2b UpdateRebalanceModal.js orderErrors extraction)
     final failedResults = orderResults.where((r) => r.isFailed).toList();
     if (failedResults.isNotEmpty) {
       _orderErrors = failedResults.map((r) => <String, dynamic>{
@@ -323,7 +326,6 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       });
 
       // Post-execution DDPI/EDIS check for rejected sell orders
-      // (matching prod UpdateRebalanceModal.js rejectedSellCount check)
       await _checkRejectedSellsForEdis(orderResults);
 
       if (_hasPendingOrPartialOrders || _failedCount > 0) {
@@ -387,6 +389,58 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       }
     } catch (e) {
       debugPrint('[ExecutionStatus] Post-execution EDIS check error: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared execution status update (used by BOTH publisher & non-publisher flows)
+  // ---------------------------------------------------------------------------
+
+  /// Determine execution status from order results and update the backend.
+  /// Matches prod's execution status logic:
+  ///   - ALL success → 'executed'
+  ///   - SOME success → 'partial'
+  ///   - NO success, SOME pending → 'pending'
+  ///   - NO success, NO pending (all failed) → 'toExecute'
+  /// Then:
+  ///   1. PUT /rebalance/update/subscriber-execution
+  ///   2. POST /rebalance/add-user/status-check-queue (always)
+  Future<void> _updateExecutionStatus(List<OrderResult> orderResults, String broker) async {
+    final successCount = orderResults.where((r) => r.isSuccess).length;
+    final pendingCount = orderResults.where((r) => !r.isSuccess && !r.isFailed).length;
+    String execStatus;
+    if (successCount == orderResults.length && orderResults.isNotEmpty) {
+      execStatus = 'executed';
+    } else if (successCount > 0) {
+      execStatus = 'partial';
+    } else if (pendingCount > 0) {
+      execStatus = 'pending';
+    } else {
+      execStatus = 'toExecute';
+    }
+    debugPrint('[ExecutionStatus] _updateExecutionStatus: $execStatus (success=$successCount, pending=$pendingCount, failed=${orderResults.length - successCount - pendingCount}, total=${orderResults.length}, broker=$broker)');
+
+    try {
+      await AqApiService.instance.updateSubscriberExecution(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: broker,
+        executionStatus: execStatus,
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus] updateSubscriberExecution failed: $e');
+    }
+
+    try {
+      await AqApiService.instance.addToStatusCheckQueue(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: broker,
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus] addToStatusCheckQueue failed: $e');
     }
   }
 
@@ -646,34 +700,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync failed: $e');
     }
 
-    // ── Step 3: Determine & update execution status (matching prod exactly) ──
-    // successStatuses = ['complete', 'executed', 'traded']
-    // pendingStatuses = ['open', 'pending', 'transit', 'placed', 'trigger pending']
-    final successCount = results.where((r) => r.isSuccess).length;
-    final pendingCount = results.where((r) => !r.isSuccess && !r.isFailed).length;
-    String execStatus;
-    if (successCount == results.length && results.isNotEmpty) {
-      execStatus = 'executed';
-    } else if (successCount > 0) {
-      execStatus = 'partial';
-    } else if (pendingCount > 0) {
-      execStatus = 'pending';
-    } else {
-      execStatus = 'toExecute';
-    }
-    debugPrint('[ExecutionStatus:Zerodha] execStatus=$execStatus (success=$successCount, pending=$pendingCount, total=${results.length})');
-
-    try {
-      await AqApiService.instance.updateSubscriberExecution(
-        email: widget.email,
-        modelName: _modelName,
-        advisor: _advisor,
-        broker: 'Zerodha',
-        executionStatus: execStatus,
-      );
-    } catch (e) {
-      debugPrint('[ExecutionStatus:Zerodha] updateSubscriberExecution failed: $e');
-    }
+    // ── Step 3: Determine & update execution status + enqueue status check ──
+    // Uses shared method (same logic for both Zerodha and non-publisher brokers)
+    await _updateExecutionStatus(results, 'Zerodha');
 
     // ── Step 4: Record order results in model_portfolio_user ──
     // (matching prod POST /rebalance/record-publisher-results)
@@ -695,20 +724,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults failed: $e');
     }
 
-    // ── Step 5: Always enroll in status-check-queue (matching prod) ──
-    // Even if record-orders failed, async poller reconciles from broker order book.
-    try {
-      await AqApiService.instance.addToStatusCheckQueue(
-        email: widget.email,
-        modelName: _modelName,
-        advisor: _advisor,
-        broker: 'Zerodha',
-      );
-    } catch (e) {
-      debugPrint('[ExecutionStatus:Zerodha] addToStatusCheckQueue failed: $e');
-    }
-
-    // ── Step 6: Show results (matching prod setOpenSucessModal) ──
+    // ── Step 5: Show results (matching prod setOpenSucessModal) ──
     CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
 
     if (mounted) {
