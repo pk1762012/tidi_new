@@ -85,6 +85,7 @@ class ProfilePageState extends State<ProfilePage>
           if (data == null) {
             showErrorSnackBar("No user data found");
             setState(() => isLoading = false);
+            _controller.forward();
             return;
           }
 
@@ -131,6 +132,7 @@ class ProfilePageState extends State<ProfilePage>
       if (!mounted) return;
       showErrorSnackBar("Something went wrong");
       setState(() => isLoading = false);
+      _controller.forward();
     }
   }
 

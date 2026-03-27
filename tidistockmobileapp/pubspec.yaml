@@ -113,7 +113,7 @@ flutter:
     - assets/images/branch/
     - assets/images/brokers/
     - .env.test
-    - .env.prod
+    - .env.production
 
 flutter_launcher_icons:
   android: "launcher_icon"              # Android icon name

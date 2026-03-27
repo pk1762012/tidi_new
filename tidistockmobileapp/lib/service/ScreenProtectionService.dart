@@ -17,7 +17,11 @@ class ScreenProtectionService {
   }
 
   Future<void> disableProtection() async {
-    if (_refCount > 0) _refCount--;
+    if (_refCount <= 0) {
+      _refCount = 0;
+      return;
+    }
+    _refCount--;
     if (_refCount == 0) {
       await _channel.invokeMethod('disableProtection');
     }
