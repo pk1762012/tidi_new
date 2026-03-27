@@ -661,22 +661,37 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             return null;
           }
           // "less than required minimum" = portfolio value is below subscription
-          // amount. Show as error so user knows to update investment amount.
-          // Do NOT treat as aligned — that would reset status to "executed".
+          // amount. Matching prod: this is a WARNING, not a blocker. The backend
+          // still calculates buy/sell trades with available amount. Parse the
+          // shortfall info for display but do NOT block — let trades proceed.
           if (msgLower.contains('less than required minimum')) {
-            _lowAllowedBalance = true;
-            _serverErrorMessage = serverMessage;
             final totalVal = data['totalValue'];
             if (totalVal != null && totalVal is num) {
               _portfolioCurrentValue = totalVal.toDouble();
             }
-            // Parse required minimum from message: "...required minimum amount (250000.00)..."
             final reqMatch = RegExp(r'required minimum amount \((\d+\.?\d*)\)').firstMatch(serverMessage);
             if (reqMatch != null) {
               _requiredMinimumAmount = double.tryParse(reqMatch.group(1)!);
             }
-            debugPrint('[RebalanceReview] Portfolio value below subscription — showing error (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)');
-            return null;
+            debugPrint('[RebalanceReview] Portfolio value below subscription — WARNING only (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)');
+
+            // Check if backend still returned trades despite the warning
+            final buyList = data['buy'];
+            final sellList = data['sell'];
+            final hasTrades = (buyList is List && buyList.isNotEmpty) ||
+                (sellList is List && sellList.isNotEmpty);
+            if (hasTrades) {
+              // Trades available — show warning card but proceed with trades
+              _lowAllowedBalance = true;
+              debugPrint('[RebalanceReview] Backend returned trades despite shortfall — proceeding');
+              // Don't return null — fall through to normal trade parsing below
+            } else {
+              // No trades and shortfall — show the blocking card
+              _lowAllowedBalance = true;
+              _serverErrorMessage = serverMessage;
+              debugPrint('[RebalanceReview] No trades + shortfall — blocking');
+              return null;
+            }
           }
 
           // ── Generic status=1 catch-all (matching prod isRebalanceErrorResponse) ──
