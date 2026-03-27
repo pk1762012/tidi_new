@@ -426,11 +426,11 @@ class _CurrentHoldingsPreviewPageState
       debugPrint('[MPStatus] $currentBroker returned ${brokerHoldings.length} holdings');
 
       if (brokerHoldings.isEmpty) {
-        // Broker has no holdings — clear model holdings (matches prod behavior:
-        // all stocks get brokerQty=undefined → qty=0 → filtered out)
-        _stocks.clear();
-        if (mounted) setState(() {});
-        debugPrint('[MPStatus] Broker has 0 holdings — cleared all model holdings');
+        // Matching prod: when broker returns 0 holdings, keep the DB data as-is.
+        // The cross-reference only happens when brokerHoldings.length > 0.
+        // This prevents wiping confirmed holdings when broker API returns empty
+        // (e.g. T+1 settlement delay, API issues, or new account).
+        debugPrint('[MPStatus] Broker has 0 holdings — keeping DB data as-is (matching prod fallback)');
         return;
       }
 
