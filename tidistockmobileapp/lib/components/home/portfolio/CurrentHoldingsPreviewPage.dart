@@ -238,13 +238,14 @@ class _CurrentHoldingsPreviewPageState
     });
 
     // Primary: user-portfolio/latest
-    // Pass the resolved broker so the backend fetches data for the correct
-    // broker (e.g., DummyBroker execution data when user later connects Dhan).
+    // Matching prod: do NOT pass broker parameter. The CCXT backend resolves
+    // the broker from the user's current user_broker field in the DB. This
+    // ensures data is always for the currently connected broker, and if no
+    // record exists, the backend creates a new empty one via user_changed_broker().
     try {
       final response = await AqApiService.instance.getLatestUserPortfolio(
         email: widget.email,
         modelName: widget.portfolio.modelName,
-        broker: _resolvedBroker,
       );
       debugPrint('[MPStatus] getLatestUserPortfolio status=${response.statusCode}');
 
@@ -253,6 +254,10 @@ class _CurrentHoldingsPreviewPageState
         final innerData = data is Map ? data['data'] : null;
 
         if (innerData is Map) {
+          // Log which broker the data belongs to for debugging
+          final dataBroker = (innerData['user_broker'] ?? '').toString();
+          debugPrint('[MPStatus] DB data broker=$dataBroker, current broker=$_resolvedBroker');
+
           // Extract portfolio doc ID (matches prod _id.$oid)
           final idField = innerData['_id'];
           if (idField is Map && idField['\$oid'] != null) {
