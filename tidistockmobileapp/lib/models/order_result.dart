@@ -105,12 +105,24 @@ class OrderResult {
 
   Map<String, dynamic> toApiJson() => {
     'symbol': symbol,
+    'tradingSymbol': symbol,
+    'transactionType': transactionType,
+    'quantity': quantity,
+    'filledQuantity': quantity,
+    'averagePrice': price ?? 0,
+    'exchange': exchange ?? 'NSE',
+    'orderType': orderType ?? 'MARKET',
+    'productType': productType ?? 'DELIVERY',
+    'orderId': orderId ?? '',
+    'orderStatus': status == 'success'
+        ? 'complete'
+        : (status == 'failed' ? 'rejected' : status),
     'rebalance_status': status == 'success'
         ? 'success'
         : (status == 'partial'
             ? 'partial'
             : (status == 'pending' ? 'pending' : 'failed')),
-    'transactionType': transactionType,
+    'orderStatusMessage': message ?? '',
   };
 
   bool get isSuccess => status == 'success';

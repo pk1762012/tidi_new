@@ -562,9 +562,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     _stopOrderPolling();
     setState(() => _state = 'recording');
 
-    try {
-      final uniqueId = '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}';
+    final uniqueId = '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}';
 
+    // ── Step 1: Record publisher orders (matching prod handlePublisherComplete) ──
+    // POST /zerodha/publisher/record-orders → backend fetches actual order
+    // statuses from Kite order book, matches them, returns results.
+    try {
       final recordResp = await AqApiService.instance.recordZerodhaOrders(
         stockDetails: _zerodhaStockDetails ?? [],
         email: widget.email,
@@ -578,7 +581,6 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
       if (recordResp.statusCode == 200) {
         final data = jsonDecode(recordResp.body);
-        // Check all common response key names (matches non-Zerodha processTrade parsing)
         final innerData = data['data'];
         final orderData = data['tradeDetails'] ??
             data['response'] ??
@@ -599,102 +601,137 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             ));
           }
         } else {
-          for (final order in widget.orders) {
-            results.add(OrderResult(
-              symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
-              transactionType: order['transactionType'] ?? 'BUY',
-              quantity: order['quantity'] ?? 0,
-              price: (order['price'] as num?)?.toDouble(),
-              status: 'pending',
-              message: 'Order submitted via Zerodha Kite — awaiting confirmation',
-            ));
-          }
+          // No order data in response — create pending entries
+          _addPendingResultsForAllOrders(
+            'Order submitted via Zerodha Kite — awaiting confirmation',
+          );
         }
       } else {
-        for (final order in widget.orders) {
-          results.add(OrderResult(
-            symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
-            transactionType: order['transactionType'] ?? 'BUY',
-            quantity: order['quantity'] ?? 0,
-            status: 'pending',
-            message: 'Basket submitted to Zerodha Kite — check Kite app for status',
-          ));
-        }
+        // API returned non-200 — create pending entries
+        _addPendingResultsForAllOrders(
+          'Basket submitted to Zerodha Kite — check Kite app for status',
+        );
+      }
+    } catch (e) {
+      // Matching prod: on API failure, create synthetic "Unknown" status orders
+      // so the user sees something. Async poller will reconcile actual status.
+      debugPrint('[ExecutionStatus:Zerodha] record-orders API failed: $e');
+      for (final order in widget.orders) {
+        results.add(OrderResult(
+          symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
+          transactionType: order['transactionType'] ?? 'BUY',
+          quantity: order['quantity'] ?? 0,
+          status: 'pending',
+          message: 'Order sent via Zerodha. Please check your Kite app for actual status.',
+        ));
       }
 
-      try {
-        await AqApiService.instance.syncZerodhaUserPortfolio(email: widget.email);
-        debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync success');
-      } catch (e) {
-        debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync failed: $e');
-      }
-
-      final successCount = results.where((r) => r.isSuccess).length;
-      final execStatus = successCount == results.length
-          ? 'executed'
-          : (successCount > 0 ? 'partial' : 'pending');
+      // Matching prod: even on error, mark as "pending" so async poller checks
       try {
         await AqApiService.instance.updateSubscriberExecution(
           email: widget.email,
           modelName: _modelName,
           advisor: _advisor,
           broker: 'Zerodha',
-          executionStatus: execStatus,
+          executionStatus: 'pending',
         );
-      } catch (e) {
-        debugPrint('[ExecutionStatus:Zerodha] updateSubscriberExecution failed: $e');
-      }
+      } catch (_) {}
+    }
 
-      try {
-        await AqApiService.instance.addToStatusCheckQueue(
-          email: widget.email,
+    // ── Step 2: Sync user portfolio ──
+    try {
+      await AqApiService.instance.syncZerodhaUserPortfolio(email: widget.email);
+      debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync success');
+    } catch (e) {
+      debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync failed: $e');
+    }
+
+    // ── Step 3: Determine & update execution status (matching prod exactly) ──
+    // successStatuses = ['complete', 'executed', 'traded']
+    // pendingStatuses = ['open', 'pending', 'transit', 'placed', 'trigger pending']
+    final successCount = results.where((r) => r.isSuccess).length;
+    final pendingCount = results.where((r) => !r.isSuccess && !r.isFailed).length;
+    String execStatus;
+    if (successCount == results.length && results.isNotEmpty) {
+      execStatus = 'executed';
+    } else if (successCount > 0) {
+      execStatus = 'partial';
+    } else if (pendingCount > 0) {
+      execStatus = 'pending';
+    } else {
+      execStatus = 'toExecute';
+    }
+    debugPrint('[ExecutionStatus:Zerodha] execStatus=$execStatus (success=$successCount, pending=$pendingCount, total=${results.length})');
+
+    try {
+      await AqApiService.instance.updateSubscriberExecution(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: 'Zerodha',
+        executionStatus: execStatus,
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus:Zerodha] updateSubscriberExecution failed: $e');
+    }
+
+    // ── Step 4: Record order results in model_portfolio_user ──
+    // (matching prod POST /rebalance/record-publisher-results)
+    try {
+      if (_modelId.isNotEmpty) {
+        final orderResultsJson = results.map((r) => r.toApiJson()).toList();
+        await AqApiService.instance.recordPublisherResults(
           modelName: _modelName,
+          modelId: _modelId,
+          uniqueId: uniqueId,
           advisor: _advisor,
+          orderResults: orderResultsJson,
+          email: widget.email,
           broker: 'Zerodha',
         );
-      } catch (e) {
-        debugPrint('[ExecutionStatus:Zerodha] addToStatusCheckQueue failed: $e');
-      }
-
-      // Step 3 (matching prod handlePublisherComplete):
-      // POST rebalance/record-publisher-results → updates advice_executed +
-      // user_net_pf_model in model_portfolio_user collection.
-      try {
-        if (_modelId.isNotEmpty) {
-          final orderResultsJson = results.map((r) => r.toApiJson()).toList();
-          await AqApiService.instance.recordPublisherResults(
-            modelName: _modelName,
-            modelId: _modelId,
-            uniqueId: '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}',
-            advisor: _advisor,
-            orderResults: orderResultsJson,
-            email: widget.email,
-            broker: 'Zerodha',
-          );
-          debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults success');
-        }
-      } catch (e) {
-        debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults failed: $e');
-      }
-
-      CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
-
-      if (mounted) {
-        setState(() {
-          _state = 'done';
-          completedCount = widget.orders.length;
-        });
-        _scheduleStatusPoll();
+        debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults success');
       }
     } catch (e) {
-      debugPrint('[ExecutionStatus:Zerodha] post-basket error: $e');
-      if (mounted) {
-        setState(() {
-          _state = 'error';
-          hasError = true;
-          errorMessage = 'Failed to record Zerodha orders: $e';
-        });
-      }
+      debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults failed: $e');
+    }
+
+    // ── Step 5: Always enroll in status-check-queue (matching prod) ──
+    // Even if record-orders failed, async poller reconciles from broker order book.
+    try {
+      await AqApiService.instance.addToStatusCheckQueue(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: 'Zerodha',
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus:Zerodha] addToStatusCheckQueue failed: $e');
+    }
+
+    // ── Step 6: Show results (matching prod setOpenSucessModal) ──
+    CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
+
+    if (mounted) {
+      setState(() {
+        _state = 'done';
+        completedCount = widget.orders.length;
+      });
+      _scheduleStatusPoll();
+    }
+  }
+
+  /// Helper: add pending result entries for all orders when API response
+  /// doesn't contain order data.
+  void _addPendingResultsForAllOrders(String message) {
+    for (final order in widget.orders) {
+      results.add(OrderResult(
+        symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
+        transactionType: order['transactionType'] ?? 'BUY',
+        quantity: order['quantity'] ?? 0,
+        price: (order['price'] as num?)?.toDouble(),
+        status: 'pending',
+        message: message,
+      ));
     }
   }
 
