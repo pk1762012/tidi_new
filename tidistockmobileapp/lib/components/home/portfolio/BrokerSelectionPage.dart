@@ -118,16 +118,22 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     HapticFeedback.mediumImpact();
     final connection = _getConnection(brokerConfig.name);
 
-    // If already connected with valid token — return it to the caller
-    if (connection != null && connection.isEffectivelyConnected) {
+    // If already connected with valid token AND we have credentials — return
+    // it to the caller. The /api/user/brokers response may not include
+    // jwtToken for security, so also verify credentials are present before
+    // short-circuiting. Without jwtToken the connection is unusable.
+    final hasCredentials = connection != null &&
+        (connection.jwtToken ?? '').isNotEmpty;
+    if (hasCredentials && connection!.isEffectivelyConnected) {
+      debugPrint('[BrokerSelection] ${brokerConfig.name} connected with valid credentials, returning');
       if (!mounted) return;
       Navigator.pop(context, connection);
       return;
     }
 
-    // If connected but token expired, log it and proceed to reconnect
-    if (connection != null && connection.isConnected && connection.isTokenExpired) {
-      debugPrint('[BrokerSelection] ${brokerConfig.name} session expired, proceeding to reconnect');
+    // Token expired, missing credentials, or not connected — proceed to auth
+    if (connection != null) {
+      debugPrint('[BrokerSelection] ${brokerConfig.name} needs (re)connection: status=${connection.status}, hasToken=${(connection.jwtToken ?? '').isNotEmpty}, expired=${connection.isTokenExpired}');
     }
 
     if (!mounted) return;
