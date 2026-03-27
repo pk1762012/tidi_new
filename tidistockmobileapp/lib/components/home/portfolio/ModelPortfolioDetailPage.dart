@@ -2951,33 +2951,48 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
       debugPrint('[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus');
 
-      // Matching prod (line 250-254):
+      // Matching prod handleCheckStatus → refreshBrokerStatus:
       //   if (freshStatus.broker === undefined || freshStatus.brokerStatus !== "connected")
       //     → show broker connection modal
-      // DummyBroker is a valid execution path — user chose "Continue without broker"
-      if (currentBroker == 'DummyBroker') {
-        if (mounted) setState(() => _brokerLoading = false);
-        return BrokerConnection(broker: 'DummyBroker', status: 'connected');
-      }
-      if (currentBroker.isEmpty || brokerStatus != 'connected') {
+      final jwtToken = (userDetails?['jwtToken'] ?? '').toString();
+
+      // Check token_expire from backend (broker tokens typically expire in ~1 hour)
+      final tokenExpireStr = (userDetails?['token_expire'] ?? '').toString();
+      final tokenExpire = tokenExpireStr.isNotEmpty ? DateTime.tryParse(tokenExpireStr) : null;
+      final isTokenExpired = tokenExpire != null && DateTime.now().toUtc().isAfter(tokenExpire);
+
+      debugPrint('[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus, hasToken=${jwtToken.isNotEmpty}, tokenExpired=$isTokenExpired');
+
+      // Show broker selection if:
+      //  - DummyBroker (user needs a real broker to execute)
+      //  - No broker set / status not connected
+      //  - Token missing or expired
+      final needsBrokerConnection = currentBroker.isEmpty ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected' ||
+          jwtToken.isEmpty ||
+          isTokenExpired;
+
+      if (needsBrokerConnection) {
+        debugPrint('[DetailPage] Broker not ready → showing BrokerSelectionPage');
         if (mounted) setState(() => _brokerLoading = false);
         if (!mounted) return null;
         final result = await BrokerSelectionPage.show(context, email: userEmail!);
         return result;
       }
 
-      // Broker is connected — build BrokerConnection from userDetails
-      // (matches prod: just uses the primary broker, no multi-broker selection)
+      // Broker is connected with valid, non-expired token — build BrokerConnection
       if (mounted) setState(() => _brokerLoading = false);
       return BrokerConnection(
         broker: currentBroker,
-        jwtToken: (userDetails?['jwtToken'] ?? '').toString(),
+        jwtToken: jwtToken,
         clientCode: (userDetails?['clientCode'] ?? '').toString(),
         apiKey: (userDetails?['apiKey'] ?? '').toString(),
         secretKey: (userDetails?['secretKey'] ?? '').toString(),
         sid: (userDetails?['sid'] ?? '').toString(),
         serverId: (userDetails?['serverId'] ?? '').toString(),
         status: 'connected',
+        tokenExpire: tokenExpire,
       );
     } catch (e) {
       debugPrint('[DetailPage] _ensureBrokerConnected error: $e');

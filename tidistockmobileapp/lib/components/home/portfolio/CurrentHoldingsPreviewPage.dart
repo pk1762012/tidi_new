@@ -162,36 +162,56 @@ class _CurrentHoldingsPreviewPageState
     _resolvedBroker = widget.brokerConnection?.broker ?? widget.userBroker;
     _resolvedBrokerConnection = widget.brokerConnection;
 
-    // If broker was already selected (including DummyBroker), skip re-check.
-    if (_resolvedBroker != null && _resolvedBroker!.isNotEmpty) {
+    debugPrint('[HoldingsPreview] _initWithBrokerCheck: userBroker=${widget.userBroker}, brokerConnection=${widget.brokerConnection?.broker}, resolvedBroker=$_resolvedBroker');
+
+    // If a full BrokerConnection object was passed with valid, non-expired
+    // credentials (already verified by caller like _ensureBrokerConnected),
+    // skip re-check. DummyBroker connections are NOT skipped — pending
+    // rebalances need a real broker.
+    if (widget.brokerConnection != null &&
+        _resolvedBroker != null &&
+        _resolvedBroker!.isNotEmpty &&
+        _resolvedBroker != 'DummyBroker' &&
+        (widget.brokerConnection!.jwtToken ?? '').isNotEmpty &&
+        !widget.brokerConnection!.isTokenExpired) {
+      debugPrint('[HoldingsPreview] Valid BrokerConnection passed, skipping check');
       _fetchHoldings();
       return;
     }
 
-    // No broker passed — check from API
+    // Always verify from API — broker name may come from pending rebalance
+    // data, a stale connection, or DummyBroker that needs upgrading.
     AqApiService.instance.invalidateUserCache();
     final userDetails = await AqApiService.instance.getUserDetails(widget.email);
     final currentBroker = (userDetails?['user_broker'] ?? '').toString();
     final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+    final jwtToken = (userDetails?['jwtToken'] ?? '').toString();
+    final tokenExpireStr = (userDetails?['token_expire'] ?? '').toString();
+    final tokenExpire = tokenExpireStr.isNotEmpty ? DateTime.tryParse(tokenExpireStr) : null;
+    final isTokenExpired = tokenExpire != null && DateTime.now().toUtc().isAfter(tokenExpire);
 
-    // DummyBroker is a valid selection — don't re-prompt
-    if (currentBroker == 'DummyBroker') {
-      _resolvedBroker = 'DummyBroker';
-      _fetchHoldings();
-      return;
-    }
+    debugPrint('[HoldingsPreview] API check: broker=$currentBroker, status=$brokerStatus, hasToken=${jwtToken.isNotEmpty}, tokenExpired=$isTokenExpired');
 
-    if (currentBroker.isEmpty || brokerStatus != 'connected') {
-      // Broker not connected — show broker selection palette
+    // Show broker selection if broker is missing, DummyBroker, token empty, or expired
+    final needsBrokerConnection = currentBroker.isEmpty ||
+        currentBroker == 'DummyBroker' ||
+        brokerStatus != 'connected' ||
+        jwtToken.isEmpty ||
+        isTokenExpired;
+
+    if (needsBrokerConnection) {
+      debugPrint('[HoldingsPreview] Broker not ready, showing BrokerSelectionPage');
       if (!mounted) return;
       final result = await BrokerSelectionPage.show(context, email: widget.email);
+      debugPrint('[HoldingsPreview] BrokerSelectionPage result: ${result?.broker}');
       if (result == null) {
-        // User cancelled — go back
         if (mounted) Navigator.pop(context);
         return;
       }
       _resolvedBroker = result.broker;
+      _resolvedBrokerConnection = result;
     } else {
+      debugPrint('[HoldingsPreview] Broker connected & valid, proceeding with $currentBroker');
       _resolvedBroker = currentBroker;
     }
 
