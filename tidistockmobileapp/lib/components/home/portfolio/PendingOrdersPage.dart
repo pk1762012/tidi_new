@@ -523,7 +523,10 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
         top: false,
         child: Column(
           children: [
-            if (hasPending || hasRejected)
+            // Show Retry when there are pending/rejected orders, OR when
+            // the order list is empty (stuck pending state with no data —
+            // e.g. previous execution failed to record results).
+            if (hasPending || hasRejected || _orders.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: SizedBox(
