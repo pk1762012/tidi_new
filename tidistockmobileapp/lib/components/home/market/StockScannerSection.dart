@@ -127,7 +127,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 1),
             child: Text(
-              "Data Date: $_cachedLatestDate",
+              "As on: $_cachedLatestDate",
               style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,

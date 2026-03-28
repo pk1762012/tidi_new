@@ -1214,31 +1214,8 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                         '10D Avg Volume': _fundamentalData?['avg_volume_10d'],
                         'Volume Today': _technicalData?['volume'],
                       }),
-                      _glassCard('News Sentiment', {
-                        'Overall Sentiment': _stockSummary?['news_sentiment'],
-                      }),
-
                       const SizedBox(height: 16),
                       _buildPatternSection(),
-
-                      const SizedBox(height: 20),
-                      const Text('News Headlines', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey.shade300)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: List<String>.from(_stockSummary?['news_headlines'] ?? []).map((headline) =>
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: Text("• $headline", style: const TextStyle(color: Colors.black87, fontSize: 14)),
-                              )).toList(),
-                        ),
-                      ),
                     ],
                   ),
                 ),

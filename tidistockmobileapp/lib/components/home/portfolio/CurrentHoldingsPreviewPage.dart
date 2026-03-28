@@ -164,19 +164,22 @@ class _CurrentHoldingsPreviewPageState
 
     debugPrint('[HoldingsPreview] _initWithBrokerCheck: userBroker=${widget.userBroker}, brokerConnection=${widget.brokerConnection?.broker}, resolvedBroker=$_resolvedBroker');
 
-    // If a full BrokerConnection object was passed with valid, non-expired
-    // credentials (already verified by caller like _ensureBrokerConnected),
-    // skip re-check. DummyBroker connections are NOT skipped — pending
-    // rebalances need a real broker.
+    // If broker was already resolved by the caller, trust it — don't re-prompt.
+    // This covers both real brokers (with credentials) and DummyBroker.
     if (widget.brokerConnection != null &&
         _resolvedBroker != null &&
-        _resolvedBroker!.isNotEmpty &&
-        _resolvedBroker != 'DummyBroker' &&
-        (widget.brokerConnection!.jwtToken ?? '').isNotEmpty &&
-        !widget.brokerConnection!.isTokenExpired) {
-      debugPrint('[HoldingsPreview] Valid BrokerConnection passed, skipping check');
-      _fetchHoldings();
-      return;
+        _resolvedBroker!.isNotEmpty) {
+      if (_resolvedBroker == 'DummyBroker') {
+        // DummyBroker is a valid selection — skip broker check
+        debugPrint('[HoldingsPreview] DummyBroker passed, skipping broker check');
+        _fetchHoldings();
+        return;
+      } else if ((widget.brokerConnection!.jwtToken ?? '').isNotEmpty &&
+          !widget.brokerConnection!.isTokenExpired) {
+        debugPrint('[HoldingsPreview] Valid BrokerConnection passed, skipping check');
+        _fetchHoldings();
+        return;
+      }
     }
 
     // Always verify from API — broker name may come from pending rebalance

@@ -521,18 +521,27 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
             AqApiService.instance.invalidateUserCache();
             final userDetails = await AqApiService.instance.getUserDetails(_userEmail!);
             final currentBroker = (userDetails?['user_broker'] ?? '').toString();
+            final primaryBroker = (userDetails?['primary_broker'] ?? '').toString();
             final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+            final activeBroker = currentBroker.isNotEmpty ? currentBroker : primaryBroker;
 
-            if (currentBroker.isEmpty || brokerStatus != 'connected') {
+            if (activeBroker == 'DummyBroker') {
+              // DummyBroker is a valid selection — proceed without credentials
+              broker = BrokerConnection(broker: 'DummyBroker', status: 'connected');
+            } else if (activeBroker.isEmpty || brokerStatus != 'connected') {
               // No broker → show broker selection
               if (!context.mounted) return;
               final result = await BrokerSelectionPage.show(context, email: _userEmail!);
               if (result == null) return; // user cancelled
               broker = result;
+              // If user chose "Continue without broker" → DummyBroker
+              if (broker.broker == 'DummyBroker') {
+                broker = BrokerConnection(broker: 'DummyBroker', status: 'connected');
+              }
               AqApiService.instance.invalidateUserCache();
-            } else if (currentBroker != 'DummyBroker') {
+            } else {
               broker = BrokerConnection(
-                broker: currentBroker,
+                broker: activeBroker,
                 jwtToken: (userDetails?['jwtToken'] ?? '').toString(),
                 clientCode: (userDetails?['clientCode'] ?? '').toString(),
                 sid: (userDetails?['sid'] ?? '').toString(),

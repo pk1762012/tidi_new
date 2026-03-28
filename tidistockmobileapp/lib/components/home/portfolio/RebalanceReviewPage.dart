@@ -1007,13 +1007,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   void _scrollToCheckbox() {
     setState(() => _highlightCheckbox = true);
-    final ctx = _checkboxKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(ctx,
+    // Scroll to bottom where the checkbox lives
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 400),
           curve: Curves.easeInOut,
-          alignment: 0.8);
-    }
+        );
+      }
+    });
   }
 
   Future<void> _executeRebalance() async {
@@ -1867,6 +1870,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           ),
                         ),
                       ),
+                      const SizedBox(height: 80),
                     ],
                   ),
                 ),

@@ -31,6 +31,8 @@ class OrderReviewPage extends StatefulWidget {
 
 class _OrderReviewPageState extends State<OrderReviewPage> {
   bool _termsAccepted = false;
+  bool _highlightCheckbox = false;
+  final GlobalKey _checkboxKey = GlobalKey();
   final _currencyFormat = NumberFormat('#,##,###');
 
   // Angel One surveillance state (matching RGX ReviewTradeModal.js)
@@ -88,11 +90,22 @@ class _OrderReviewPageState extends State<OrderReviewPage> {
     }
   }
 
+  void _scrollToCheckbox() {
+    setState(() => _highlightCheckbox = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _checkboxKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(ctx,
+            duration: const Duration(milliseconds: 400),
+            curve: Curves.easeInOut,
+            alignment: 0.5);
+      }
+    });
+  }
+
   void _placeOrders() {
     if (!_termsAccepted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Please accept the terms before proceeding.")),
-      );
+      _scrollToCheckbox();
       return;
     }
 
@@ -361,34 +374,53 @@ class _OrderReviewPageState extends State<OrderReviewPage> {
                 const SizedBox(height: 16),
 
                 // Terms checkbox
-                GestureDetector(
-                  onTap: () => setState(() => _termsAccepted = !_termsAccepted),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Checkbox(
-                        value: _termsAccepted,
-                        onChanged: (v) => setState(() => _termsAccepted = v ?? false),
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Text(
-                            widget.brokerName == 'DummyBroker'
-                                ? "I understand that these orders will be recorded in my portfolio "
-                                  "and I will execute them manually in my broker app. "
-                                  "I have reviewed the allocation and order details above."
-                                : "I understand and accept that these orders will be executed "
-                                  "via my connected broker account. I have reviewed the allocation "
-                                  "and order details above.",
-                            style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
+                AnimatedContainer(
+                  key: _checkboxKey,
+                  duration: const Duration(milliseconds: 300),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: _highlightCheckbox
+                        ? Border.all(color: Colors.red, width: 1.5)
+                        : Border.all(color: Colors.transparent, width: 1.5),
+                    color: _highlightCheckbox ? Colors.red.shade50 : Colors.transparent,
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                  child: GestureDetector(
+                    onTap: () => setState(() {
+                      _termsAccepted = !_termsAccepted;
+                      if (_termsAccepted) _highlightCheckbox = false;
+                    }),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Checkbox(
+                          value: _termsAccepted,
+                          onChanged: (v) => setState(() {
+                            _termsAccepted = v ?? false;
+                            if (_termsAccepted) _highlightCheckbox = false;
+                          }),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Text(
+                              widget.brokerName == 'DummyBroker'
+                                  ? "I understand that these orders will be recorded in my portfolio "
+                                    "and I will execute them manually in my broker app. "
+                                    "I have reviewed the allocation and order details above."
+                                  : "I understand and accept that these orders will be executed "
+                                    "via my connected broker account. I have reviewed the allocation "
+                                    "and order details above.",
+                              style: TextStyle(fontSize: 13, color: _highlightCheckbox ? Colors.red.shade700 : Colors.grey.shade700, height: 1.4),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
+                const SizedBox(height: 80),
               ],
             ),
           ),
@@ -406,9 +438,15 @@ class _OrderReviewPageState extends State<OrderReviewPage> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: _termsAccepted ? _placeOrders : null,
+                  onPressed: () {
+                    if (!_termsAccepted) {
+                      _scrollToCheckbox();
+                      return;
+                    }
+                    _placeOrders();
+                  },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
+                    backgroundColor: _termsAccepted ? const Color(0xFF2E7D32) : Colors.black,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     elevation: 0,
                   ),

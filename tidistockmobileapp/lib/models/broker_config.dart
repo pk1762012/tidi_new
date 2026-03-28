@@ -105,10 +105,14 @@ class BrokerRegistry {
       instructionSteps: [
         'Visit https://shorturl.at/plWYJ and log in using your phone number. Verify with OTP.',
         'Enter your 6-digit PIN and continue.',
-        'Click "New App", fill in "App Name". Enter the "Redirect URL" shown below. Skip Postback URL and Description. Accept Terms & Conditions and click "Continue".',
+        'Click "New App", fill in "App Name".\n\n'
+            'IMPORTANT: Copy the Redirect URL shown in the green box below and paste it exactly as the "Redirect URL" in your Upstox app.\n\n'
+            'Skip Postback URL and Description. Accept Terms & Conditions and click "Continue".',
         'Review details (make sure you don\'t have more than 2 apps) and click "Confirm Plan". Click "Done".',
         'Click on the newly created app, copy your API and Secret Key, and enter them below.',
       ],
+      instructionNote:
+          'The Redirect URL must match exactly. If you get "Connection Failed", verify the Redirect URL in your Upstox app matches the one shown above.',
     ),
 
     // ── ICICI Direct ────────────────────────────────────────────────────

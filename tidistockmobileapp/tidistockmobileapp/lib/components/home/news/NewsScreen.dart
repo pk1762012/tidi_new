@@ -20,7 +20,7 @@ class _NewsScreenState extends State<NewsScreen> {
   bool _isLoading = true;
 
   final String rssUrl =
-      'https://www.ai.growscan.in/news';
+      'https://ai.growscan.in/news';
 
   @override
   void initState() {

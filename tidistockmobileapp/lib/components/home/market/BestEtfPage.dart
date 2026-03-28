@@ -79,8 +79,8 @@ class _BestEtfPageState extends State<BestEtfPage> {
   }
 
   Future<void> _fetchSinglePrice(String symbol) async {
-    // Try multiple symbol formats
-    for (final sym in [symbol, '$symbol-EQ']) {
+    // Try multiple symbol formats (.NS needed for Yahoo Finance lookup)
+    for (final sym in ['$symbol.NS', symbol, '$symbol-EQ']) {
       try {
         final resp = await _api.getMarketQuote(sym);
         if (resp.statusCode == 200) {
