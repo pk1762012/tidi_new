@@ -5,6 +5,8 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/broker_connection.dart';
+import '../utils/broker_payload_fields.dart';
 import 'AqCryptoService.dart';
 import 'BrokerCryptoService.dart';
 import 'CacheService.dart';
@@ -170,6 +172,9 @@ class AqApiService {
   /// Server-side rebalance calculation (same as rgx_app POST /rebalance/calculate).
   /// Returns { buy: [{symbol, quantity, exchange, price}], sell: [...] }.
   /// Passes broker credentials so CCXT can fetch live holdings from broker.
+  ///
+  /// Uses [buildBrokerPayloadFields] (matching web's rebalanceHelpers.js)
+  /// to map broker-specific credential field names.
   Future<http.Response> rebalanceCalculate({
     required String userEmail,
     required String modelName,
@@ -178,13 +183,7 @@ class AqApiService {
     String userBroker = 'DummyBroker',
     String userFund = '0',
     int flag = 0,
-    String? apiKey,
-    String? secretKey,
-    String? jwtToken,
-    String? clientCode,
-    String? viewToken,
-    String? sid,
-    String? serverId,
+    BrokerConnection? brokerCredentials,
   }) async {
     final body = <String, dynamic>{
       'userEmail': userEmail,
@@ -196,42 +195,14 @@ class AqApiService {
       'flag': flag,
     };
 
-    // Pass broker-specific credentials (matching alphab2b RebalanceCard.js)
-    final broker = userBroker.toLowerCase();
-    if (apiKey != null && apiKey.isNotEmpty) {
-      if (broker.contains('upstox')) {
-        body['apiKey'] = apiKey;
-        body['apiSecret'] = secretKey;
-      } else if (broker.contains('icici')) {
-        body['apiKey'] = apiKey;
-        body['secretKey'] = secretKey;
-      } else if (broker.contains('zerodha')) {
-        body['apiKey'] = apiKey;
-        body['SecretKey'] = secretKey;
-      } else if (broker.contains('kotak')) {
-        body['consumerKey'] = apiKey;
-        body['consumerSecret'] = secretKey;
-      } else {
-        body['apiKey'] = apiKey;
-      }
+    // Pass broker-specific credentials using the same mapping as
+    // web's buildBrokerPayloadFields() in rebalanceHelpers.js.
+    if (brokerCredentials != null) {
+      body.addAll(buildBrokerPayloadFields(
+        broker: userBroker,
+        credentials: brokerCredentials,
+      ));
     }
-    if (jwtToken != null && jwtToken.isNotEmpty) {
-      if (broker.contains('angel')) {
-        body['jwtToken'] = jwtToken;
-      } else {
-        body['accessToken'] = jwtToken;
-      }
-    }
-    if (clientCode != null && clientCode.isNotEmpty) {
-      if (broker.contains('dhan') || broker.contains('alice') || broker.contains('fyers')) {
-        body['clientId'] = clientCode;
-      } else {
-        body['clientCode'] = clientCode;
-      }
-    }
-    if (viewToken != null) body['viewToken'] = viewToken;
-    if (sid != null) body['sid'] = sid;
-    if (serverId != null) body['serverId'] = serverId;
 
     return http.post(
       Uri.parse('${ccxtUrl}rebalance/calculate'),
@@ -282,6 +253,36 @@ class AqApiService {
   // ---------------------------------------------------------------------------
   // Broker APIs
   // ---------------------------------------------------------------------------
+
+  /// Register a nonce with the centralized OAuth callback server.
+  /// Matching web's brokerAuth.js registerCallback() — used for brokers
+  /// that don't pass state back in OAuth redirect (Angel One, AliceBlue).
+  Future<String?> registerBrokerCallback({
+    required String broker,
+    required String nonce,
+    String returnPath = '/stock-recommendation',
+  }) async {
+    try {
+      final resp = await http.post(
+        Uri.parse('https://alphaquark.in/api/deploy/broker/register'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'origin': 'https://$advisorSubdomain.alphaquark.in',
+          'broker': broker,
+          'returnPath': returnPath,
+          'nonce': nonce,
+        }),
+      ).timeout(const Duration(seconds: 5));
+
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        return data['nonce']?.toString() ?? nonce;
+      }
+    } catch (e) {
+      debugPrint('[AqApi] registerBrokerCallback failed: $e');
+    }
+    return null;
+  }
 
   /// Get available brokers for a user + model combo
   Future<http.Response> getAvailableBrokers({
@@ -991,6 +992,31 @@ class AqApiService {
   // Order APIs
   // ---------------------------------------------------------------------------
 
+  /// Convert Angel One / generic symbols to Zerodha format via CCXT.
+  /// Matching web's brokerPublisher.js convertSymbolsToZerodha().
+  /// Returns a map of { originalSymbol: { zerodha_symbol, exchange, lot_size } }.
+  Future<Map<String, Map<String, dynamic>>> convertSymbolsToZerodha(
+      List<String> symbols) async {
+    try {
+      final resp = await http.post(
+        Uri.parse('${ccxtUrl}zerodha/convert-symbol'),
+        headers: _headers(),
+        body: jsonEncode({'symbols': symbols}),
+      ).timeout(const Duration(seconds: 10));
+
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        if (data is Map) {
+          return data.map((k, v) => MapEntry(
+              k.toString(), Map<String, dynamic>.from(v as Map)));
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApi] convertSymbolsToZerodha failed: $e');
+    }
+    return {};
+  }
+
   /// Process trades via CCXT rebalance/process-trade — the correct endpoint
   /// used by the RGX web app for ALL broker order execution.
   Future<http.Response> processTrade({
@@ -1004,13 +1030,12 @@ class AqApiService {
     // Matching prod: server fetches credentials from DB.
     // Frontend only sends accessToken for fresh OAuth session tokens.
     String? accessToken,
+    // Corporate action pending info (matching prod UpdateRebalanceModal.js)
+    List<Map<String, dynamic>>? caPendingInfo,
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}rebalance/process-trade'),
       headers: _headers(),
-      // Matching prod UpdateRebalanceModal.js: credentials (apiKey, secretKey)
-      // are fetched from DB server-side. Frontend only sends accessToken
-      // for fresh OAuth session tokens.
       body: jsonEncode({
         'user_broker': broker,
         'user_email': email,
@@ -1020,6 +1045,7 @@ class AqApiService {
         'advisor': advisor,
         'unique_id': uniqueId,
         if (accessToken != null) 'accessToken': accessToken,
+        'caPendingInfo': caPendingInfo ?? [],
       }),
     ).timeout(const Duration(seconds: 120));
   }

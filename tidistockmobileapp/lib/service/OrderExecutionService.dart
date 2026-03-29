@@ -9,16 +9,41 @@ import 'package:tidistockmobileapp/service/BrokerSessionService.dart';
 
 /// Exception thrown when broker is Zerodha and requires WebView basket flow.
 /// ExecutionStatusPage catches this and switches to WebView mode.
+/// Supports batching (matching web's brokerPublisher.js maxBasketSize=60).
 class ZerodhaBasketRequiredException implements Exception {
   final String apiKey;
-  final List<Map<String, dynamic>> basketItems;
+  /// Batches of basket items (each batch <= 60 items).
+  /// If only 1 batch, it's equivalent to the old flat basketItems.
+  final List<List<Map<String, dynamic>>> batches;
   final List<Map<String, dynamic>> stockDetails;
 
   ZerodhaBasketRequiredException({
     required this.apiKey,
-    required this.basketItems,
+    required this.batches,
     required this.stockDetails,
   });
+
+  /// Convenience: flat list of all basket items across batches.
+  List<Map<String, dynamic>> get basketItems =>
+      batches.expand((b) => b).toList();
+}
+
+/// Exception thrown when broker is Fyers and requires WebView basket flow.
+/// Matching web's Fyers Publisher SDK (batches of 10).
+class FyersBasketRequiredException implements Exception {
+  final String clientId;
+  /// Batches of basket items (each batch <= 10 items).
+  final List<List<Map<String, dynamic>>> batches;
+  final List<Map<String, dynamic>> stockDetails;
+
+  FyersBasketRequiredException({
+    required this.clientId,
+    required this.batches,
+    required this.stockDetails,
+  });
+
+  List<Map<String, dynamic>> get basketItems =>
+      batches.expand((b) => b).toList();
 }
 
 class OrderExecutionService {
@@ -126,6 +151,7 @@ class OrderExecutionService {
     required String modelId,
     required String advisor,
     required void Function(int completed, int total, OrderResult latest) onOrderUpdate,
+    List<Map<String, dynamic>>? caPendingInfo,
   }) async {
     // 1. Get user's connected broker info
     AqApiService.instance.invalidateUserCache(); // ensure fresh credentials
@@ -218,19 +244,49 @@ class OrderExecutionService {
     }).toList();
 
     // 3. Zerodha uses WebView basket — throw exception for caller to handle
+    // Matching web's brokerPublisher.js: symbol conversion + batch of 60.
     if (brokerName.toLowerCase() == 'zerodha') {
-      // Build Kite basket items
-      final basketItems = orders.map((o) => <String, dynamic>{
-        'variety': 'regular',
-        'tradingsymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
-        'exchange': o['exchange'] ?? 'NSE',
-        'transaction_type': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
-        'order_type': 'MARKET',
-        'quantity': o['quantity'] ?? 0,
-        'product': 'CNC',
-        'readonly': false,
-        'price': 0,
+      // Symbol conversion: convert generic symbols to Zerodha format
+      // (matching web's convertSymbolsToZerodha in brokerPublisher.js)
+      final symbols = orders
+          .map((o) => (o['symbol'] ?? o['tradingSymbol'] ?? '').toString())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final symbolMap = await AqApiService.instance.convertSymbolsToZerodha(symbols);
+
+      // Build Kite basket items with converted symbols
+      final allBasketItems = orders.map((o) {
+        final origSymbol = (o['symbol'] ?? o['tradingSymbol'] ?? '').toString();
+        final converted = symbolMap[origSymbol];
+        // Use converted symbol if available, fallback to stripping "-EQ" suffix
+        final tradingSymbol = converted?['zerodha_symbol']?.toString() ??
+            origSymbol.replaceAll(RegExp(r'-EQ$'), '');
+        final exchange = converted?['exchange']?.toString() ??
+            (o['exchange'] ?? 'NSE').toString();
+        return <String, dynamic>{
+          'variety': 'regular',
+          'tradingsymbol': tradingSymbol,
+          'exchange': exchange,
+          'transaction_type': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
+          'order_type': 'MARKET',
+          'quantity': o['quantity'] ?? 0,
+          'product': 'CNC',
+          'readonly': false,
+          'price': 0,
+        };
       }).toList();
+
+      // Batch into groups of 60 (matching web BROKER_PUBLISHER_CONFIG.Zerodha.maxBasketSize)
+      const maxBatchSize = 60;
+      final batches = <List<Map<String, dynamic>>>[];
+      for (var i = 0; i < allBasketItems.length; i += maxBatchSize) {
+        batches.add(allBasketItems.sublist(
+          i,
+          i + maxBatchSize > allBasketItems.length
+              ? allBasketItems.length
+              : i + maxBatchSize,
+        ));
+      }
 
       // Prepare stock details for record-orders call after basket
       final stockDetails = orders.map((o) => <String, dynamic>{
@@ -259,14 +315,68 @@ class OrderExecutionService {
         debugPrint('[OrderExecution] updateZerodhaReco failed (non-fatal): $e');
       }
 
-      // Company API key for publisher login — fall back to .env if not in broker record
       final zerodhaApiKey = apiKey.isNotEmpty
           ? apiKey
           : (dotenv.env['ZERODHA_API_KEY'] ?? dotenv.env['REACT_APP_ZERODHA_API_KEY'] ?? '');
 
       throw ZerodhaBasketRequiredException(
         apiKey: zerodhaApiKey,
-        basketItems: basketItems,
+        batches: batches,
+        stockDetails: stockDetails,
+      );
+    }
+
+    // 3b. Fyers uses WebView basket — matching web's Fyers Publisher SDK
+    if (brokerName.toLowerCase() == 'fyers') {
+      // Build Fyers basket items with "EXCHANGE:SYMBOL-EQ" format
+      // (matching web's convertToFyersBasketItem in brokerPublisher.js)
+      final allBasketItems = orders.map((o) {
+        final symbol = (o['symbol'] ?? o['tradingSymbol'] ?? '').toString();
+        final exchange = (o['exchange'] ?? 'NSE').toString();
+        final fyersSymbol = '$exchange:$symbol-EQ';
+        return <String, dynamic>{
+          'symbol': fyersSymbol,
+          'quantity': o['quantity'] ?? 0,
+          'side': (o['transactionType'] ?? 'BUY').toString().toUpperCase() == 'BUY' ? 1 : -1,
+          'type': 2, // MARKET
+          'productType': 'CNC',
+          'limitPrice': 0,
+          'stopPrice': 0,
+        };
+      }).toList();
+
+      // Batch into groups of 10 (Fyers API limit, matching web)
+      const maxBatchSize = 10;
+      final batches = <List<Map<String, dynamic>>>[];
+      for (var i = 0; i < allBasketItems.length; i += maxBatchSize) {
+        batches.add(allBasketItems.sublist(
+          i,
+          i + maxBatchSize > allBasketItems.length
+              ? allBasketItems.length
+              : i + maxBatchSize,
+        ));
+      }
+
+      final stockDetails = orders.map((o) => <String, dynamic>{
+        'user_email': email,
+        'trade_given_by': advisor,
+        'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
+        'transactionType': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
+        'exchange': o['exchange'] ?? 'NSE',
+        'segment': 'EQUITY',
+        'productType': 'DELIVERY',
+        'orderType': 'MARKET',
+        'price': o['price'] ?? 0,
+        'quantity': o['quantity'] ?? 0,
+        'priority': 0,
+        'user_broker': 'Fyers',
+      }).toList();
+
+      final fyersClientId = credBroker.clientCode ?? '';
+
+      throw FyersBasketRequiredException(
+        clientId: fyersClientId,
+        batches: batches,
         stockDetails: stockDetails,
       );
     }
@@ -282,6 +392,7 @@ class OrderExecutionService {
       uniqueId: uniqueId,
       trades: trades,
       accessToken: jwtToken.isNotEmpty ? jwtToken : null,
+      caPendingInfo: caPendingInfo,
     );
 
     // 5. Parse results
@@ -379,21 +490,9 @@ class OrderExecutionService {
     }
 
     // ── Post-execution pipeline (matching prod UpdateRebalanceModal.js) ──
-    // Note: updatePortfolioAfterExecution and updateSubscriberExecution are
-    // handled internally by the backend's process-trade endpoint.
-    // Frontend only needs to enqueue the status-check poller.
-
-    // 6. add-user/status-check-queue (matching prod — only post-execution call)
-    try {
-      await AqApiService.instance.addToStatusCheckQueue(
-        email: email,
-        modelName: modelName,
-        advisor: advisor,
-        broker: brokerName,
-      );
-    } catch (e) {
-      debugPrint('[OrderExecution] addToStatusCheckQueue failed: $e');
-    }
+    // updateSubscriberExecution and addToStatusCheckQueue are called by
+    // ExecutionStatusPage._updateExecutionStatus() — the single call site
+    // for both, avoiding double-enqueue.
 
     return results;
   }

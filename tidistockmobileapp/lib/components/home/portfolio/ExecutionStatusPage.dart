@@ -29,6 +29,7 @@ class ExecutionStatusPage extends StatefulWidget {
   final String? modelId;
   final String? modelName;
   final String? advisor;
+  final List<Map<String, dynamic>>? caPendingInfo;
 
   const ExecutionStatusPage({
     super.key,
@@ -38,6 +39,7 @@ class ExecutionStatusPage extends StatefulWidget {
     this.modelId,
     this.modelName,
     this.advisor,
+    this.caPendingInfo,
   });
 
   @override
@@ -58,6 +60,13 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // Zerodha WebView state
   WebViewController? _zerodhaWebController;
   List<Map<String, dynamic>>? _zerodhaStockDetails;
+  List<List<Map<String, dynamic>>>? _zerodhaBatches;
+  int _currentBatchIndex = 0;
+
+  // Fyers WebView state
+  WebViewController? _fyersWebController;
+  List<Map<String, dynamic>>? _fyersStockDetails;
+  List<List<Map<String, dynamic>>>? _fyersBatches;
   String? _zerodhaApiKey;
 
   // Delayed status poll timer
@@ -245,6 +254,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         modelName: _modelName,
         modelId: _modelId,
         advisor: _advisor,
+        caPendingInfo: widget.caPendingInfo,
         onOrderUpdate: (completed, total, latest) {
           if (!mounted) return;
           setState(() {
@@ -261,7 +271,17 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     } on ZerodhaBasketRequiredException catch (e) {
       _zerodhaStockDetails = e.stockDetails;
       _zerodhaApiKey = e.apiKey;
-      _setupZerodhaWebView(e.apiKey, e.basketItems);
+      // Use first batch for initial WebView (subsequent batches handled after callback)
+      _zerodhaBatches = e.batches;
+      _currentBatchIndex = 0;
+      _setupZerodhaWebView(e.apiKey, e.batches.first);
+      return;
+    } on FyersBasketRequiredException catch (e) {
+      // Fyers WebView basket flow — matching web's Fyers Publisher SDK
+      _fyersStockDetails = e.stockDetails;
+      _fyersBatches = e.batches;
+      _currentBatchIndex = 0;
+      _setupFyersWebView(e.clientId, e.batches.first);
       return;
     } catch (e) {
       final errStr = e.toString();
@@ -736,6 +756,106 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Fyers WebView basket flow
+  // ---------------------------------------------------------------------------
+
+  /// Set up Fyers Publisher SDK WebView — loads the Fyers API Connect JS
+  /// inside a WebView and invokes it with basket items.
+  /// Matching web's brokerPublisher.js Fyers publisher flow.
+  void _setupFyersWebView(String clientId, List<Map<String, dynamic>> basketItems) {
+    _publisherProcessed = false;
+
+    final basketJson = jsonEncode(basketItems);
+    // Fyers API Connect SDK loaded in WebView with JS bridge
+    final html = '''
+<html>
+<head>
+<script src="https://api-connect-docs.fyers.in/fyers-lib.js"></script>
+</head>
+<body>
+<div id="fyers-widget"></div>
+<script>
+  try {
+    var fyers = new FyersAPI();
+    fyers.setAppId("$clientId");
+    fyers.setRedirectUrl("https://trade.fyers.in");
+    var basket = $basketJson;
+    for (var i = 0; i < basket.length; i++) {
+      fyers.addItem(basket[i]);
+    }
+    fyers.connect(function(response) {
+      // Signal completion by navigating to a known URL
+      window.location.href = 'https://fyers-callback/status=success&data=' + encodeURIComponent(JSON.stringify(response));
+    });
+  } catch(e) {
+    // If SDK fails, redirect to error callback
+    window.location.href = 'https://fyers-callback/status=error&message=' + encodeURIComponent(e.toString());
+  }
+</script>
+</body>
+</html>
+''';
+
+    _fyersWebController = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (request) {
+          if (request.url.contains('fyers-callback')) {
+            _handleFyersBasketSuccess();
+            return NavigationDecision.prevent;
+          }
+          // Allow Fyers domain navigation
+          if (request.url.contains('fyers.in') || request.url.contains('fyers')) {
+            return NavigationDecision.navigate;
+          }
+          return NavigationDecision.navigate;
+        },
+        onPageFinished: (url) {
+          if (url.contains('fyers-callback') || url.contains('status=success')) {
+            _handleFyersBasketSuccess();
+          }
+        },
+      ))
+      ..loadHtmlString(html);
+
+    setState(() => _state = 'fyers_webview');
+
+    // Start order book polling as fallback
+    debugPrint('[OrderPolling] Fyers basket WebView opened — starting order book polling');
+    _startOrderPolling(_fyersStockDetails ?? widget.orders);
+  }
+
+  Future<void> _handleFyersBasketSuccess() async {
+    if (_state == 'recording') return;
+    _publisherProcessed = true;
+    _stopOrderPolling();
+    setState(() => _state = 'recording');
+
+    // For Fyers, create pending results — actual status reconciled via poller
+    for (final order in widget.orders) {
+      results.add(OrderResult(
+        symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
+        transactionType: order['transactionType'] ?? 'BUY',
+        quantity: order['quantity'] ?? 0,
+        status: 'pending',
+        message: 'Order sent via Fyers. Please check your Fyers app for actual status.',
+      ));
+    }
+
+    await _updateExecutionStatus(results, 'Fyers');
+
+    CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
+
+    if (mounted) {
+      setState(() {
+        _state = 'done';
+        completedCount = widget.orders.length;
+      });
+      _scheduleStatusPoll();
+    }
+  }
+
   /// Helper: add pending result entries for all orders when API response
   /// doesn't contain order data.
   void _addPendingResultsForAllOrders(String message) {
@@ -1110,6 +1230,59 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   height: 50,
                   child: ElevatedButton.icon(
                     onPressed: _handleZerodhaBasketSuccess,
+                    icon: const Icon(Icons.check_circle_outline, size: 20),
+                    label: const Text(
+                      "I've completed placing orders",
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Fyers WebView mode
+    if (_state == 'fyers_webview' && _fyersWebController != null) {
+      return CustomScaffold(
+        allowBackNavigation: true,
+        displayActions: false,
+        imageUrl: null,
+        menu: "Place Orders — Fyers",
+        child: Column(
+          children: [
+            Expanded(
+              child: WebViewWidget(controller: _fyersWebController!),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, -4),
+                  ),
+                ],
+              ),
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: _handleFyersBasketSuccess,
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
                       "I've completed placing orders",

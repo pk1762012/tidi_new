@@ -1,0 +1,787 @@
+# Broker Setup & Trading Architecture
+
+> **Last updated**: 2026-03-28
+> **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
+> **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
+
+---
+
+## Table of Contents
+
+1. [Overview](#1-overview)
+2. [Supported Brokers](#2-supported-brokers)
+3. [Broker Connection Architecture](#3-broker-connection-architecture)
+4. [OAuth-Based Broker Flow](#4-oauth-based-broker-flow)
+5. [Credential-Based Broker Flow](#5-credential-based-broker-flow)
+6. [DummyBroker (Manual Execution)](#6-dummybroker-manual-execution)
+7. [Broker Data Storage](#7-broker-data-storage)
+8. [Broker Resolution Priority](#8-broker-resolution-priority)
+9. [Broker Change Flow](#9-broker-change-flow)
+10. [Trading Execution Pipeline](#10-trading-execution-pipeline)
+11. [Model Portfolio Rebalance Trading](#11-model-portfolio-rebalance-trading)
+12. [Stock Recommendation Trading](#12-stock-recommendation-trading)
+13. [GTT (Good Till Triggered) Orders](#13-gtt-good-till-triggered-orders)
+14. [Holdings & Portfolio Fetching](#14-holdings--portfolio-fetching)
+15. [Token Lifecycle & Expiry](#15-token-lifecycle--expiry)
+16. [EDIS / DDPI / TPIN (Web Only)](#16-edis--ddpi--tpin-web-only)
+17. [Publisher SDK (Web Only)](#17-publisher-sdk-web-only)
+18. [Mobile vs Web Broker Differences](#18-mobile-vs-web-broker-differences)
+19. [Error Handling & Edge Cases](#19-error-handling--edge-cases)
+20. [API Endpoint Reference](#20-api-endpoint-reference)
+21. [File Reference](#21-file-reference)
+
+---
+
+## 1. Overview
+
+The broker system enables users to connect their brokerage accounts (Zerodha, Angel One, Upstox, etc.) to execute trades programmatically. The architecture follows a layered pattern:
+
+```
+Mobile/Web App
+    │
+    ├── Broker Selection (UI)
+    ├── Broker Auth (OAuth / Credentials)
+    │
+    ▼
+AQ Backend (Node.js - server.alphaquark.in)
+    │
+    ├── Stores broker credentials (encrypted in MongoDB)
+    ├── Manages connection status
+    ├── Routes trade requests
+    │
+    ▼
+ccxt-india (Python - ccxtprod.alphaquark.in)
+    │
+    ├── Unified order placement API
+    ├── Broker-specific adapters (12+ brokers)
+    ├── Holdings/positions/funds fetching
+    ├── Rebalance calculation & execution
+    └── GTT order management
+```
+
+---
+
+## 2. Supported Brokers
+
+### Full Integration (Order + Holdings + Auth)
+
+| Broker | Auth Type | GTT Support | Mobile | Web |
+|--------|-----------|-------------|--------|-----|
+| Zerodha | OAuth | Full (single + OCO) | Yes | Yes + Publisher SDK |
+| Angel One | OAuth | Partial | Yes | Yes |
+| Upstox | OAuth | Full (single + OCO) | Yes | Yes |
+| Dhan | Credential | Partial | Yes | Yes |
+| Fyers | OAuth | Single-leg only | Yes | Yes + Publisher SDK |
+| ICICI Direct | Credential | No | Yes | Yes |
+| Kotak | Credential | No | Yes | Yes |
+| HDFC Securities | Credential | No | Yes | Yes |
+| IIFL Securities | Credential | No | Yes | Yes |
+| AliceBlue | OAuth | No | Yes | Yes |
+| Motilal Oswal | Credential | No | Yes | Yes |
+| Groww | OAuth | No | Yes | Yes |
+| Axis Securities | Credential | No | Yes | Yes |
+| DummyBroker | None | N/A | Yes | Yes |
+
+### Token Expiry by Broker
+
+| Broker | Token Lifetime | Refresh Method |
+|--------|---------------|----------------|
+| Zerodha | ~24 hours | Re-OAuth daily |
+| Angel One | ~24 hours | Re-OAuth daily |
+| Upstox | ~26 hours (3:45 AM next day) | Re-OAuth |
+| IIFL | 8 hours | Re-auth with credentials |
+| Dhan | Long-lived | Credential-based |
+| Others | ~24 hours | Varies |
+
+---
+
+## 3. Broker Connection Architecture
+
+### System Flow
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│                        CLIENT (Mobile / Web)                          │
+│                                                                       │
+│  BrokerSelectionPage / AllBrokerList.js                               │
+│    │  Shows grid of broker logos                                      │
+│    │  User taps broker → routes to auth                               │
+│    │                                                                  │
+│    ▼                                                                  │
+│  BrokerAuthPage (Mobile) / Per-Broker Connection Components (Web)    │
+│    │  OAuth: Opens broker login URL in WebView/browser                │
+│    │  Credential: Shows form for API key + secret                     │
+│    │                                                                  │
+│    ▼                                                                  │
+│  Auth callback → Extract token/code → Send to backend                 │
+└──────────────────────────────┬────────────────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                    AQ BACKEND (server.alphaquark.in)                   │
+│                                                                       │
+│  PUT /api/user/connect-broker                                         │
+│    │  Stores credentials in MongoDB user document                     │
+│    │  Updates user_broker, connect_broker_status                      │
+│    │  Encrypts sensitive fields (AES)                                 │
+│    │                                                                  │
+│    ▼                                                                  │
+│  POST /rebalance/change_broker_model_pf (if model PF subscriber)     │
+│    │  Creates new model_portfolio_user record for new broker          │
+│    │  Old broker records preserved                                    │
+│    │  New subscriberExecution entry: { user_broker, status: toExecute}│
+└──────────────────────────────────────────────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                    ccxt-india (ccxtprod.alphaquark.in)                 │
+│                                                                       │
+│  Token generation / validation endpoints                              │
+│    POST /{broker}/gen-access-token                                    │
+│    POST /{broker}/login-url                                           │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. OAuth-Based Broker Flow
+
+**Brokers**: Zerodha, Angel One, Upstox, Fyers, Groww, Axis, AliceBlue
+
+### Mobile Flow
+
+```
+1. User selects broker on BrokerSelectionPage
+2. BrokerAuthPage constructs OAuth URL:
+   - Zerodha: https://kite.zerodha.com/connect/login?v=3&api_key={key}
+   - Angel One: SmartAPI OAuth URL
+   - Upstox: https://api.upstox.com/v2/login/authorization/dialog
+3. Opens URL in WebView (webview_flutter)
+4. User logs into broker, authorizes app
+5. Broker redirects to callback URL with auth code
+6. WebView detects redirect, extracts code from URL
+7. Mobile sends code to backend:
+   POST /{broker}/gen-access-token { request_token: code }
+8. ccxt-india exchanges code for access_token with broker API
+9. Access token stored in MongoDB user document
+10. Mobile shows success, navigates back
+
+Redirect URL for mobile:
+  Configured per broker (e.g., https://server.alphaquark.in/api/trading/angelone/callback)
+```
+
+### Web Flow
+
+```
+1. User clicks broker in AllBrokerList.js
+2. Frontend generates nonce/state:
+   POST /api/user/registerCallback { nonce, broker }
+3. Opens broker OAuth URL in new window/popup
+4. User authorizes
+5. Broker redirects to callback URL with code
+6. Backend callback handler exchanges code for token
+7. Stores token in MongoDB, writes to Firebase (for nonce match)
+8. Frontend polls Firebase for nonce resolution
+9. On match, shows connected state
+```
+
+---
+
+## 5. Credential-Based Broker Flow
+
+**Brokers**: ICICI Direct, Kotak, HDFC, IIFL, Motilal Oswal, Dhan
+
+```
+1. User selects broker → shows credential form
+2. User enters: API Key, Secret Key, Client Code (varies by broker)
+3. Mobile/Web sends credentials:
+   PUT /api/user/connect-broker {
+     broker: "icici",
+     apiKey: "...",
+     secretKey: "...",
+     clientCode: "..."
+   }
+4. Backend encrypts credentials (CryptoJS AES, key: "ApiKeySecret")
+5. Stores in MongoDB user document
+6. Backend validates credentials by calling broker API
+7. Returns success/failure
+```
+
+---
+
+## 6. DummyBroker (Manual Execution)
+
+DummyBroker represents "continue without connecting a real broker". It allows users to:
+- View model portfolio allocations
+- See rebalance calculations
+- Manually enter order quantities
+- Record orders without broker API execution
+
+### Key Rules
+
+- DummyBroker is treated as a valid broker throughout the system
+- Has its own `subscriberExecution` entries (independent from real brokers)
+- No cross-reference with live broker holdings (shows DB data as-is)
+- User can edit quantities before confirming
+- Execution is recorded but not sent to any broker API
+- Always pass DummyBroker as `BrokerConnection` through the flow to prevent re-prompting
+
+---
+
+## 7. Broker Data Storage
+
+### MongoDB User Document (AQ Backend)
+
+```javascript
+{
+  email: "user@example.com",
+  user_broker: "Zerodha",              // Currently active broker
+  connect_broker_status: true,          // Is any broker connected?
+  connected_brokers: [
+    {
+      broker_name: "Zerodha",
+      connected: true,
+      token_expire: "2026-03-29T09:15:00Z"
+    },
+    {
+      broker_name: "DummyBroker",
+      connected: true
+    }
+  ],
+
+  // Zerodha-specific
+  zerodha_access_token: "encrypted_token",
+  zerodha_api_key: "api_key",
+
+  // Angel One-specific
+  angelone_access_token: "encrypted_token",
+
+  // Credential-based (ICICI, etc.)
+  apiKey: "encrypted_key",
+  secretKey: "encrypted_secret",
+  clientCode: "encrypted_code",
+
+  // Additional fields
+  jwtToken: "session_token",
+  token_expire: "ISO_date",
+  ddpi_status: "approved/pending",    // For sell authorization
+  my2Pin: "encrypted_pin"             // IIFL-specific
+}
+```
+
+### Mobile Secure Storage
+
+```dart
+// Stored after broker connection
+user_broker: "Zerodha"
+connect_broker_status: "true"
+// (broker credentials NOT stored on device — only on server)
+```
+
+---
+
+## 8. Broker Resolution Priority
+
+When the system needs to determine which broker a user is connected to:
+
+```
+1. user_broker from getUserDetails() API response
+   └── This is the single source of truth (matches prod web behavior)
+
+2. primary_broker field (for multi-broker support)
+   └── Future-proofing; rarely set currently
+
+3. First "connected: true" entry in connected_brokers[] array
+   └── Fallback if user_broker is null
+
+4. DummyBroker
+   └── Final fallback if nothing else is connected
+```
+
+This priority is implemented in `RebalanceStatusService.dart` (mobile) and `MultiBrokerContext` (web).
+
+---
+
+## 9. Broker Change Flow
+
+When a user connects a new broker while already having a model portfolio subscription:
+
+```
+User connects Dhan (was previously on DummyBroker)
+    │
+    ├── BrokerAuthPage._onConnectionSuccess()
+    │
+    ├── POST /rebalance/change_broker_model_pf
+    │   {
+    │     user_email: "user@x.com",
+    │     user_broker: "Dhan",
+    │     model_name: "Conservative"
+    │   }
+    │
+    ├── Backend creates NEW model_portfolio_user record for Dhan
+    │   - Empty holdings (user_net_pf_model starts fresh)
+    │   - Subscription amount copied from last record
+    │   - Old DummyBroker record preserved (not deleted)
+    │
+    ├── subscriberExecutions: new entry added
+    │   { user_email: "user@x.com", user_broker: "Dhan", status: "toExecute" }
+    │   (only_if_not_exists prevents overwriting if entry already exists)
+    │
+    └── Mobile app refreshes → Card shows "Rebalance Pending" for Dhan
+        (DummyBroker card would still show "Already Aligned" if it was)
+```
+
+**Critical**: `user_changed_broker` in ccxt-india does NOT push stale subscription amounts to existing broker records. Only new records get the subscription amount.
+
+---
+
+## 10. Trading Execution Pipeline
+
+### Unified Order Flow
+
+```
+Client (Mobile / Web)
+    │
+    │  Order payload: { symbol, qty, price, orderType, transactionType }
+    │
+    ▼
+ccxt-india: POST /order/place
+    │
+    ├── UnifiedOrderRequest validation (dataclass)
+    │   - symbol, exchange (NSE/BSE/NFO), transaction_type (BUY/SELL)
+    │   - order_type (LIMIT/MARKET/SL/SL_M/GTT/GTT_OCO)
+    │   - quantity, price, trigger_price, product_type (CNC/MIS/NRML)
+    │
+    ├── OrderManager.place_order()
+    │   - Resolves broker from user credentials
+    │   - Validates margin/funds if needed
+    │
+    ├── Broker-specific adapter
+    │   - Zerodha → kiteconnect API
+    │   - Angel One → SmartAPI
+    │   - Upstox → /v2/order/place
+    │   - (etc.)
+    │
+    └── Response: { orderId, status, message }
+```
+
+### Order Types Supported
+
+| Order Type | Description | Brokers |
+|-----------|-------------|---------|
+| MARKET | Execute at current price | All |
+| LIMIT | Execute at specified price | All |
+| SL (Stop-Loss) | Trigger at stop price, execute at limit | All |
+| SL_M (Stop-Loss Market) | Trigger at stop price, execute at market | Most |
+| GTT (Good Till Triggered) | Conditional: trigger when price hits target | Zerodha, Upstox, Fyers |
+| GTT_OCO (One-Cancels-Other) | Two conditions: take-profit + stop-loss | Zerodha, Upstox |
+
+---
+
+## 11. Model Portfolio Rebalance Trading
+
+### Calculation Phase
+
+```
+POST /rebalance/calculate
+{
+  user_email: "user@x.com",
+  model_name: "Conservative",
+  user_broker: "Dhan",
+  rebalance_flag: 0          // 0=full, 1=2% threshold
+}
+
+Response:
+{
+  orders: [
+    { symbol: "RELIANCE", action: "BUY", qty: 5, price: 2450.00 },
+    { symbol: "TCS", action: "SELL", qty: 3, price: 3800.00 }
+  ],
+  total_buy_value: 12250.00,
+  total_sell_value: 11400.00,
+  net_investment: 850.00
+}
+```
+
+### Execution Phase
+
+**Real Broker:**
+```
+POST /rebalance/process-trade
+{
+  user_email: "user@x.com",
+  model_name: "Conservative",
+  user_broker: "Dhan",
+  orders: [ ... ]           // From calculate response
+}
+
+→ ccxt-india places orders via broker API
+→ Updates subscriberExecution status:
+   - All succeed → "executed"
+   - Some succeed → "partial"
+   - All fail → stays "toExecute" (NOT "partial")
+   - Processing → "pending"
+```
+
+**DummyBroker:**
+```
+User manually edits quantities on RebalanceReviewPage
+→ Confirms orders
+→ POST /rebalance/process-trade with user_broker: "DummyBroker"
+→ Orders recorded in DB (not sent to any broker API)
+→ Status set to "executed"
+```
+
+### Execution Status Lifecycle
+
+```
+toExecute ──[user triggers rebalance]──► pending
+    │                                       │
+    │                                  ┌────┴────┐
+    │                                  ▼         ▼
+    │                              executed    partial
+    │                                          │
+    │                                          ▼
+    │                              [user retries] → pending → executed
+    │
+    ├──[modify investment]──► toExecute (status reset)
+    └──[change broker]──► toExecute (new broker entry)
+```
+
+---
+
+## 12. Stock Recommendation Trading
+
+### Web Flow (AlphaQuark)
+
+```
+Advisor creates recommendation
+    → Sent to subscribers via email/WhatsApp/push
+    → User sees recommendation in StockRecommendation.js
+    → Adds to cart (NewStockCard.js)
+    → Reviews in ReviewTradeModel.js
+    → Executes via broker API or Publisher SDK
+    → Status tracked via orderService.js
+```
+
+### Mobile Flow (TidiStock)
+
+```
+Recommendations appear in Advisory tab (subscription-gated)
+    → StockRecommendationPage.dart shows LIVE recommendations
+    → User taps recommendation
+    → (Currently view-only in mobile — execution is web-only for recommendations)
+```
+
+**Key difference**: Stock recommendation trading execution is fully implemented in web, but mobile currently shows recommendations for viewing only. Model portfolio rebalance trading is fully implemented on both.
+
+---
+
+## 13. GTT (Good Till Triggered) Orders
+
+GTT orders are conditional orders that execute when a price condition is met.
+
+### Types
+
+| Type | Description | Conditions |
+|------|-------------|------------|
+| Single-leg GTT | Execute when price hits trigger | 1 trigger price |
+| OCO (One-Cancels-Other) | Take-profit OR stop-loss | 2 trigger prices |
+
+### Support Matrix
+
+| Broker | Single-Leg | OCO |
+|--------|-----------|-----|
+| Zerodha | Full | Full |
+| Upstox | Full | Full (MULTIPLE type) |
+| Fyers | Full | No |
+| Angel One | Partial | No |
+| Dhan | Partial (Forever Orders) | No |
+| Others | No | No |
+
+### API
+
+```
+POST /gtt/place
+{
+  userId: 123,
+  brokerName: "zerodha",
+  symbol: "SBIN",
+  exchange: "NSE",
+  transactionType: "BUY",
+  quantity: 100,
+  product: "D",               // Delivery
+  entryTriggerPrice: 450.00,
+  entryTriggerType: "BELOW",
+  targetPrice: 480.00,        // OCO take-profit
+  stoplossPrice: 420.00       // OCO stop-loss
+}
+```
+
+---
+
+## 14. Holdings & Portfolio Fetching
+
+### From Broker (Real-Time)
+
+```
+POST /misc/get-holdings
+{
+  userId: 123,
+  brokerName: "zerodha",
+  advisorDb: "tidi"
+}
+
+Response: [
+  { symbol: "RELIANCE", quantity: 10, avgPrice: 2400, ltp: 2450, pnl: 500 },
+  { symbol: "TCS", quantity: 5, avgPrice: 3700, ltp: 3800, pnl: 500 }
+]
+```
+
+### From Model Portfolio DB
+
+```
+GET /rebalance/user-portfolio/latest/{email}/{model}?broker={broker}
+
+Response: {
+  user_net_pf_model: [
+    {
+      order_results: [
+        { symbol: "RELIANCE", qty: 10, buy_price: 2400 },
+        { symbol: "TCS", qty: 5, buy_price: 3700 }
+      ]
+    }
+  ],
+  subscription_amount_raw: [
+    { amount: 50000, dateTime: "2026-03-01" }
+  ]
+}
+```
+
+### Holdings Cross-Reference (Rebalance Step 2)
+
+For real brokers:
+```
+DB holdings (from user-portfolio/latest)
+    + Broker holdings (from get-holdings)
+    → finalQty = min(modelQty, brokerQty) per stock
+    → Stocks in model but not in broker → qty=0 → filtered out
+```
+
+For DummyBroker:
+```
+DB holdings shown as-is (no cross-reference)
+```
+
+---
+
+## 15. Token Lifecycle & Expiry
+
+### Flow
+
+```
+User connects broker → Token stored in MongoDB with expiry timestamp
+    │
+    ├── On each trade request: check token_expire
+    │   ├── Valid → proceed with trade
+    │   └── Expired → return error, prompt reconnection
+    │
+    ├── Web: TokenExpireBrokarModal shows reconnect dialog
+    ├── Mobile: BrokerAuthPage prompted
+    │
+    └── Cron job (AQ backend): scans for expiring tokens
+        → Sends push notification to reconnect
+```
+
+### Reconnection
+
+Users must re-authenticate with their broker daily (for OAuth brokers). This is a broker-imposed limitation (e.g., Zerodha tokens expire at end of trading day).
+
+---
+
+## 16. EDIS / DDPI / TPIN (Web Only)
+
+**Requirement**: SEBI mandates that SELL orders for delivery holdings require explicit authorization via EDIS (Electronic Delivery Instruction Slip) or DDPI (Demat Debit and Pledge Instruction).
+
+### Web Implementation
+
+```
+User places SELL order for delivery holdings
+    → DdpiModal.js checks ddpi_status
+    │
+    ├── DDPI approved → Proceed with sell
+    ├── DDPI not approved → Show TPIN authorization flow
+    │   → Redirect to broker's EDIS/CDSL page
+    │   → User enters TPIN (T+1 authorization)
+    │   → Return and retry sell
+    │
+    └── Zerodha: /edis/generate-tpin
+        Angel One: SmartAPI EDIS endpoint
+        Others: Broker-specific CDSL flow
+```
+
+### Mobile
+
+EDIS/DDPI is **not implemented** in the mobile app. Users must authorize delivery sells via their broker's own app/website.
+
+---
+
+## 17. Publisher SDK (Web Only)
+
+**Brokers**: Zerodha (Kite Publisher), Fyers
+
+Publisher SDK opens an iframe popup where the user directly confirms trades with the broker, without the platform storing credentials.
+
+```
+Web: BrokerPublisherButton.js
+    → Opens Kite/Fyers popup with order details
+    → User confirms in broker's own UI
+    → Callback with order confirmation
+    → Orders recorded in model portfolio
+```
+
+**Mobile**: Not supported. Mobile uses API-based order placement for all brokers.
+
+---
+
+## 18. Mobile vs Web Broker Differences
+
+| Aspect | Mobile (TidiStock) | Web (AlphaQuark) |
+|--------|-------------------|-----------------|
+| Broker selection UI | Full-screen BrokerSelectionPage | Modal AllBrokerList.js |
+| OAuth flow | In-app WebView | New browser window/popup |
+| Credential entry | In-app form | In-page form (connectBroker.js) |
+| Publisher SDK | Not available | Zerodha Kite, Fyers |
+| EDIS/DDPI for sells | Not implemented | Full flow (DdpiModal.js) |
+| Multi-broker view | Single broker at a time | Aggregated holdings across brokers |
+| Token expiry handling | Re-prompt on BrokerAuthPage | TokenExpireBrokarModal |
+| Broker change impact | New model_portfolio_user created | Same behavior |
+| Holdings cross-ref | min(model, broker) | Same logic |
+| DummyBroker | Editable quantities | Same concept |
+| Recommendation trades | View-only | Full execution (cart + checkout) |
+| Rebalance trades | Full execution (3-step flow) | Full execution (modal flow) |
+
+---
+
+## 19. Error Handling & Edge Cases
+
+### Broker Connection Failures
+
+| Error | Handling |
+|-------|---------|
+| OAuth token exchange fails | Show error, allow retry |
+| Invalid credentials | Show validation error |
+| Broker API down | Timeout + error message |
+| Token expired mid-trade | Return 401, prompt reconnection |
+
+### Trade Execution Failures
+
+| Scenario | Behavior |
+|----------|----------|
+| All orders succeed | Status → "executed" |
+| Some orders succeed | Status → "partial", user can retry remaining |
+| All orders fail | Status stays "toExecute" (NOT "partial") |
+| Network timeout | Status → "pending", backend polls for resolution |
+| Insufficient funds | Order rejected, error shown |
+| Market closed | Order rejected with market-hours error |
+
+### Edge Cases
+
+- **Broker has fewer shares than model**: `finalQty = min(modelQty, brokerQty)` — capped at what user actually owns
+- **Stock delisted or suspended**: Skipped in rebalance calculation
+- **Corporate action (split/merger)**: Handled by backend, updates model allocations
+- **Multiple rebalance attempts**: Only one pending at a time per broker per model
+- **"Less than required minimum"**: Treated as error, NOT "already aligned"
+
+---
+
+## 20. API Endpoint Reference
+
+### Broker Connection
+
+| Endpoint | Method | Service | Purpose |
+|----------|--------|---------|---------|
+| `/api/user/connect-broker` | PUT | AQ Backend | Store broker credentials |
+| `/{broker}/login-url` | POST | ccxt-india | Get OAuth login URL |
+| `/{broker}/gen-access-token` | POST | ccxt-india | Exchange auth code for token |
+
+### Trading
+
+| Endpoint | Method | Service | Purpose |
+|----------|--------|---------|---------|
+| `/order/place` | POST | ccxt-india | Place order (unified) |
+| `/order/cancel` | POST | ccxt-india | Cancel order |
+| `/order/status` | POST | ccxt-india | Check order status |
+| `/gtt/place` | POST | ccxt-india | Place GTT order |
+| `/gtt/cancel` | POST | ccxt-india | Cancel GTT |
+
+### Portfolio
+
+| Endpoint | Method | Service | Purpose |
+|----------|--------|---------|---------|
+| `/misc/get-holdings` | POST | ccxt-india | Fetch broker holdings |
+| `/misc/get-positions` | POST | ccxt-india | Fetch broker positions |
+| `/misc/get-funds` | POST | ccxt-india | Fetch account margins |
+
+### Model Portfolio Rebalance
+
+| Endpoint | Method | Service | Purpose |
+|----------|--------|---------|---------|
+| `/rebalance/calculate` | POST | ccxt-india | Calculate buy/sell orders |
+| `/rebalance/process-trade` | POST | ccxt-india | Execute rebalance trades |
+| `/rebalance/user-portfolio/latest/{email}/{model}` | GET | ccxt-india | User portfolio state |
+| `/rebalance/change_broker_model_pf` | POST | ccxt-india | Change broker for model PF |
+| `/rebalance/insert-user-doc` | POST | ccxt-india | Create/update subscription |
+| `/rebalance/update/subscriber-execution` | PUT | ccxt-india | Update execution status |
+
+---
+
+## 21. File Reference
+
+### Mobile (tidistockmobileapp)
+
+| File | Purpose |
+|------|---------|
+| `lib/components/home/portfolio/BrokerSelectionPage.dart` | Broker selection grid |
+| `lib/components/home/portfolio/BrokerAuthPage.dart` | Broker OAuth/credential auth |
+| `lib/service/AqApiService.dart` | All AQ/ccxt API calls |
+| `lib/service/RebalanceStatusService.dart` | Per-broker status lookup |
+| `lib/service/OrderExecutionService.dart` | Trade execution (real + DummyBroker) |
+| `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3: order review + execution |
+| `lib/components/home/portfolio/CurrentHoldingsPreviewPage.dart` | Step 2: holdings with broker cross-ref |
+
+### Web (prod-alphaquark-github)
+
+| File | Purpose |
+|------|---------|
+| `src/Home/BrokerConnection/AllBrokerList.js` | Broker selection UI |
+| `src/Home/LivePortfolioSection/connectBroker.js` | Credential entry form |
+| `src/utils/brokerAuth.js` | OAuth state/nonce generation |
+| `src/Home/ModelPortfolioSection/UpdateRebalanceModal.js` | Rebalance execution modal |
+| `src/Home/ModelPortfolioSection/MPStatusModal.js` | Order status tracking |
+| `src/Home/StockRecommendation/DdpiModal.js` | EDIS/DDPI for sells |
+| `src/components/BrokerPublisherButton.js` | Publisher SDK popup |
+
+### Backend (aq_backend_github)
+
+| File | Purpose |
+|------|---------|
+| `Routes/userRoutes.js` | User + broker connection endpoints |
+| `Routes/Broker/ProcessTrades.js` | Multi-broker trade processing |
+| `Routes/Broker/zerodha.js` | Zerodha-specific routes |
+| `Routes/multiBrokerRoutes.js` | Multi-broker management |
+| `Models/userModel.js` | User schema with broker fields |
+
+### ccxt-india
+
+| File | Purpose |
+|------|---------|
+| `apps/app_order.py` | Unified order API |
+| `apps/app_gtt.py` | GTT order API |
+| `apps/app_model_portfolio.py` | Rebalance endpoints |
+| `brokers/zerodha/zerodha.py` | Zerodha implementation |
+| `brokers/angelone/angelone.py` | Angel One implementation |
+| `algo_execution/services/order_manager.py` | Order execution engine |
+| `rebalancing/rebalancing.py` | Rebalance calculation |
+| `rebalancing/utils/db_manager.py` | DB operations for rebalance |
+| `portfolio/portfolio_all_brokers.py` | Holdings aggregation |

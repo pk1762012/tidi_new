@@ -59,11 +59,11 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
       if (_isZerodha) {
         loginUrl = await _getZerodhaLoginUrl();
       } else if (_isAngelOne) {
-        loginUrl = _getAngelOneLoginUrl();
+        loginUrl = await _getAngelOneLoginUrl();
       } else if (_isAxis) {
         loginUrl = await _getAxisLoginUrl();
       } else if (_isAliceBlue) {
-        loginUrl = _getAliceBlueLoginUrl();
+        loginUrl = await _getAliceBlueLoginUrl();
       } else if (_isGroww) {
         loginUrl = await _getGrowwLoginUrl();
       } else {
@@ -123,12 +123,49 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     return null;
   }
 
-  /// Angel One: SmartAPI publisher login — direct URL with company API key.
-  /// No backend call needed; the URL is constructed client-side.
-  String _getAngelOneLoginUrl() {
+  /// Angel One: SmartAPI publisher login — dual approach matching web's
+  /// brokerAuth.js getAngelOneLoginUrl():
+  /// 1. Try nonce registration with centralized callback server
+  /// 2. If nonce registration succeeds, use nonce as state (simpler)
+  /// 3. If fails, fall back to full base64-encoded state JSON
+  Future<String> _getAngelOneLoginUrl() async {
     final apiKey = dotenv.env['ANGEL_ONE_API_KEY'] ?? 'MSthREMz';
-    final nonce = '${DateTime.now().millisecondsSinceEpoch}_${widget.email.hashCode}';
-    return 'https://smartapi.angelbroking.com/publisher-login?api_key=$apiKey&state=$nonce';
+    final nonce = _generateNonce();
+
+    // Try nonce-based approach first (matching web useNonceFallback=true)
+    final registeredNonce = await AqApiService.instance.registerBrokerCallback(
+      broker: 'angelone',
+      nonce: nonce,
+    );
+
+    if (registeredNonce != null) {
+      // Nonce registered — use it as state (simpler, backend can lookup)
+      return 'https://smartapi.angelbroking.com/publisher-login?api_key=$apiKey&state=$registeredNonce';
+    }
+
+    // Fallback: full base64 state (matching web getAngelOneLoginUrlSync)
+    final state = _generateOAuthState('angelone');
+    return 'https://smartapi.angelbroking.com/publisher-login?api_key=$apiKey&state=${Uri.encodeComponent(state)}';
+  }
+
+  /// Generate a random nonce matching web's generateNonce().
+  String _generateNonce() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final hash = widget.email.hashCode.toRadixString(36);
+    return '${now.toRadixString(36)}$hash${now % 10000}';
+  }
+
+  /// Generate base64-encoded OAuth state matching web's generateState().
+  /// Contains origin info for callback routing.
+  String _generateOAuthState(String broker, {String returnPath = '/stock-recommendation'}) {
+    final stateData = {
+      'origin': 'https://${AqApiService.instance.advisorSubdomain}.alphaquark.in',
+      'broker': broker,
+      'returnPath': returnPath,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+      'nonce': _generateNonce(),
+    };
+    return base64Encode(utf8.encode(jsonEncode(stateData)));
   }
 
   /// Axis Securities: SSO login via CCXT POST /axis/login-url.
@@ -145,9 +182,17 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     return null;
   }
 
-  /// AliceBlue: OAuth redirect to ant.aliceblueonline.com with appcode.
-  /// Matching prod AllBrokerList.js handleAliceBlueConnect().
-  String _getAliceBlueLoginUrl() {
+  /// AliceBlue: OAuth redirect — registers nonce first (matching web).
+  /// AliceBlue doesn't pass state back, so nonce registration is essential.
+  Future<String> _getAliceBlueLoginUrl() async {
+    final nonce = _generateNonce();
+
+    // Register nonce with centralized callback (matching web registerCallback)
+    await AqApiService.instance.registerBrokerCallback(
+      broker: 'AliceBlue',
+      nonce: nonce,
+    );
+
     return 'https://ant.aliceblueonline.com/?appcode=7WMf5NotZe';
   }
 

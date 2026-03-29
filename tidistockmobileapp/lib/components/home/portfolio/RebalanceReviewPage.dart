@@ -515,20 +515,40 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
   }
 
-  /// Filter sell actions for stocks user doesn't actually hold.
   /// Matching prod UpdateRebalanceModal.js markAsExecuted():
   /// When rebalance/calculate returns 0 trades (portfolio already aligned),
   /// auto-mark as executed so the card greys out.
+  ///
+  /// 3-step flow (matching web):
+  /// 1. POST /rebalance/process-trade with empty trades
+  /// 2. PUT /rebalance/update/subscriber-execution as "executed"
+  /// 3. POST /rebalance/add-user/status-check-queue (real brokers only)
   Future<void> _markAsAlreadyAligned() async {
     final broker = _connectedBroker?.broker ?? 'DummyBroker';
+    final isDummy = broker.toLowerCase() == 'dummybroker';
     final advisor = widget.portfolio.advisor.isNotEmpty
         ? widget.portfolio.advisor
         : AqApiService.instance.advisorName;
 
-    // Only update execution status — do NOT add to status-check queue.
-    // The queue triggers a background poller that may reset the status back
-    // to toExecute for DummyBroker (no real orders to check).
+    String? modelId;
+    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+      modelId = widget.portfolio.rebalanceHistory.last.modelId;
+    }
+    modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+
     try {
+      // Step 1: Process-trade with empty trades (matching web markAsExecuted)
+      await AqApiService.instance.processTrade(
+        email: widget.email,
+        broker: broker,
+        modelName: widget.portfolio.modelName,
+        modelId: modelId ?? '',
+        advisor: advisor,
+        uniqueId: _calculatedUniqueId ?? '',
+        trades: [],
+      );
+
+      // Step 2: Mark subscriber execution as "executed"
       await AqApiService.instance.updateSubscriberExecution(
         email: widget.email,
         modelName: widget.portfolio.modelName,
@@ -536,9 +556,26 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         broker: broker,
         executionStatus: 'executed',
       );
-      debugPrint('[RebalanceReview] markAsAlreadyAligned: subscriber execution updated');
+
+      // Step 3: Add to status-check-queue for real brokers only.
+      // DummyBroker has no real orders to check — the queue's background
+      // poller could reset the status back to toExecute.
+      if (!isDummy) {
+        try {
+          await AqApiService.instance.addToStatusCheckQueue(
+            email: widget.email,
+            modelName: widget.portfolio.modelName,
+            advisor: advisor,
+            broker: broker,
+          );
+        } catch (e) {
+          debugPrint('[RebalanceReview] markAsAlreadyAligned queue error: $e');
+        }
+      }
+
+      debugPrint('[RebalanceReview] markAsAlreadyAligned: 3-step flow complete (broker=$broker)');
     } catch (e) {
-      debugPrint('[RebalanceReview] markAsAlreadyAligned updateSubscriberExecution error: $e');
+      debugPrint('[RebalanceReview] markAsAlreadyAligned error: $e');
     }
   }
 
@@ -589,6 +626,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
       debugPrint('[RebalanceReview] Calling rebalanceCalculate: model=${widget.portfolio.modelName}, modelId=$modelId, broker=$userBroker, advisor=$advisor, flag=$_rebalanceFlag');
 
+      // Angel One rate limiting delay (matching web RebalanceCard.js).
+      // Angel One has strict rate limits (~1 req/sec); the rebalance/calculate
+      // API internally makes another API call (holdings), so we need a gap.
+      if (userBroker.toLowerCase().contains('angel')) {
+        await Future.delayed(const Duration(milliseconds: 1200));
+      }
+
       final resp = await AqApiService.instance.rebalanceCalculate(
         userEmail: widget.email,
         modelName: widget.portfolio.modelName,
@@ -597,13 +641,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         userBroker: userBroker,
         userFund: userFund,
         flag: _rebalanceFlag,
-        apiKey: broker?.apiKey,
-        secretKey: broker?.secretKey,
-        jwtToken: broker?.jwtToken,
-        clientCode: broker?.clientCode,
-        viewToken: broker?.viewToken,
-        sid: broker?.sid,
-        serverId: broker?.serverId,
+        brokerCredentials: broker,
       );
 
       debugPrint('[RebalanceReview] rebalanceCalculate status=${resp.statusCode}');
@@ -750,6 +788,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
       debugPrint('[RebalanceReview] Re-calling rebalanceCalculate with real broker=${broker.broker}');
 
+      // Angel One rate limiting delay (matching web RebalanceCard.js)
+      if (broker.broker.toLowerCase().contains('angel')) {
+        await Future.delayed(const Duration(milliseconds: 1200));
+      }
+
       final resp = await AqApiService.instance.rebalanceCalculate(
         userEmail: widget.email,
         modelName: widget.portfolio.modelName,
@@ -758,13 +801,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         userBroker: broker.broker,
         userFund: '0',
         flag: _rebalanceFlag,
-        apiKey: broker.apiKey,
-        secretKey: broker.secretKey,
-        jwtToken: broker.jwtToken,
-        clientCode: broker.clientCode,
-        viewToken: broker.viewToken,
-        sid: broker.sid,
-        serverId: broker.serverId,
+        brokerCredentials: broker,
       );
 
       debugPrint('[RebalanceReview] rebalanceCalculate (retry) status=${resp.statusCode}');
@@ -1323,6 +1360,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           modelId: modelId,
           modelName: widget.portfolio.modelName,
           advisor: widget.portfolio.advisor,
+          caPendingInfo: _caPendingInfo,
         ),
       ),
     );
