@@ -762,35 +762,55 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   /// Set up Fyers Publisher SDK WebView — loads the Fyers API Connect JS
   /// inside a WebView and invokes it with basket items.
-  /// Matching web's brokerPublisher.js Fyers publisher flow.
+  ///
+  /// Matching web's brokerPublisher.js createPublisherInstance for Fyers:
+  /// Uses `new Fyers(apiKey)` + `.add()` + `.finished()` + `.connect()`.
+  ///
+  /// Key fix: Overrides `window.open` BEFORE SDK loads because the SDK
+  /// creates a popup via window.open — Flutter WebView blocks popups.
+  /// The override navigates in-place instead.
   void _setupFyersWebView(String clientId, List<Map<String, dynamic>> basketItems) {
     _publisherProcessed = false;
 
     final basketJson = jsonEncode(basketItems);
-    // Fyers API Connect SDK loaded in WebView with JS bridge
     final html = '''
 <html>
 <head>
+<script>
+  // Override window.open BEFORE SDK loads — WebView blocks popups.
+  // Fyers SDK has exactly 1 window.open call; we redirect in-place.
+  window.open = function(url, target, features) {
+    window.location.href = url;
+    return window;
+  };
+  // Intercept postMessage from SDK (backup callback mechanism)
+  window.addEventListener('message', function(event) {
+    if (event.data && typeof event.data === 'object') {
+      window.location.href = 'https://fyers-callback/status=success&data=' +
+        encodeURIComponent(JSON.stringify(event.data));
+    }
+  });
+</script>
 <script src="https://api-connect-docs.fyers.in/fyers-lib.js"></script>
 </head>
 <body>
 <div id="fyers-widget"></div>
 <script>
   try {
-    var fyers = new FyersAPI();
-    fyers.setAppId("$clientId");
-    fyers.setRedirectUrl("https://trade.fyers.in");
+    // Match web brokerPublisher.js: new Fyers(apiKey) + .add() + .finished() + .connect()
+    var fyers = new window.Fyers("$clientId");
     var basket = $basketJson;
     for (var i = 0; i < basket.length; i++) {
-      fyers.addItem(basket[i]);
+      fyers.add(basket[i]);
     }
-    fyers.connect(function(response) {
-      // Signal completion by navigating to a known URL
-      window.location.href = 'https://fyers-callback/status=success&data=' + encodeURIComponent(JSON.stringify(response));
+    fyers.finished(function(response) {
+      window.location.href = 'https://fyers-callback/status=success&data=' +
+        encodeURIComponent(JSON.stringify(response));
     });
+    fyers.connect();
   } catch(e) {
-    // If SDK fails, redirect to error callback
-    window.location.href = 'https://fyers-callback/status=error&message=' + encodeURIComponent(e.toString());
+    window.location.href = 'https://fyers-callback/status=error&message=' +
+      encodeURIComponent(e.toString());
   }
 </script>
 </body>
@@ -805,10 +825,6 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             _handleFyersBasketSuccess();
             return NavigationDecision.prevent;
           }
-          // Allow Fyers domain navigation
-          if (request.url.contains('fyers.in') || request.url.contains('fyers')) {
-            return NavigationDecision.navigate;
-          }
           return NavigationDecision.navigate;
         },
         onPageFinished: (url) {
@@ -821,7 +837,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     setState(() => _state = 'fyers_webview');
 
-    // Start order book polling as fallback
+    // Start order book polling as fallback (same as Zerodha)
     debugPrint('[OrderPolling] Fyers basket WebView opened — starting order book polling');
     _startOrderPolling(_fyersStockDetails ?? widget.orders);
   }
