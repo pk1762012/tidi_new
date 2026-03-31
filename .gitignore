@@ -48,3 +48,7 @@ node_modules/
 # Logs
 *.log
 .gstack/
+
+# Test credentials & reports
+**/test/.env.tidi
+**/test-reports/
