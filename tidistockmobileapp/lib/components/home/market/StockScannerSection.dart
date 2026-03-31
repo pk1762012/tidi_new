@@ -234,6 +234,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
     int rsiOverWeekly = 0, rsiUnderWeekly = 0;
     int macdBullish = 0, macdBearish = 0;
     int smaAbove = 0, smaBelow = 0;
+    int rule180Bull = 0, rule180Bear = 0;
     int daily180Bull = 0, daily180Bear = 0;
     int openLow = 0, openHigh = 0;
     int weeklyHigh = 0, weeklyLow = 0;
@@ -253,6 +254,14 @@ class _StockScannerSectionState extends State<StockScannerSection>
       double sma50 = (s['SMA_50'] ?? sma20).toDouble();
       if (sma20 > sma50) smaAbove++;
       if (sma20 < sma50) smaBelow++;
+
+      // 180 Rule from Technical_Scans
+      final technicalScans = s['Technical_Scans'] as Map<String, dynamic>?;
+      final rule180 = technicalScans?['180_Rule']?.toString().toLowerCase();
+      if (rule180 != null) {
+        if (rule180.contains('bull')) rule180Bull++;
+        if (rule180.contains('bear')) rule180Bear++;
+      }
 
       if (s['Open_Low'] != null && s['Open_Low'] != 'None') openLow++;
       if (s['Open_High'] != null && s['Open_High'] != 'None') openHigh++;
@@ -591,6 +600,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
         return null;
       }
 
+      final val180 = getScan('180Rule', '180_Rule')?.toString().toLowerCase();
       final weeklyHigh = getScan('Weekly_High_Breakout', 'Weekly_High_Breakout')?.toString().toLowerCase();
       final weeklyLow = getScan('Weekly_Low_Breakdown', 'Weekly_Low_Breakdown')?.toString().toLowerCase();
 
