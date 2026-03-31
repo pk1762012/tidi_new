@@ -10,7 +10,7 @@ import '../../../widgets/customScaffold.dart';
 import 'StockChartPage.dart';
 
 enum TrendSignal { Bullish, Bearish, Neutral }
-enum Verdict { Bullish, Bearish, Neutral, SlightlyBullish, SlightlyBearish, HighPE }
+enum Verdict { Bullish, Bearish, Neutral, SlightlyBullish, SlightlyBearish, BearishOversold, SlightlyBearishOversold, HighPE }
 
 class StockDetailScreen extends StatefulWidget {
   final String symbol;
@@ -100,6 +100,8 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
       case 'bearish': return Verdict.Bearish;
       case 'slightly bullish': return Verdict.SlightlyBullish;
       case 'slightly bearish': return Verdict.SlightlyBearish;
+      case 'bearish (oversold)': return Verdict.BearishOversold;
+      case 'slightly bearish (oversold)': return Verdict.SlightlyBearishOversold;
       case 'caution: high p/e': return Verdict.HighPE;
       default: return Verdict.Neutral;
     }
@@ -113,12 +115,27 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     }
   }
 
+  String verdictLabel(Verdict verdict) {
+    switch (verdict) {
+      case Verdict.Bullish: return 'Bullish';
+      case Verdict.Bearish: return 'Bearish';
+      case Verdict.Neutral: return 'Neutral';
+      case Verdict.SlightlyBullish: return 'Slightly Bullish';
+      case Verdict.SlightlyBearish: return 'Slightly Bearish';
+      case Verdict.BearishOversold: return 'Bearish (Oversold)';
+      case Verdict.SlightlyBearishOversold: return 'Bearish (Oversold)';
+      case Verdict.HighPE: return 'Caution: High P/E';
+    }
+  }
+
   Color verdictColor(Verdict verdict) {
     switch (verdict) {
       case Verdict.Bullish:
       case Verdict.SlightlyBullish: return Colors.green;
       case Verdict.Bearish:
       case Verdict.SlightlyBearish: return Colors.red;
+      case Verdict.BearishOversold:
+      case Verdict.SlightlyBearishOversold: return Colors.deepOrange;
       case Verdict.HighPE: return Colors.orange;
       case Verdict.Neutral: return Colors.grey;
     }
@@ -1115,7 +1132,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                           _badge(
                             'TIDI Verdict',
                             verdictColor(verdict),
-                            verdict.name,
+                            verdictLabel(verdict),
                           ),
                         ],
                       ),

@@ -276,18 +276,23 @@ class _StockScannerSectionState extends State<StockScannerSection>
 
     return [
       // ---------- SHORT TERM ----------
-      UnifiedScan(title: "Daily 180 Bullish", count: daily180Bull, color: Colors.green, isLongTerm: false),
-      UnifiedScan(title: "Daily 180 Bearish", count: daily180Bear, color: Colors.redAccent, isLongTerm: false),
+      // "180 Rule" (price vs SMA180 + RSI) — primary signal.
+      // "Daily 180" (breakout vs yesterday high/low) merged into same count:
+      // show the higher of the two to avoid duplicate-looking rows.
+      UnifiedScan(title: "180 Bullish", count: rule180Bull > daily180Bull ? rule180Bull : daily180Bull, color: Colors.green, isLongTerm: false),
+      UnifiedScan(title: "180 Bearish", count: rule180Bear > daily180Bear ? rule180Bear : daily180Bear, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Overbought", count: rsiOver, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Oversold", count: rsiUnder, color: Colors.green, isLongTerm: false),
+      UnifiedScan(title: "Open = High", count: openHigh, color: Colors.redAccent, isLongTerm: false),
+      UnifiedScan(title: "Open = Low", count: openLow, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "SMA 20 Above 50", count: smaAbove, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "SMA 20 Below 50", count: smaBelow, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "MACD Bullish", count: macdBullish, color: Colors.blue, isLongTerm: false),
       UnifiedScan(title: "MACD Bearish", count: macdBearish, color: Colors.orange, isLongTerm: false),
 
       // ---------- LONG TERM ----------
-      UnifiedScan(title: "Weekly 180 Bullish", count: weeklyHigh, color: Colors.green, isLongTerm: true),
-      UnifiedScan(title: "Weekly 180 Bearish", count: weeklyLow, color: Colors.redAccent, isLongTerm: true),
+      UnifiedScan(title: "Weekly High Breakout", count: weeklyHigh, color: Colors.green, isLongTerm: true),
+      UnifiedScan(title: "Weekly Low Breakdown", count: weeklyLow, color: Colors.redAccent, isLongTerm: true),
       UnifiedScan(title: "RSI Overbought Weekly", count: rsiOverWeekly, color: Colors.red, isLongTerm: true),
       UnifiedScan(title: "RSI Oversold Weekly", count: rsiUnderWeekly, color: Colors.green, isLongTerm: true),
     ];
@@ -627,23 +632,36 @@ class _StockScannerSectionState extends State<StockScannerSection>
           if ((s['SMA_20'] ?? 0) < (s['SMA_50'] ?? 0)) matches = true;
           break;
 
-      // ---------- DAILY 180 ----------
-        case 'Daily 180 Bullish':
+      // ---------- 180 RULE (merged: positional + daily breakout) ----------
+        case '180 Bullish':
+          if (val180 != null && val180.contains('bull')) matches = true;
           final d180b = s['Daily_180_Bullish']?.toString().toLowerCase();
           if (d180b != null && d180b != 'none') matches = true;
           break;
 
-        case 'Daily 180 Bearish':
+        case '180 Bearish':
+          if (val180 != null && val180.contains('bear')) matches = true;
           final d180bear = s['Daily_180_Bearish']?.toString().toLowerCase();
           if (d180bear != null && d180bear != 'none') matches = true;
           break;
 
-      // ---------- WEEKLY 180 ----------
-        case 'Weekly 180 Bullish':
+      // ---------- OPEN = HIGH / LOW ----------
+        case 'Open = High':
+          final oh = s['Open_High']?.toString().toLowerCase();
+          if (oh != null && oh != 'none') matches = true;
+          break;
+
+        case 'Open = Low':
+          final ol = s['Open_Low']?.toString().toLowerCase();
+          if (ol != null && ol != 'none') matches = true;
+          break;
+
+      // ---------- WEEKLY ----------
+        case 'Weekly High Breakout':
           if (weeklyHigh != null && weeklyHigh != 'none') matches = true;
           break;
 
-        case 'Weekly 180 Bearish':
+        case 'Weekly Low Breakdown':
           if (weeklyLow != null && weeklyLow != 'none') matches = true;
           break;
       }
