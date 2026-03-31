@@ -175,6 +175,13 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
   }
 
   Widget _glassCard(String title, Map<String, dynamic> metrics) {
+    // Filter out null/N/A values — only show fields that have data
+    final visible = Map.fromEntries(
+      metrics.entries.where((e) => e.value != null && e.value != 'N/A'),
+    );
+    // Hide entire card if all values are null
+    if (visible.isEmpty) return const SizedBox.shrink();
+
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -191,7 +198,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
           Text(title,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
           const SizedBox(height: 12),
-          ...metrics.entries.map((e) => Padding(
+          ...visible.entries.map((e) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1176,7 +1183,6 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                         'Return on Assets (%)': _fundamentalData?['return_on_assets'],
                         'Book Value': _fundamentalData?['book_value'],
                         'Price to Book': _fundamentalData?['price_to_book'],
-                        'PEG Ratio': _fundamentalData?['peg_ratio'],
                       }),
                       _glassCard('Margins & Growth', {
                         'Profit Margin (%)': _fundamentalData?['profit_margins'],
@@ -1196,17 +1202,11 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                         'Current Ratio': _fundamentalData?['current_ratio'],
                         'Quick Ratio': _fundamentalData?['quick_ratio'],
                       }),
-                      _glassCard('Ownership & Risk', {
+                      _glassCard('Ownership', {
                         'Promoter Holding (%)':
                         _fundamentalData?['held_percent_insiders'],
                         'Institutional Holding (%)':
                         _fundamentalData?['held_percent_institutions'],
-                        'Overall Risk': _fundamentalData?['overall_risk'],
-                        'Audit Risk': _fundamentalData?['audit_risk'],
-                        'Board Risk': _fundamentalData?['board_risk'],
-                        'Compensation Risk': _fundamentalData?['compensation_risk'],
-                        'Shareholder Rights Risk':
-                        _fundamentalData?['shareholder_rights_risk'],
                       }),
                       _glassCard('Advanced Technical Levels', {
                         'SMA 100': _technicalData?['SMA_100'],
@@ -1228,7 +1228,6 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                       }),
                       _glassCard('Volume Analytics', {
                         'Average Volume': _fundamentalData?['avg_volume'],
-                        '10D Avg Volume': _fundamentalData?['avg_volume_10d'],
                         'Volume Today': _technicalData?['volume'],
                       }),
                       const SizedBox(height: 16),
