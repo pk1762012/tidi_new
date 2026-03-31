@@ -234,7 +234,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
     int rsiOverWeekly = 0, rsiUnderWeekly = 0;
     int macdBullish = 0, macdBearish = 0;
     int smaAbove = 0, smaBelow = 0;
-    int rule180Bull = 0, rule180Bear = 0;
     int daily180Bull = 0, daily180Bear = 0;
     int openLow = 0, openHigh = 0;
     int weeklyHigh = 0, weeklyLow = 0;
@@ -254,13 +253,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
       double sma50 = (s['SMA_50'] ?? sma20).toDouble();
       if (sma20 > sma50) smaAbove++;
       if (sma20 < sma50) smaBelow++;
-
-      final technicalScans = s['Technical_Scans'] as Map<String, dynamic>?;
-      final rule180 = technicalScans?['180_Rule']?.toString().toLowerCase();
-      if (rule180 != null) {
-        if (rule180.contains('bull')) rule180Bull++;
-        if (rule180.contains('bear')) rule180Bear++;
-      }
 
       if (s['Open_Low'] != null && s['Open_Low'] != 'None') openLow++;
       if (s['Open_High'] != null && s['Open_High'] != 'None') openHigh++;
@@ -284,8 +276,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
 
     return [
       // ---------- SHORT TERM ----------
-      UnifiedScan(title: "180 Bullish", count: rule180Bull, color: Colors.green, isLongTerm: false),
-      UnifiedScan(title: "180 Bearish", count: rule180Bear, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "Daily 180 Bullish", count: daily180Bull, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "Daily 180 Bearish", count: daily180Bear, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Overbought", count: rsiOver, color: Colors.redAccent, isLongTerm: false),
@@ -596,7 +586,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
         return null;
       }
 
-      final val180 = getScan('180Rule', '180_Rule')?.toString().toLowerCase();
       final weeklyHigh = getScan('Weekly_High_Breakout', 'Weekly_High_Breakout')?.toString().toLowerCase();
       final weeklyLow = getScan('Weekly_Low_Breakdown', 'Weekly_Low_Breakdown')?.toString().toLowerCase();
 
@@ -636,15 +625,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
 
         case 'SMA 20 Below 50':
           if ((s['SMA_20'] ?? 0) < (s['SMA_50'] ?? 0)) matches = true;
-          break;
-
-      // ---------- 180 RULE ----------
-        case '180 Bullish':
-          if (val180 != null && val180.contains('bull')) matches = true;
-          break;
-
-        case '180 Bearish':
-          if (val180 != null && val180.contains('bear')) matches = true;
           break;
 
       // ---------- DAILY 180 ----------

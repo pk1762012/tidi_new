@@ -52,9 +52,9 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
   }
 
   Future<void> loadSubscriptionStatus() async {
-    final hasAccess = await SubscriptionService.hasAccess();
+    final hasPaid = await SubscriptionService.hasPaidAccess();
     setState(() {
-      isSubscribed = hasAccess;
+      isSubscribed = hasPaid;
     });
   }
 

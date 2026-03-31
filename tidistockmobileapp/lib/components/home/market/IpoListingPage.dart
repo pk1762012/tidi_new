@@ -24,6 +24,8 @@ class IpoListingPage extends StatefulWidget {
 
 class _IpoListingPageState extends State<IpoListingPage>
     with SingleTickerProviderStateMixin {
+  static final _whitespaceRe = RegExp(r'\s+');
+
   final FlutterSecureStorage secureStorage = const FlutterSecureStorage();
 
   bool loading = true;
@@ -38,13 +40,28 @@ class _IpoListingPageState extends State<IpoListingPage>
   // GMP data from scraped source (fallback until ipoalerts GMP addon is active)
   Map<String, dynamic> _gmpByName = {};
 
+  // Precomputed GMP lookup: ipo name → gmp value (built once when GMP data loads)
+  final Map<String, dynamic> _gmpCache = {};
+
+  // Memoized filtered/sorted lists (recomputed only when data changes)
+  List<dynamic> _mainboardOpen = [];
+  List<dynamic> _mainboardUpcoming = [];
+  List<dynamic> _mainboardRecent = [];
+  List<dynamic> _smeOpen = [];
+  List<dynamic> _smeUpcoming = [];
+  List<dynamic> _smeRecent = [];
+
+  int get _mainboardCount =>
+      _mainboardOpen.length + _mainboardUpcoming.length + _mainboardRecent.length;
+  int get _smeCount =>
+      _smeOpen.length + _smeUpcoming.length + _smeRecent.length;
+
   late TabController _tabController;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(() => setState(() {}));
     _refreshAll();
     loadSubscriptionStatus();
   }
@@ -57,9 +74,7 @@ class _IpoListingPageState extends State<IpoListingPage>
 
   Future<void> loadSubscriptionStatus() async {
     final hasAccess = await SubscriptionService.hasAccess();
-    setState(() {
-      isSubscribed = hasAccess;
-    });
+    if (mounted) setState(() => isSubscribed = hasAccess);
   }
 
   // ==========================================================
@@ -71,24 +86,15 @@ class _IpoListingPageState extends State<IpoListingPage>
 
   bool _isMainboard(dynamic ipo) => !_isSme(ipo);
 
-  List<dynamic> get _mainboardOpen =>
-      _sortByDataScore(openIpos.where(_isMainboard).toList());
-  List<dynamic> get _mainboardUpcoming =>
-      _sortByDataScore(upcomingIpos.where(_isMainboard).toList());
-  List<dynamic> get _mainboardRecent =>
-      _sortByDataScore(recentlyClosedIpos.where(_isMainboard).toList());
-
-  List<dynamic> get _smeOpen =>
-      _sortByDataScore(openIpos.where(_isSme).toList());
-  List<dynamic> get _smeUpcoming =>
-      _sortByDataScore(upcomingIpos.where(_isSme).toList());
-  List<dynamic> get _smeRecent =>
-      _sortByDataScore(recentlyClosedIpos.where(_isSme).toList());
-
-  int get _mainboardCount =>
-      _mainboardOpen.length + _mainboardUpcoming.length + _mainboardRecent.length;
-  int get _smeCount =>
-      _smeOpen.length + _smeUpcoming.length + _smeRecent.length;
+  /// Recompute filtered/sorted lists. Call once when data changes.
+  void _recomputeFilteredLists() {
+    _mainboardOpen = _sortByDataScore(openIpos.where(_isMainboard).toList());
+    _mainboardUpcoming = _sortByDataScore(upcomingIpos.where(_isMainboard).toList());
+    _mainboardRecent = _sortByDataScore(recentlyClosedIpos.where(_isMainboard).toList());
+    _smeOpen = _sortByDataScore(openIpos.where(_isSme).toList());
+    _smeUpcoming = _sortByDataScore(upcomingIpos.where(_isSme).toList());
+    _smeRecent = _sortByDataScore(recentlyClosedIpos.where(_isSme).toList());
+  }
 
   // ==========================================================
   // Data score — sort data-rich IPOs first
@@ -116,7 +122,10 @@ class _IpoListingPageState extends State<IpoListingPage>
   // Refresh all data
   // ==========================================================
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({bool forceRefresh = false}) async {
+    if (forceRefresh) {
+      CacheService.instance.invalidate('api/ipo');
+    }
     await Future.wait([fetchIpos(), fetchGmp()]);
   }
 
@@ -125,12 +134,8 @@ class _IpoListingPageState extends State<IpoListingPage>
   // ==========================================================
 
   Future<void> fetchIpos() async {
-    // Invalidate cached IPO data so we get a fresh network fetch
-    CacheService.instance.invalidate('api/ipo');
-
-    if (loading == false && openIpos.isEmpty && upcomingIpos.isEmpty) {
-      setState(() => loading = true);
-    } else if (openIpos.isEmpty && upcomingIpos.isEmpty) {
+    // Only show loading spinner on first load (no cached data yet)
+    if (openIpos.isEmpty && upcomingIpos.isEmpty && recentlyClosedIpos.isEmpty) {
       setState(() => loading = true);
     }
 
@@ -143,13 +148,7 @@ class _IpoListingPageState extends State<IpoListingPage>
           final today = DateTime(now.year, now.month, now.day);
           final recentCutoff = today.subtract(const Duration(days: 30));
 
-          debugPrint('[IPO] Raw data type: ${data.runtimeType}, items: ${list.length}, fromCache: $fromCache');
-          if (list.isNotEmpty) {
-            debugPrint('[IPO] Statuses: ${list.map((e) => e['status']).toSet()}');
-            debugPrint('[IPO] First item keys: ${list.first is Map ? (list.first as Map).keys.toList() : 'N/A'}');
-          } else {
-            debugPrint('[IPO] WARNING: API returned empty list! data=$data');
-          }
+          debugPrint('[IPO] items: ${list.length}, fromCache: $fromCache');
 
           const openStatuses = {'open', 'active', 'live'};
 
@@ -207,12 +206,15 @@ class _IpoListingPageState extends State<IpoListingPage>
             return true;
           }).toList();
 
+          openIpos = filteredOpen;
+          upcomingIpos = filteredUpcoming;
+          recentlyClosedIpos = filteredClosed;
+          _gmpCache.clear();
+          _recomputeFilteredLists();
+
           setState(() {
             errorMsg = null;
             totalFromApi = list.length;
-            openIpos = filteredOpen;
-            upcomingIpos = filteredUpcoming;
-            recentlyClosedIpos = filteredClosed;
             loading = false;
           });
 
@@ -241,7 +243,6 @@ class _IpoListingPageState extends State<IpoListingPage>
       debugPrint('[GMP] Fetching from: $url');
 
       final response = await http.get(url).timeout(const Duration(seconds: 15));
-      debugPrint('[GMP] Response status: ${response.statusCode}, bodyLen: ${response.body.length}');
 
       if (response.statusCode != 200) return;
 
@@ -258,10 +259,11 @@ class _IpoListingPageState extends State<IpoListingPage>
       }
 
       if (!mounted) return;
-      setState(() {
-        _gmpByName = map;
-      });
-      debugPrint('[GMP] Stored ${map.length} GMP entries in _gmpByName');
+      _gmpByName = map;
+      _gmpCache.clear();
+      _recomputeFilteredLists();
+      setState(() {});
+      debugPrint('[GMP] Stored ${map.length} GMP entries');
     } catch (e) {
       debugPrint('[GMP] Fetch error: $e');
     }
@@ -276,40 +278,53 @@ class _IpoListingPageState extends State<IpoListingPage>
     for (final suffix in [' limited', ' ltd', ' pvt', ' private', ' india', ' corporation', ' company']) {
       n = n.replaceAll(suffix, '');
     }
-    return n.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return n.replaceAll(_whitespaceRe, ' ').trim();
   }
 
   /// Try to get GMP value — first from ipoalerts embedded data, then from scraped data.
+  /// Results are cached per IPO name to avoid repeated fuzzy matching.
   dynamic _getGmpValue(dynamic ipo) {
     // 1. From ipoalerts GMP addon (when enabled)
     final apiGmp = ipo['gmp']?['aggregations']?['mean'];
     if (apiGmp != null) return apiGmp;
 
-    // 2. Fallback: fuzzy match from scraped GMP data
+    // 2. Fallback: fuzzy match from scraped GMP data (with cache)
     final name = (ipo['name'] ?? '').toString().trim().toLowerCase();
     if (name.isEmpty) return null;
 
+    // Check memoized result
+    if (_gmpCache.containsKey(name)) return _gmpCache[name];
+
+    dynamic result;
+
     if (_gmpByName.containsKey(name)) {
-      return _gmpByName[name]?['gmpValue'];
-    }
+      result = _gmpByName[name]?['gmpValue'];
+    } else {
+      // Substring match
+      for (final entry in _gmpByName.entries) {
+        if (entry.key.contains(name) || name.contains(entry.key)) {
+          result = entry.value['gmpValue'];
+          break;
+        }
+      }
 
-    for (final entry in _gmpByName.entries) {
-      if (entry.key.contains(name) || name.contains(entry.key)) {
-        return entry.value['gmpValue'];
+      // Normalized match
+      if (result == null) {
+        final normName = _normalizeName(name);
+        if (normName.isNotEmpty) {
+          for (final entry in _gmpByName.entries) {
+            final normGmp = _normalizeName(entry.key);
+            if (normGmp == normName || normGmp.contains(normName) || normName.contains(normGmp)) {
+              result = entry.value['gmpValue'];
+              break;
+            }
+          }
+        }
       }
     }
 
-    final normName = _normalizeName(name);
-    if (normName.isEmpty) return null;
-
-    for (final entry in _gmpByName.entries) {
-      final normGmp = _normalizeName(entry.key);
-      if (normGmp == normName || normGmp.contains(normName) || normName.contains(normGmp)) {
-        return entry.value['gmpValue'];
-      }
-    }
-
-    return null;
+    _gmpCache[name] = result;
+    return result;
   }
 
   String _getGmpDisplay(dynamic ipo) {
@@ -377,7 +392,7 @@ class _IpoListingPageState extends State<IpoListingPage>
           ? const Center(child: CircularProgressIndicator())
           : errorMsg != null && openIpos.isEmpty && upcomingIpos.isEmpty
               ? RefreshIndicator(
-                  onRefresh: _refreshAll,
+                  onRefresh: () => _refreshAll(forceRefresh: true),
                   child: _buildErrorState(),
                 )
               : _buildTabbedLayout(),
@@ -399,7 +414,7 @@ class _IpoListingPageState extends State<IpoListingPage>
         const SizedBox(height: 24),
         Center(
           child: ElevatedButton.icon(
-            onPressed: _refreshAll,
+            onPressed: () => _refreshAll(forceRefresh: true),
             icon: const Icon(Icons.refresh),
             label: const Text("Retry"),
             style: ElevatedButton.styleFrom(
@@ -421,7 +436,7 @@ class _IpoListingPageState extends State<IpoListingPage>
     // API returned 0 items — server has no data at all
     if (totalFromApi == 0) {
       return RefreshIndicator(
-        onRefresh: _refreshAll,
+        onRefresh: () => _refreshAll(forceRefresh: true),
         child: ListView(
           padding: const EdgeInsets.all(32),
           children: [
@@ -492,7 +507,7 @@ class _IpoListingPageState extends State<IpoListingPage>
             controller: _tabController,
             children: [
               RefreshIndicator(
-                onRefresh: _refreshAll,
+                onRefresh: () => _refreshAll(forceRefresh: true),
                 child: _buildIpoSectionList(
                   _mainboardOpen,
                   _mainboardUpcoming,
@@ -501,7 +516,7 @@ class _IpoListingPageState extends State<IpoListingPage>
                 ),
               ),
               RefreshIndicator(
-                onRefresh: _refreshAll,
+                onRefresh: () => _refreshAll(forceRefresh: true),
                 child: _buildIpoSectionList(
                   _smeOpen,
                   _smeUpcoming,
