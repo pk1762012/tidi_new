@@ -4,8 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
-import '../../../service/SubscriptionService.dart';
-import '../../../widgets/SubscriptionPromptDialog.dart';
+import '../../../widgets/SubscriptionPromptDialog.dart';  // kept for _lockedSection fallback
 import '../../../widgets/customScaffold.dart';
 import 'StockChartPage.dart';
 
@@ -27,7 +26,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
   bool _loading = true;
   String? _errorMessage;
   final FlutterSecureStorage secureStorage = FlutterSecureStorage();
-  bool isSubscribed = false;
+  bool isSubscribed = true;
 
   late AnimationController _controller;
   late Animation<double> _fade;
@@ -38,7 +37,6 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
     _fade = CurvedAnimation(parent: _controller, curve: Curves.easeInOut);
     _fetchStockAnalysis();
-    loadSubscriptionStatus();
   }
 
   @override
@@ -47,12 +45,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     super.dispose();
   }
 
-  Future<void> loadSubscriptionStatus() async {
-    final hasAccess = await SubscriptionService.hasAccess();
-    setState(() {
-      isSubscribed = hasAccess;
-    });
-  }
+  // Stock details are free for all registered users — no subscription check needed.
 
   Future<void> _fetchStockAnalysis() async {
     setState(() {

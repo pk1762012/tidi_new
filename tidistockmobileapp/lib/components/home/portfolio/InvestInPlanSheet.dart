@@ -423,7 +423,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     }
   }
 
-  bool get _isFree => widget.portfolio.pricing.isEmpty || _isTrialActive;
+  bool get _isFree => widget.portfolio.pricing.isEmpty;
 
   int get _selectedAmount =>
       _selectedTier != null ? (widget.portfolio.pricing[_selectedTier] ?? 0) : 0;
@@ -1962,26 +1962,20 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
               ),
               child: Row(
                 children: [
-                  Icon(
-                    _isTrialActive && widget.portfolio.pricing.isNotEmpty
-                        ? Icons.access_time
-                        : Icons.check_circle_outline,
-                    color: const Color(0xFF2E7D32), size: 28),
+                  const Icon(
+                    Icons.check_circle_outline,
+                    color: Color(0xFF2E7D32), size: 28),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          _isTrialActive && widget.portfolio.pricing.isNotEmpty
-                              ? 'Free Trial Access'
-                              : 'Free Portfolio',
-                          style: const TextStyle(
+                        const Text(
+                          'Free Portfolio',
+                          style: TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
                         Text(
-                          _isTrialActive && widget.portfolio.pricing.isNotEmpty
-                              ? 'Included in your free trial period'
-                              : 'No subscription fee required',
+                          'No subscription fee required',
                           style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
                       ],
                     ),
