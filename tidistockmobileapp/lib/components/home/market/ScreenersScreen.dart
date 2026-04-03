@@ -55,47 +55,47 @@ class _ScreenersScreenState extends State<ScreenersScreen>
         'icon': Icons.dashboard,
         'color': Colors.indigo,
         'url': "https://chartink.com/dashboard/155056",
-        'is_free' : false
+        ‘is_free’ : true
       },
       {
-        'title': 'Good for SIP',
-        'description': 'ChartInk screener for SIP',
-        'icon': Icons.playlist_add,
-        'color': Colors.orangeAccent,
-        'url': "https://chartink.com/screener/copy-dada-sip-buy-5",
-        'is_free' : false
+        ‘title’: ‘Good for SIP’,
+        ‘description’: ‘ChartInk screener for SIP’,
+        ‘icon’: Icons.playlist_add,
+        ‘color’: Colors.orangeAccent,
+        ‘url’: "https://chartink.com/screener/copy-dada-sip-buy-5",
+        ‘is_free’ : true
       },
       {
-        'title': 'Fundamentally Undervalued',
-        'description': 'Stocks undervalued by fundamentals',
-        'icon': Icons.low_priority,
-        'color': Colors.deepPurple,
-        'url': "https://chartink.com/screener/copy-fundamentally-undervalued-stocks-434",
-        'is_free' : false
+        ‘title’: ‘Fundamentally Undervalued’,
+        ‘description’: ‘Stocks undervalued by fundamentals’,
+        ‘icon’: Icons.low_priority,
+        ‘color’: Colors.deepPurple,
+        ‘url’: "https://chartink.com/screener/copy-fundamentally-undervalued-stocks-434",
+        ‘is_free’ : true
       },
       {
-        'title': 'Short-Term Breakouts',
-        'description': 'Detecting recent breakout stocks',
-        'icon': Icons.flash_on,
-        'color': Colors.amber,
-        'url': "https://chartink.com/screener/copy-short-term-breakouts-28050301",
-        'is_free' : false
+        ‘title’: ‘Short-Term Breakouts’,
+        ‘description’: ‘Detecting recent breakout stocks’,
+        ‘icon’: Icons.flash_on,
+        ‘color’: Colors.amber,
+        ‘url’: "https://chartink.com/screener/copy-short-term-breakouts-28050301",
+        ‘is_free’ : true
       },
       {
-        'title': 'Intraday Bullish Scan',
-        'description': 'Today’s strongest bullish stocks',
-        'icon': Icons.trending_up,
-        'color': Colors.green,
-        'url': "https://chartink.com/screener/jatre-intraday-bullish-scan-1",
-        'is_free' : false
+        ‘title’: ‘Intraday Bullish Scan’,
+        ‘description’: ‘Today’s strongest bullish stocks’,
+        ‘icon’: Icons.trending_up,
+        ‘color’: Colors.green,
+        ‘url’: "https://chartink.com/screener/jatre-intraday-bullish-scan-1",
+        ‘is_free’ : true
       },
       {
-        'title': 'Intraday Bearish Scan',
-        'description': 'Today’s strongest bearish stocks',
-        'icon': Icons.trending_down,
-        'color': Colors.red,
-        'url': "https://chartink.com/screener/jatre-intraday-sell-scan",
-        'is_free' : false
+        ‘title’: ‘Intraday Bearish Scan’,
+        ‘description’: ‘Today’s strongest bearish stocks’,
+        ‘icon’: Icons.trending_down,
+        ‘color’: Colors.red,
+        ‘url’: "https://chartink.com/screener/jatre-intraday-sell-scan",
+        ‘is_free’ : true
       },
     ]);
   }

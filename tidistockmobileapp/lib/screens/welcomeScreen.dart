@@ -796,7 +796,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
           const SizedBox(height: 16),
           const Text("Welcome to TIDI Wealth!", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
           const SizedBox(height: 12),
-          Text("You've got 15 days of free access to stock analysis, screeners & IPO data.", style: TextStyle(fontSize: 15, color: Colors.grey[600]), textAlign: TextAlign.center),
+          Text("You've got 30 days of free access to stock analysis, screeners & IPO data.", style: TextStyle(fontSize: 15, color: Colors.grey[600]), textAlign: TextAlign.center),
           const SizedBox(height: 24),
           SizedBox(width: double.infinity, child: ElevatedButton(
             style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),

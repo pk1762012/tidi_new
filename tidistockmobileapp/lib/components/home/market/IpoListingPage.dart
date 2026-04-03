@@ -143,7 +143,13 @@ class _IpoListingPageState extends State<IpoListingPage>
       await ApiService().getCachedIPO(
         onData: (data, {required fromCache}) {
           if (!mounted) return;
-          final List list = data is List ? data : [];
+          final List rawList = data is List ? data : [];
+          // Filter out rights issues — only show actual IPOs
+          final List list = rawList.where((e) {
+            final name = (e['name'] ?? '').toString().toLowerCase();
+            if (name.contains('rights issue') || name.contains('rights iss')) return false;
+            return true;
+          }).toList();
           final now = DateTime.now();
           final today = DateTime(now.year, now.month, now.day);
           final recentCutoff = today.subtract(const Duration(days: 30));

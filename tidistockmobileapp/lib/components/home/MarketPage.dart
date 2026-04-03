@@ -516,15 +516,8 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
                             itemBuilder: (context, index) {
                               final items = [
                                 {'title': 'Pre-Market', 'icon': Icons.settings_input_antenna, 'color': Colors.blue, 'onTap': () => PreMarketDialog.show(context)},
-                                {'title': 'Stock Analysis', 'icon': Icons.stacked_bar_chart, 'color': Colors.lime, 'onTap': () async {
-                                  final hasAccess = await SubscriptionService.hasAccess();
-                                  if (!hasAccess) {
-                                    if (!context.mounted) return;
-                                    SubscriptionPromptDialog.show(context);
-                                  } else {
-                                    if (!context.mounted) return;
+                                {'title': 'Stock Analysis', 'icon': Icons.stacked_bar_chart, 'color': Colors.lime, 'onTap': () {
                                     Navigator.push(context, MaterialPageRoute(builder: (_) => StockAnalysisScreen(preloadedStocks: stockData)));
-                                  }
                                 }},
                                 {'title': 'Latest News', 'icon': Icons.live_tv, 'color': Colors.deepPurple, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => NewsScreen()))},
                                 {'title': 'Market Holidays', 'icon': Icons.calendar_month_outlined, 'color': Colors.orange, 'onTap': _showHolidayDialog},
