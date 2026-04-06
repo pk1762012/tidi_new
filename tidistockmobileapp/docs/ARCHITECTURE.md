@@ -5,6 +5,14 @@
 
 ---
 
+## Change Log
+
+| Date | Change | Files Affected |
+|------|--------|----------------|
+| 2026-04-07 | Fix: `_validate_and_fix_subscription_expiry()` in `client_adder.py` now uses existing DB expiry as extension base instead of always recalculating from `start_date + duration`. Prevents repurchase-extended expiry from being silently shortened. | `ccxt-india/client_adder/client_adder.py` |
+
+---
+
 ## Table of Contents
 
 1. [System Overview](#1-system-overview)
