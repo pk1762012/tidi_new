@@ -839,6 +839,15 @@ class ApiService {
         });
   }
 
+  Future<http.Response> getFNOStockAnalysis() async {
+    return http.get(
+        Uri.parse(marketDataUrl + 'fno_stock_analysis'),
+        headers: {
+          'Authorization': 'Bearer $marketDataPassword',
+          'Content-Type': 'application/json',
+        });
+  }
+
 
   Future<http.Response> getOptionPulsePCR(String symbol) async {
     return CacheService.instance.cachedGet(
@@ -951,6 +960,18 @@ class ApiService {
     return CacheService.instance.fetchWithCache(
       key: 'nifty_50_stock_analysis',
       fetcher: () => getNifty50StockAnalysis(),
+      onData: onData,
+      parseResponse: (r) => jsonDecode(r.body)['data'],
+    );
+  }
+
+  /// Cached FNO stock analysis (~208 stocks, 12-hour TTL).
+  Future<void> getCachedFNOStockAnalysis({
+    required void Function(dynamic data, {required bool fromCache}) onData,
+  }) {
+    return CacheService.instance.fetchWithCache(
+      key: 'fno_stock_analysis',
+      fetcher: () => getFNOStockAnalysis(),
       onData: onData,
       parseResponse: (r) => jsonDecode(r.body)['data'],
     );

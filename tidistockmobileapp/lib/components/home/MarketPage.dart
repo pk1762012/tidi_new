@@ -220,7 +220,7 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
 
   Future<void> preloadStockData() async {
     try {
-      await ApiService().getCachedNifty50StockAnalysis(
+      await ApiService().getCachedFNOStockAnalysis(
         onData: (data, {required fromCache}) {
           if (!mounted) return;
           stockData = data is List ? data : [];

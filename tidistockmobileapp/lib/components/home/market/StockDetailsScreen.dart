@@ -4,7 +4,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
-import '../../../widgets/SubscriptionPromptDialog.dart';  // kept for _lockedSection fallback
+import '../../../service/SubscriptionService.dart';
+import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../../../widgets/customScaffold.dart';
 import 'StockChartPage.dart';
 
@@ -26,7 +27,8 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
   bool _loading = true;
   String? _errorMessage;
   final FlutterSecureStorage secureStorage = FlutterSecureStorage();
-  bool isSubscribed = true;
+  bool _hasAccess = false;      // trial + paid → gates stock detail sections
+  bool _hasPaidAccess = false;  // paid only → gates analyst recommendations
 
   late AnimationController _controller;
   late Animation<double> _fade;
@@ -37,6 +39,13 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
     _fade = CurvedAnimation(parent: _controller, curve: Curves.easeInOut);
     _fetchStockAnalysis();
+    _loadAccess();
+  }
+
+  Future<void> _loadAccess() async {
+    final access = await SubscriptionService.hasAccess();
+    final paid = await SubscriptionService.hasPaidAccess();
+    if (mounted) setState(() { _hasAccess = access; _hasPaidAccess = paid; });
   }
 
   @override
@@ -44,8 +53,6 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     _controller.dispose();
     super.dispose();
   }
-
-  // Stock details are free for all registered users — no subscription check needed.
 
   Future<void> _fetchStockAnalysis() async {
     setState(() {
@@ -1145,14 +1152,24 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
 
                 _priceInfoCard(),
 
+                // Analyst Recommendations — paid subscribers only (no trial)
                 _lockedSection(
-                  isLocked: !isSubscribed,
+                  isLocked: !_hasPaidAccess,
                   onTap: () => SubscriptionPromptDialog.show(context),
                   child: Column(
                     children: [
                       _analystSection(),
                       _analystBreakdownSection(),
+                    ],
+                  ),
+                ),
 
+                // Stock detail sections — open during trial + paid
+                _lockedSection(
+                  isLocked: !_hasAccess,
+                  onTap: () => SubscriptionPromptDialog.show(context),
+                  child: Column(
+                    children: [
                       _glassCard('Valuation & Dividends', {
                         'PE Ratio': _fundamentalData?['PE_ratio'],
                         'Forward PE': _fundamentalData?['forward_PE'],

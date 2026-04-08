@@ -183,6 +183,7 @@ class CacheService {
     'api/fii':                     const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
     'stock_analysis':              const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
     'nifty_50_stock_analysis':     const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
+    'fno_stock_analysis':          const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
     'rss_news':                    const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 5),  diskTtl: Duration(hours: 1)),
     'option-chain':                const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 2), diskTtl: Duration(hours: 1)),
 
