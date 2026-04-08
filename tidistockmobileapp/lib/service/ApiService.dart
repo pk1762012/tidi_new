@@ -809,21 +809,21 @@ class ApiService {
   }
 
   Future<http.Response> getNifty50StockAnalysis() async {
-    return http.get(
+    return _resilientHttp(() => http.get(
         Uri.parse(marketDataUrl + 'nifty_50_stock_analysis'),
         headers: {
           'Authorization': 'Bearer $marketDataPassword',
           'Content-Type': 'application/json',
-        });
+        }).timeout(const Duration(seconds: 15)));
   }
 
   Future<http.Response> getFNOStockAnalysis() async {
-    return http.get(
+    return _resilientHttp(() => http.get(
         Uri.parse(marketDataUrl + 'fno_stock_analysis'),
         headers: {
           'Authorization': 'Bearer $marketDataPassword',
           'Content-Type': 'application/json',
-        });
+        }).timeout(const Duration(seconds: 15)));
   }
 
 
@@ -937,7 +937,7 @@ class ApiService {
   }) {
     return CacheService.instance.fetchWithCache(
       key: 'nifty_50_stock_analysis',
-      fetcher: () => getNifty50StockAnalysis(),
+      fetcher: () => getNifty50StockAnalysis().timeout(const Duration(seconds: 15)),
       onData: onData,
       parseResponse: (r) => jsonDecode(r.body)['data'],
     );
@@ -949,7 +949,7 @@ class ApiService {
   }) {
     return CacheService.instance.fetchWithCache(
       key: 'fno_stock_analysis',
-      fetcher: () => getFNOStockAnalysis(),
+      fetcher: () => getFNOStockAnalysis().timeout(const Duration(seconds: 15)),
       onData: onData,
       parseResponse: (r) => jsonDecode(r.body)['data'],
     );

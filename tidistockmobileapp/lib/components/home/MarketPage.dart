@@ -226,7 +226,19 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
           stockData = data is List ? data : [];
         },
       );
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[MarketPage] FNO stock load failed: $e — trying Nifty50 fallback');
+      try {
+        await ApiService().getCachedNifty50StockAnalysis(
+          onData: (data, {required fromCache}) {
+            if (!mounted) return;
+            stockData = data is List ? data : [];
+          },
+        );
+      } catch (e2) {
+        debugPrint('[MarketPage] Nifty50 fallback also failed: $e2');
+      }
+    }
   }
 
   void _showHolidayDialog() async {
