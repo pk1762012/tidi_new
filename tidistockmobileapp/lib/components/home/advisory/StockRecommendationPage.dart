@@ -73,7 +73,7 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
   }
 
   Future<void> loadSubscriptionStatus() async {
-    final access = await SubscriptionService.hasAccess();
+    final access = await SubscriptionService.hasPaidAccess();
     setState(() {
       isSubscribed = access;
     });

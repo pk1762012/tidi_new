@@ -835,12 +835,10 @@ class _WorkshopPageState extends State<WorkshopPage>
                                 hasDematAccount: hasDematAccount,
                               );
 
-                              if (!opened) {
-                                setDialog(() => isRegistering = false);
-                              } else {
-                                // Close dialog — Razorpay is now handling payment
-                                if (context.mounted) Navigator.pop(context);
-                              }
+                              // Always reset — Razorpay handles payment
+                              // asynchronously. On success, navigateToSuccess
+                              // removes all routes including this dialog.
+                              setDialog(() => isRegistering = false);
                             },
                             style: ElevatedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),

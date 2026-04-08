@@ -198,6 +198,8 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
              .catchError((e) => debugPrint('[InvestInPlanSheet] insertUserDoc (paid) error: $e'));
           }
           widget.onSubscribed();
+        } else {
+          if (mounted) setState(() => _loading = false);
         }
       },
     );

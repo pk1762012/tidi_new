@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:image/image.dart' as img;
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
@@ -284,9 +282,9 @@ class ApiService {
     final List<dynamic> allIpos = [];
     int page = 1;
     int totalPages = 1;
-    const int pageSize = 3; // API enforces max limit=3
+    const int pageSize = 1; // API enforces max limit=1
     // Cap pages: open/upcoming are small; closed/listed use date filter
-    final int maxPages = (status == 'closed') ? 10 : 5;
+    final int maxPages = (status == 'closed') ? 30 : 15;
 
     // Build date filter for closed/listed to avoid paginating through years of data
     String dateFilter = '';
@@ -515,31 +513,11 @@ class ApiService {
   }
 
   Future<http.StreamedResponse> uploadProfilePicture(imageFile) async {
-    File? compressedImage = await compressImage(File(imageFile.path));
     String? token = await _getToken();
     var request = http.MultipartRequest('PATCH', Uri.parse(apiUrl + "api/user/update_profile_picture"));
     request.headers['Authorization'] = 'Bearer $token';
-    request.files.add(await http.MultipartFile.fromPath('file', compressedImage.path));
+    request.files.add(await http.MultipartFile.fromPath('file', imageFile.path));
     return request.send();
-  }
-
-  Future<File> compressImage(File imageFile) async {
-    final image = img.decodeImage(await imageFile.readAsBytes());
-
-    // Resize the image before compressing
-    final resizedImage = img.copyResize(image!, width: 800); // Resize to a width of 800 pixels
-
-    // Compress the resized image
-    final compressedImage = img.encodeJpg(resizedImage, quality: 60); // Adjust the quality
-
-    final String fileName = imageFile.uri.pathSegments.last;
-    final String directory = imageFile.parent.path;
-    final compressedImagePath = '$directory/compressed_$fileName';
-
-    final compressedImageFile = File(compressedImagePath);
-    await compressedImageFile.writeAsBytes(compressedImage);
-
-    return compressedImageFile;
   }
 
 

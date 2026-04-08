@@ -1647,8 +1647,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                         const SizedBox(height: 10),
                       ],
 
-                      // Performance metrics row (matching alphab2b ModalPFCard.js)
-                      if (portfolio.performanceData != null) ...[
+                      // Performance metrics row — only for subscribed users
+                      if (isSubscribed && portfolio.performanceData != null) ...[
                         Row(
                           children: [
                             if (portfolio.performanceData!.cagr != null) ...[

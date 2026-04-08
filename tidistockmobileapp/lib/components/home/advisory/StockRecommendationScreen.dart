@@ -52,7 +52,7 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
   }
 
   Future<void> loadSubscriptionStatus() async {
-    final access = await SubscriptionService.hasAccess();
+    final access = await SubscriptionService.hasPaidAccess();
     setState(() {
       isSubscribed = access;
     });
@@ -89,7 +89,7 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                       ],
 
                       onTap: () async {
-                        final access = await SubscriptionService.hasAccess();
+                        final access = await SubscriptionService.hasPaidAccess();
                         if (!access) {
                           SubscriptionPromptDialog.show(context);
                         } else {

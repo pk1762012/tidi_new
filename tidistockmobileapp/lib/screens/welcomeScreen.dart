@@ -9,6 +9,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:tidistockmobileapp/config/app_config.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -42,6 +43,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   // COMMON: store token & navigate after successful auth
   // -------------------------------------------------------
   Future<void> _handleAuthSuccess(String token, String phone, {bool isNewUser = false}) async {
+    await CacheService.instance.clearAll();
     await secureStorage.deleteAll();
     await secureStorage.write(key: 'access_token', value: token);
     await secureStorage.write(key: 'phone_number', value: phone);
@@ -360,12 +362,12 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   // -------------------------------------------------------
   // EMAIL/PASSWORD SIGN-IN via Firebase
   // -------------------------------------------------------
-  void _showEmailLoginDialog() {
+  void _showEmailLoginDialog({bool startInRegisterMode = false}) {
     final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     String? emailError;
     String? passError;
-    bool isRegisterMode = false;
+    bool isRegisterMode = startInRegisterMode;
     bool submitting = false;
 
     showDialog(
@@ -921,6 +923,27 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     onPressed: _showEmailLoginDialog,
                   ),
                 ],
+
+                const SizedBox(height: 20),
+
+                // Register prompt
+                Center(
+                  child: GestureDetector(
+                    onTap: () => _showEmailLoginDialog(startInRegisterMode: true),
+                    child: RichText(
+                      text: TextSpan(
+                        style: TextStyle(fontSize: 14, color: colors.onSurface.withValues(alpha: 0.6)),
+                        children: [
+                          const TextSpan(text: "Don't have an account?  "),
+                          TextSpan(
+                            text: "Register",
+                            style: TextStyle(fontWeight: FontWeight.bold, color: colors.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
 
                 const SizedBox(height: 16),
 

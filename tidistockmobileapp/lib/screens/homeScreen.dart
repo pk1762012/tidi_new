@@ -100,17 +100,21 @@ class HomeScreenState extends State<HomeScreen> {
       displayActions: true,
       imageUrl: imageUrl,
       menu: currentMenu,
-      onProfileTap: () => setState(() {
-        if (currentIndex == 3) {
-          // Toggle back to previous tab
-          currentIndex = _previousIndex;
-          currentMenu = _menuMap[_previousIndex];
-        } else {
-          _previousIndex = currentIndex;
-          currentIndex = 3;
-          currentMenu = _menuMap[3];
-        }
-      }),
+      onProfileTap: () {
+        debugPrint('[HomeScreen] profile tap — currentIndex=$currentIndex, _previousIndex=$_previousIndex');
+        setState(() {
+          if (currentIndex == 3) {
+            // Toggle back to previous tab
+            currentIndex = _previousIndex;
+            currentMenu = _menuMap[_previousIndex];
+          } else {
+            _previousIndex = currentIndex;
+            currentIndex = 3;
+            currentMenu = _menuMap[3];
+          }
+        });
+        debugPrint('[HomeScreen] after toggle — currentIndex=$currentIndex, currentMenu=$currentMenu');
+      },
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: Stack(

@@ -785,9 +785,10 @@ class _AcademyPageState extends State<AcademyPage>
                                 final opened =
                                     await razorpayService.openWorkshopCheckout(
                                         date, selectedBranchId!);
-                                if (!opened) {
-                                  setDialog(() => isRegistering = false);
-                                }
+                                // Always reset — Razorpay handles payment
+                                // asynchronously. On success, navigateToSuccess
+                                // removes all routes including this dialog.
+                                setDialog(() => isRegistering = false);
                               },
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1048,13 +1049,14 @@ class _BranchSelectionBottomSheetState
 
                                 final opened = await widget.onSelected(b['id']);
 
-                                if (!opened) {
-                                  if (mounted) {
-                                    setState(() {
-                                      _loading = false;
-                                      _selectedBranchId = null;
-                                    });
-                                  }
+                                // Always reset — Razorpay handles payment
+                                // asynchronously. On success, navigateToSuccess
+                                // removes all routes including this sheet.
+                                if (mounted) {
+                                  setState(() {
+                                    _loading = false;
+                                    _selectedBranchId = null;
+                                  });
                                 }
                               },
                         child: Container(

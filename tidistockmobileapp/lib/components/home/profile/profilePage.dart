@@ -423,7 +423,11 @@ class ProfilePageState extends State<ProfilePage>
 
   Future<void> pickImage(ImageSource source) async {
     try {
-      final pickedFile = await picker.pickImage(source: source);
+      final pickedFile = await picker.pickImage(
+        source: source,
+        maxWidth: 800,
+        imageQuality: 60,
+      );
       if (pickedFile == null) return;
 
       final response = await ApiService().uploadProfilePicture(pickedFile);
@@ -433,10 +437,12 @@ class ProfilePageState extends State<ProfilePage>
         if (mounted) setState(() {});
         showErrorSnackBar("Profile picture updated.");
       } else {
-        showErrorSnackBar("Upload failed.");
+        debugPrint('[ProfilePage] Upload failed: ${response.statusCode}');
+        showErrorSnackBar("Upload failed. Please try again.");
       }
     } catch (e) {
-      showErrorSnackBar("Image selection failed.");
+      debugPrint('[ProfilePage] pickImage error: $e');
+      showErrorSnackBar("Image selection failed. Please try again.");
     }
   }
 

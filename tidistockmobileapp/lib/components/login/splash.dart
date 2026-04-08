@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../screens/homeScreen.dart';
 import '../../screens/welcomeScreen.dart';
@@ -162,6 +164,11 @@ class _SplashScreenState extends State<SplashScreen> {
 
         return data;
       } else if (response.statusCode == 401) {
+        // Sign out Firebase/Google to prevent stale session loop
+        // (e.g. deleted account whose token is invalid)
+        try { await GoogleSignIn().signOut(); } catch (_) {}
+        try { await FirebaseAuth.instance.signOut(); } catch (_) {}
+        ApiService.invalidateTokenCache();
         await CacheService.instance.clearAll();
         final FlutterSecureStorage secureStorage = FlutterSecureStorage();
         await secureStorage.deleteAll();
