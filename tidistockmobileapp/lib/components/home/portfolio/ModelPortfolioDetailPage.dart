@@ -1365,6 +1365,49 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
+  // Reusable paywall card for gating premium content
+  Widget _paywallCard(String title, {String? description}) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0F4FF),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF1565C0).withOpacity(0.2)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.lock_outline_rounded, size: 36, color: Color(0xFF1565C0)),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF1565C0)),
+            textAlign: TextAlign.center,
+          ),
+          if (description != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              description,
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: _showPlanSelectionSheet,
+            icon: const Icon(Icons.subscriptions_rounded, size: 18),
+            label: const Text("Subscribe Now"),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1565C0),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // Widget shown to non-subscribers instead of stock composition
   Widget _subscribeToViewHoldingsPrompt() {
     return Container(
@@ -1611,10 +1654,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             ),
           ),
         _rebalanceInfoSection(),
-        if (_performancePoints.isNotEmpty || _loadingPerformance)
-          _performanceChartSection(),
-        if (portfolio.performanceData != null)
-          _performanceMetricsSectionFull(),
+        if (_isSubscribed) ...[
+          if (_performancePoints.isNotEmpty || _loadingPerformance)
+            _performanceChartSection(),
+          if (portfolio.performanceData != null)
+            _performanceMetricsSectionFull(),
+        ] else ...[
+          const SizedBox(height: 16),
+          _paywallCard(
+            "Subscribe to View Performance",
+            description: "Performance charts, returns, risk metrics, and ratios are available for subscribers only.",
+          ),
+        ],
       ],
     );
   }
@@ -2163,37 +2214,39 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         children: [
           if (portfolio.frequency != null)
             _infoRow("Frequency", portfolio.frequency!),
-          if (portfolio.rebalanceHistory.isNotEmpty)
-            _infoRow("Last Rebalance",
-                portfolio.rebalanceHistory.last.rebalanceDate != null
-                    ? DateFormat("dd MMM yyyy").format(portfolio.rebalanceHistory.last.rebalanceDate!)
-                    : "—"),
-          if (portfolio.nextRebalanceDate != null)
-            _infoRow("Next Rebalance",
-                DateFormat("dd MMM yyyy").format(portfolio.nextRebalanceDate!)),
-          if (portfolio.rebalanceHistory.isNotEmpty)
-            _infoRow("Total Rebalances", "${portfolio.rebalanceHistory.length}"),
-          if (portfolio.rebalanceHistory.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            InkWell(
-              onTap: _showRebalanceHistory,
-              child: Row(
-                children: [
-                  Icon(Icons.history_rounded, size: 18, color: Colors.blue.shade700),
-                  const SizedBox(width: 6),
-                  Text(
-                    "View Rebalance History",
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.blue.shade700,
+          if (_isSubscribed) ...[
+            if (portfolio.rebalanceHistory.isNotEmpty)
+              _infoRow("Last Rebalance",
+                  portfolio.rebalanceHistory.last.rebalanceDate != null
+                      ? DateFormat("dd MMM yyyy").format(portfolio.rebalanceHistory.last.rebalanceDate!)
+                      : "—"),
+            if (portfolio.nextRebalanceDate != null)
+              _infoRow("Next Rebalance",
+                  DateFormat("dd MMM yyyy").format(portfolio.nextRebalanceDate!)),
+            if (portfolio.rebalanceHistory.isNotEmpty)
+              _infoRow("Total Rebalances", "${portfolio.rebalanceHistory.length}"),
+            if (portfolio.rebalanceHistory.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: _showRebalanceHistory,
+                child: Row(
+                  children: [
+                    Icon(Icons.history_rounded, size: 18, color: Colors.blue.shade700),
+                    const SizedBox(width: 6),
+                    Text(
+                      "View Rebalance History",
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.blue.shade700,
+                      ),
                     ),
-                  ),
-                  const Spacer(),
-                  Icon(Icons.chevron_right_rounded, size: 20, color: Colors.blue.shade700),
-                ],
+                    const Spacer(),
+                    Icon(Icons.chevron_right_rounded, size: 20, color: Colors.blue.shade700),
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ],
       ),
@@ -2553,6 +2606,34 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       return _emptyTabContent("Strategy details not available yet.");
     }
 
+    if (!_isSubscribed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasWhy)
+            _section(
+              "Why This Strategy",
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    portfolio.whyThisStrategy!.length > 120
+                        ? "${portfolio.whyThisStrategy!.substring(0, 120)}..."
+                        : portfolio.whyThisStrategy!,
+                    style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          _paywallCard(
+            "Subscribe to Read More",
+            description: "Full strategy details and investment rationale are available for subscribers.",
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2602,6 +2683,29 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final validSections = sections.where((e) => e.value != null && e.value!.isNotEmpty).toList();
     if (validSections.isEmpty) {
       return _emptyTabContent("Methodology details not available yet.");
+    }
+
+    if (!_isSubscribed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (validSections.isNotEmpty)
+            _section(
+              validSections.first.key,
+              Text(
+                validSections.first.value!.length > 120
+                    ? "${validSections.first.value!.substring(0, 120)}..."
+                    : validSections.first.value!,
+                style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
+              ),
+            ),
+          const SizedBox(height: 12),
+          _paywallCard(
+            "Subscribe to View Methodology",
+            description: "Full methodology details including screening, weighting, and asset allocation are available for subscribers.",
+          ),
+        ],
+      );
     }
 
     return Column(

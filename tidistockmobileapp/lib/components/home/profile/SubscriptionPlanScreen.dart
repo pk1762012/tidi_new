@@ -31,7 +31,12 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
     super.initState();
     razorpayService = RazorpayService(
       onResult: (success) {
-        // Service handles navigation on success and SnackBar on failure
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            if (!success) selectedPlan = "";
+          });
+        }
       },
     );
   }

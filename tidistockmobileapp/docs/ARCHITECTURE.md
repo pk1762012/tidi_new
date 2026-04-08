@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-03-28
+> **Last updated**: 2026-04-08
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -450,6 +450,31 @@ Store in FlutterSecureStorage:
 Token refresh: GET /api/validate (automatic before requests)
 ```
 
+#### Social Auth (Google Sign-In)
+
+```
+Google Sign-In → Firebase ID token → POST /api/social-auth/firebase-lookup
+  ├── 202 (linked): Already linked → JWT returned → login
+  └── 200 (not linked): Phone collection dialog → link account
+      └── Cancel: Signs out Firebase + Google to prevent partial auth state
+```
+
+#### Account Deletion Flow
+
+```
+Profile → "Delete Account" → Type "DELETE" to confirm
+  → DELETE /api/user (backend: sets accountExpired=true, deletes Firebase Auth user via Admin SDK, removes SocialAuth records)
+  → GoogleSignIn().disconnect() (revokes Google authorization)
+  → FirebaseAuth.instance.signOut()
+  → Clear local storage → Navigate to WelcomeScreen
+```
+
+**Important**: Backend `expireUser()` deletes the Firebase Auth user to prevent re-login via Google Sign-In.
+
+#### Disclaimer Decline
+
+When user declines the disclaimer, the app signs out Firebase and Google before clearing storage, preventing an infinite loop where Google auto-signs them back in.
+
 ### Web App (AlphaQuark)
 
 - Firebase Authentication (Google/email)
@@ -494,6 +519,11 @@ User selects plan → POST /api/user/create_subscription_order/{type}
 | Model portfolio trading | AQ strategy subscription (separate from TidiStock subscription) |
 | AI Bot | TidiStock subscription |
 | PAN collection | Prompted before first recommendation view |
+| Model PF performance charts & metrics | AQ strategy subscription (gated in `ModelPortfolioDetailPage.dart`) |
+| Model PF rebalance dates/history/count | AQ strategy subscription (frequency visible to all) |
+| Model PF strategy & methodology details | AQ strategy subscription (truncated preview for non-subscribers) |
+
+**Paywall enforcement**: `ModelPortfolioDetailPage.dart` uses `_isSubscribed` flag and a reusable `_paywallCard()` widget to gate premium content. Non-subscribers see a locked card with "Subscribe Now" CTA linking to plan selection.
 
 ---
 

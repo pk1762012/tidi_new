@@ -23,16 +23,18 @@ Flutter mobile app for TidiStock — a retail stock market platform under the Al
 
 ## Architecture Doc Maintenance Rules
 
-**CRITICAL**: When making ANY code change, check if it affects architecture and update the relevant doc(s).
+**BLOCKING REQUIREMENT**: You MUST NOT consider a code change complete until the relevant architecture docs are updated. Before finishing any task, review the triggers below and update any matching docs. This is NOT optional — skip it and the docs rot.
 
 ### When to update `docs/ARCHITECTURE.md`:
 - Adding/removing/changing a backend service or API endpoint
 - Modifying database schema or adding new tables/collections
 - Changing deployment configuration (Docker, systemd, nginx)
-- Modifying authentication or payment flow
+- Modifying authentication or payment flow (login, logout, account deletion, social auth, disclaimer)
 - Adding new real-time data channels or WebSocket endpoints
 - Changing how the mobile app connects to backend services
 - Adding new features that affect system architecture
+- Changing subscription/paywall gating logic (what content is free vs paid)
+- Modifying cache invalidation patterns
 
 ### When to update `docs/BROKER_TRADING_ARCHITECTURE.md`:
 - Adding support for a new broker
@@ -43,6 +45,8 @@ Flutter mobile app for TidiStock — a retail stock market platform under the Al
 - Changing token lifecycle or expiry handling
 - Updating broker data storage schema
 - Adding/modifying EDIS/DDPI or Publisher SDK support
+- Changing broker disconnect flow or cache invalidation after disconnect
+- Modifying "continue without broker" / DummyBroker flow
 
 ### When to update `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`:
 - Changing rebalance flow (any of the 3 steps)
@@ -52,6 +56,7 @@ Flutter mobile app for TidiStock — a retail stock market platform under the Al
 - Changing broker change flow
 - Modifying investment modification flow
 - Updating holdings cross-reference logic
+- Changing what content is gated behind subscription in portfolio detail pages
 
 ### How to update:
 1. Update the relevant document(s) with the change

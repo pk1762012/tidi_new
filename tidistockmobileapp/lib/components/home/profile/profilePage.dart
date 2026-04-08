@@ -1,5 +1,7 @@
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:tidistockmobileapp/screens/welcomeScreen.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
@@ -427,17 +429,9 @@ class ProfilePageState extends State<ProfilePage>
       final response = await ApiService().uploadProfilePicture(pickedFile);
       if (response.statusCode == 200) {
         CacheService.instance.invalidate('api/user');
-        updateUserDetails();
+        await updateUserDetails();
+        if (mounted) setState(() {});
         showErrorSnackBar("Profile picture updated.");
-        Navigator.of(navigatorKey.currentContext!, rootNavigator: true)
-            .pushAndRemoveUntil(
-          PageRouteBuilder(
-            pageBuilder: (_, __, ___) => const SplashScreen(),
-            transitionDuration: Duration.zero, // No animation
-            reverseTransitionDuration: Duration.zero,
-          ),
-              (route) => false,
-        );
       } else {
         showErrorSnackBar("Upload failed.");
       }
@@ -1483,7 +1477,31 @@ class ProfilePageState extends State<ProfilePage>
       },
     );
 
-    if (confirmed == true) logout();
+    if (confirmed == true) {
+      try {
+        // Delete account on backend (also deletes Firebase auth user)
+        final response = await ApiService().deleteAccount();
+        if (response.statusCode != 200) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text("Failed to delete account. Please try again.")),
+            );
+          }
+          return;
+        }
+        // Disconnect Google sign-in to prevent re-login
+        try { await GoogleSignIn().disconnect(); } catch (_) {}
+        try { await FirebaseAuth.instance.signOut(); } catch (_) {}
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Error: $e")),
+          );
+        }
+        return;
+      }
+      logout();
+    }
   }
 
 

@@ -31,6 +31,7 @@ class HomeScreen extends StatefulWidget {
 
 class HomeScreenState extends State<HomeScreen> {
   late int currentIndex;
+  int _previousIndex = 0;
   String? imageUrl;
   String? currentMenu;
   final List<Widget> pages = const [
@@ -100,8 +101,15 @@ class HomeScreenState extends State<HomeScreen> {
       imageUrl: imageUrl,
       menu: currentMenu,
       onProfileTap: () => setState(() {
-        currentIndex = 3;
-        currentMenu = _menuMap[3];
+        if (currentIndex == 3) {
+          // Toggle back to previous tab
+          currentIndex = _previousIndex;
+          currentMenu = _menuMap[_previousIndex];
+        } else {
+          _previousIndex = currentIndex;
+          currentIndex = 3;
+          currentMenu = _menuMap[3];
+        }
       }),
       child: Scaffold(
         backgroundColor: Colors.transparent,

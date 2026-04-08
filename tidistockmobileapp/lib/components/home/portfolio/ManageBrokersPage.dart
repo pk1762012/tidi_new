@@ -23,6 +23,7 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
   List<BrokerConnection> connectedBrokers = [];
   bool loading = true;
   String? _actionBroker; // broker currently being acted on
+  bool _brokersChanged = false;
 
   @override
   void initState() {
@@ -125,9 +126,11 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
       // fires multiple API calls internally, some may succeed even if
       // the final changeBrokerModelPortfolio returns non-200.
       CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+      CacheService.instance.invalidateByPrefix('aq/');
       AqApiService.instance.invalidateUserCache();
 
       // Remove the broker from local state immediately so the UI updates
+      _brokersChanged = true;
       setState(() {
         connectedBrokers.removeWhere(
             (b) => b.broker.toLowerCase() == broker.broker.toLowerCase());
@@ -276,14 +279,20 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
 
   @override
   Widget build(BuildContext context) {
-    return CustomScaffold(
-      allowBackNavigation: true,
-      displayActions: false,
-      imageUrl: null,
-      menu: "Manage Connections",
-      child: loading
-          ? const Center(child: CircularProgressIndicator())
-          : _buildContent(),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.pop(context, _brokersChanged);
+      },
+      child: CustomScaffold(
+        allowBackNavigation: true,
+        displayActions: false,
+        imageUrl: null,
+        menu: "Manage Connections",
+        child: loading
+            ? const Center(child: CircularProgressIndicator())
+            : _buildContent(),
+      ),
     );
   }
 

@@ -519,16 +519,25 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                           child: Text("Forgot Password?", style: TextStyle(fontSize: 13)),
                         ),
 
-                      TextButton(
-                        onPressed: () {
-                          setStatePopup(() {
-                            isRegisterMode = !isRegisterMode;
-                            emailError = null;
-                            passError = null;
-                          });
-                        },
-                        child: Text(isRegisterMode ? "Already have an account? Sign In" : "Don't have an account? Register",
-                            style: TextStyle(fontSize: 13)),
+                      const SizedBox(height: 4),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton(
+                          onPressed: () {
+                            setStatePopup(() {
+                              isRegisterMode = !isRegisterMode;
+                              emailError = null;
+                              passError = null;
+                            });
+                          },
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: Theme.of(context).primaryColor),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          child: Text(isRegisterMode ? "Already have an account? Sign In" : "Don't have an account? Register",
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Theme.of(context).primaryColor)),
+                        ),
                       ),
 
                       TextButton(onPressed: () => Navigator.pop(dialogCtx), child: Text("Cancel")),
@@ -654,7 +663,12 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                               : Text("Continue")),
                         ),
                       ),
-                      TextButton(onPressed: () => Navigator.pop(dialogCtx), child: Text("Cancel")),
+                      TextButton(onPressed: () async {
+                        // Clear partial Firebase/Google auth state to prevent dangling session
+                        try { await GoogleSignIn().signOut(); } catch (_) {}
+                        try { await _firebaseAuth.signOut(); } catch (_) {}
+                        if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                      }, child: Text("Cancel")),
                     ],
                   ),
                 ),
@@ -782,7 +796,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     Navigator.pushAndRemoveUntil(context, MaterialPageRoute(
       builder: (context) => DisclaimerScreen(
         onAccept: () { Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (context) => SplashScreen()), (route) => false); },
-        onDecline: () async { await secureStorage.deleteAll(); Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (context) => WelcomeScreen()), (route) => false); },
+        onDecline: () async { try { await GoogleSignIn().signOut(); } catch (_) {} try { await _firebaseAuth.signOut(); } catch (_) {} await secureStorage.deleteAll(); Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (context) => WelcomeScreen()), (route) => false); },
       ),
     ), (route) => false);
   }

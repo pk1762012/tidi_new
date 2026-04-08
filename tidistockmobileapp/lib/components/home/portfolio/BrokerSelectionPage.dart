@@ -206,12 +206,18 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     setState(() => _withoutBrokerLoading = true);
     try {
       // Step 1: Mark user as not needing a broker (matching prod)
-      await AqApiService.instance.saveNoBrokerRequired(widget.email);
+      final noBrokerResp = await AqApiService.instance.saveNoBrokerRequired(widget.email);
+      if (noBrokerResp.statusCode != 200) {
+        throw Exception('Failed to save no-broker preference');
+      }
       // Step 2: Switch model portfolios to DummyBroker
-      await AqApiService.instance.changeBrokerModelPortfolio(
+      final changeResp = await AqApiService.instance.changeBrokerModelPortfolio(
         email: widget.email,
         broker: 'DummyBroker',
       );
+      if (changeResp.statusCode != 200) {
+        throw Exception('Failed to set DummyBroker');
+      }
       // Step 3: Save local preference so rebalance gate works
       await AqApiService.instance.setNoBrokerPreference(true);
       if (widget.onContinueWithoutBroker != null) {
@@ -228,7 +234,7 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red.shade700),
+          SnackBar(content: Text('Unable to continue without broker. Please try again.'), backgroundColor: Colors.red.shade700),
         );
       }
     } finally {

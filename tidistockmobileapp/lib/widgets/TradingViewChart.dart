@@ -13,8 +13,10 @@ class TradingViewUrlChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Build TradingView URL dynamically — strip .NS/.BO suffix
-    final cleanSymbol = symbol.replaceAll(RegExp(r'\.(NS|BO)$'), '');
+    // Build TradingView URL dynamically — strip .NS/.BO suffix and normalize
+    final cleanSymbol = symbol
+        .replaceAll(RegExp(r'\.(NS|BO)$'), '')
+        .replaceAll(' ', '_');
     final encodedSymbol = Uri.encodeComponent("$exchange:$cleanSymbol");
     final url = "https://www.tradingview.com/chart/?symbol=$encodedSymbol";
 

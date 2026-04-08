@@ -589,7 +589,7 @@ class _WorkshopPageState extends State<WorkshopPage>
                           ),
                           icon: const Icon(Icons.calendar_month),
                           label: Text(
-                            "Date: ${tempDate.toString().substring(0, 10)}",
+                            "Date: ${DateFormat('dd MMM yyyy').format(tempDate)}",
                           ),
                           onPressed: isRegistering
                               ? null
@@ -837,6 +837,9 @@ class _WorkshopPageState extends State<WorkshopPage>
 
                               if (!opened) {
                                 setDialog(() => isRegistering = false);
+                              } else {
+                                // Close dialog — Razorpay is now handling payment
+                                if (context.mounted) Navigator.pop(context);
                               }
                             },
                             style: ElevatedButton.styleFrom(

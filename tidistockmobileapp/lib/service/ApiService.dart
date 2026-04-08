@@ -311,7 +311,7 @@ class ApiService {
         debugPrint('[IPO] $status page $page -> ${response.statusCode} (${response.body.length} bytes)');
 
         if (response.statusCode != 200) {
-          debugPrint('[IPO] $status error: ${response.body.length > 300 ? response.body.substring(0, 300) : response.body}');
+          debugPrint('[IPO] $status error (${response.statusCode}): ${response.body.length > 300 ? response.body.substring(0, 300) : response.body}');
           break;
         }
 
@@ -504,6 +504,14 @@ class ApiService {
     } catch (e) {
       debugPrint('[ApiService] updateDeviceDetails error: $e');
     }
+  }
+
+  Future<http.Response> deleteAccount() async {
+    String? token = await _getToken();
+    return http.delete(
+      Uri.parse(apiUrl + "api/user"),
+      headers: {'Authorization': 'Bearer $token'},
+    );
   }
 
   Future<http.StreamedResponse> uploadProfilePicture(imageFile) async {

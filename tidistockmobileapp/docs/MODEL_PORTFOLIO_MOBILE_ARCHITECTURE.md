@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-03-27
+> **Last updated**: 2026-04-08
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -20,6 +20,9 @@
 | 2026-03-27 | user_changed_broker no longer appends stale subscription amounts | ccxt-india `db_manager.py` |
 | 2026-03-27 | "less than required minimum" treated as error, not aligned | `RebalanceReviewPage.dart` |
 | 2026-03-27 | updateSubscriberExecution sends userEmail (camelCase) matching backend | `AqApiService.dart` |
+| 2026-04-08 | Paywall enforcement — non-subscribers see `_paywallCard()` gating performance charts, metrics, rebalance history, strategy, methodology | `ModelPortfolioDetailPage.dart` |
+| 2026-04-08 | Broker disconnect invalidates all aq/ prefixed caches, returns `_brokersChanged` flag via PopScope | `ManageBrokersPage.dart` |
+| 2026-04-08 | Continue-without-broker checks response status codes, shows user-friendly errors | `BrokerSelectionPage.dart` |
 
 ---
 
@@ -221,7 +224,8 @@ Display holdings with Invested/Current/P&L summary
 |------|---------|
 | `lib/service/RebalanceStatusService.dart` | Per-broker execution status lookup, card state mapping |
 | `lib/service/AqApiService.dart` | All API calls (rebalanceCalculate, updateSubscriberExecution, etc.) |
-| `lib/components/home/portfolio/ModelPortfolioDetailPage.dart` | Portfolio detail + rebalance entry point |
+| `lib/components/home/portfolio/ModelPortfolioDetailPage.dart` | Portfolio detail + rebalance entry point + paywall enforcement |
+| `lib/components/home/portfolio/ManageBrokersPage.dart` | Broker management, disconnect with aq/ cache invalidation |
 | `lib/components/home/portfolio/CurrentHoldingsPreviewPage.dart` | Step 2: current holdings with broker cross-reference |
 | `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3: buy/sell review and execution |
 | `lib/components/home/portfolio/InvestmentModal.dart` | New subscription + modify investment |

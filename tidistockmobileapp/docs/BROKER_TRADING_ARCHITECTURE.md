@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-03-28
+> **Last updated**: 2026-04-08
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -332,6 +332,31 @@ User connects Dhan (was previously on DummyBroker)
 ```
 
 **Critical**: `user_changed_broker` in ccxt-india does NOT push stale subscription amounts to existing broker records. Only new records get the subscription amount.
+
+### Broker Disconnect
+
+When a user disconnects a broker via `ManageBrokersPage`:
+
+```
+User taps "Remove" on connected broker
+    │
+    ├── AqApiService.disconnectBroker(email, broker)
+    │   (calls multiple ccxt-india endpoints internally)
+    │
+    ├── CacheService.invalidateByPrefix('aq/')  ← clears ALL aq-related caches
+    │   (ensures no stale broker data across any page)
+    │
+    ├── Local state updated immediately
+    │
+    ├── If no brokers remain → setNoBrokerPreference(true)
+    │
+    └── PopScope returns _brokersChanged=true to calling page
+        (triggers refresh in BrokerSelectionPage._fetchConnectedBrokers)
+```
+
+### Continue Without Broker — Error Handling
+
+`BrokerSelectionPage._handleContinueWithoutBroker()` now validates HTTP response status codes from both `saveNoBrokerRequired` and `changeBrokerModelPortfolio`. Non-2xx responses throw an exception caught by the error handler, showing a user-friendly message instead of silently failing.
 
 ---
 
