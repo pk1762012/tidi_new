@@ -44,7 +44,7 @@ class HomeScreenState extends State<HomeScreen> {
   // Mapping for menu text based on page
   final Map<int, String> _menuMap = {
     0: 'Market',
-    1: 'Advisory',
+    1: 'Recommendations',
     2: 'Academy',
     3: 'Profile',
   };
@@ -299,7 +299,7 @@ class HomeScreenState extends State<HomeScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _navItem(FeatherIcons.activity, 'Market', 0),
-          _navItem(FeatherIcons.target, 'Advisory', 1),
+          _navItem(FeatherIcons.target, 'Recommendations', 1),
           _navItem(FeatherIcons.bookOpen, 'Academy', 2),
         ],
       ),

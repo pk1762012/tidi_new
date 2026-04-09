@@ -359,17 +359,18 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min, // 👈 CRITICAL
                 children: [
-                  if (!locked) ...[
-                    Row(
+                  GestureDetector(
+                    onTap: locked ? () => SubscriptionPromptDialog.show(context, showPromoCode: false) : null,
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
                           child: Text(
-                            "${item['stockSymbol']} • ${item['stockName']}",
+                            locked ? "●●●●● • ●●●●●●●●" : "${item['stockSymbol']} • ${item['stockName']}",
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
-                              color: lightColorScheme.primary,
+                              color: locked ? Colors.grey.shade400 : lightColorScheme.primary,
                             ),
                           ),
                         ),
@@ -393,8 +394,8 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                  ],
+                  ),
+                  const SizedBox(height: 10),
 
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -436,17 +437,21 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
 
                   const SizedBox(height: 16),
 
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _priceBox("Buying Price", item["triggerPrice"]),
-                      _priceBox(
-                        "Target",
-                        item["targetPrice"],
-                        upside: upside, // 👈 only target
-                      ),
-                      _priceBox("Stop Loss", item["stopLoss"]),
-                    ],
+                  GestureDetector(
+                    onTap: locked ? () => SubscriptionPromptDialog.show(context, showPromoCode: false) : null,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _priceBox("Buying Price", item["triggerPrice"], masked: locked),
+                        _priceBox(
+                          "Target",
+                          item["targetPrice"],
+                          upside: upside,
+                          masked: locked,
+                        ),
+                        _priceBox("Stop Loss", item["stopLoss"], masked: locked),
+                      ],
+                    ),
                   ),
 
 
@@ -476,7 +481,7 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
                   if (locked)
                     GestureDetector(
                       onTap: () {
-                        SubscriptionPromptDialog.show(context);
+                        SubscriptionPromptDialog.show(context, showPromoCode: false);
                       },
                       child: Padding(
                         padding: const EdgeInsets.only(top: 12),
@@ -551,10 +556,10 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
     );
   }
 
-  Widget _priceBox(String title, dynamic price, {double? upside}) {
+  Widget _priceBox(String title, dynamic price, {double? upside, bool masked = false}) {
     return Column(
       children: [
-        upside != null
+        upside != null && !masked
             ? RichText(
           text: TextSpan(
             style: const TextStyle(
@@ -576,7 +581,7 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
           ),
         )
             : Text(
-          title,
+          upside != null && masked ? "Target (↑ ●●%)" : title,
           style: const TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
@@ -585,10 +590,11 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
         ),
         const SizedBox(height: 6),
         Text(
-          price.toString(),
-          style: const TextStyle(
+          masked ? "●●●●" : price.toString(),
+          style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.bold,
+            color: masked ? Colors.grey.shade400 : Colors.black,
           ),
         ),
       ],

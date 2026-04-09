@@ -26,7 +26,7 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   List<Map<String, dynamic>> _stocks = [];
-  bool _hasAccess = true; // assume true until checked
+  bool _hasAccess = false; // default locked until verified
 
   @override
   void initState() {
@@ -39,6 +39,7 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
 
   Future<void> _loadAccess() async {
     final access = await SubscriptionService.hasAccess();
+    debugPrint('[StockAnalysis] hasAccess=$access');
     if (mounted) setState(() => _hasAccess = access);
   }
 
@@ -128,7 +129,12 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
                 )
               else
                 GestureDetector(
-                  onTap: () => SubscriptionPromptDialog.show(context),
+                  onTap: () async {
+                    final redeemed = await SubscriptionPromptDialog.show(context);
+                    if (redeemed == true) {
+                      await _loadAccess();
+                    }
+                  },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                     decoration: BoxDecoration(
@@ -188,9 +194,10 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
                       final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
 
                       return InkWell(
-                        onTap: () {
+                        onTap: () async {
                           if (!_hasAccess) {
-                            SubscriptionPromptDialog.show(context);
+                            final redeemed = await SubscriptionPromptDialog.show(context);
+                            if (redeemed == true) await _loadAccess();
                             return;
                           }
                           Navigator.push(

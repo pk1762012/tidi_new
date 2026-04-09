@@ -165,6 +165,18 @@ class ApiService {
     ).timeout(const Duration(seconds: 15));
   }
 
+  Future<http.Response> redeemPromoCode(String code) async {
+    String? token = await _getToken();
+    return http.post(
+      Uri.parse(apiUrl + 'api/user/redeem-promo'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({"code": code}),
+    ).timeout(const Duration(seconds: 15));
+  }
+
   Future<http.Response> getSavedDeviceFcm() async {
     return CacheService.instance.cachedGet(
       key: 'api/user/fcm',

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class SubscriptionStatus {
@@ -20,6 +21,7 @@ class SubscriptionService {
     final isPaid = await _storage.read(key: 'is_paid');
     final isTrialActive = await _storage.read(key: 'is_stock_analysis_trial_active');
     final endDateStr = await _storage.read(key: 'subscription_end_date');
+    debugPrint('[SubscriptionService] isSubscribed=$isSubscribed, isPaid=$isPaid, isTrialActive=$isTrialActive, endDate=$endDateStr');
 
     // Paid user
     if (isSubscribed == 'true' && isPaid == 'true') {

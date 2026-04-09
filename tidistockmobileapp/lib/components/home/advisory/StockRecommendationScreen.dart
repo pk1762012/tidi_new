@@ -2,12 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../config/app_config.dart';
 import '../../../service/SubscriptionService.dart';
 import 'StockRecommendationPage.dart';
-import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../portfolio/ModelPortfolioListPage.dart';
 
 class StockRecommendationScreen extends StatefulWidget {
@@ -88,16 +86,11 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                         Color(0xFFBBDEFB),
                       ],
 
-                      onTap: () async {
-                        final access = await SubscriptionService.hasPaidAccess();
-                        if (!access) {
-                          SubscriptionPromptDialog.show(context);
-                        } else {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const StockRecommendationsPage()),
-                          );
-                        }
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const StockRecommendationsPage()),
+                        );
                       },
                   ),
 

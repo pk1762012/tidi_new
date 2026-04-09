@@ -189,8 +189,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           ],
         ),
         content: const Text(
-          "Past performance is not a guarantee of future returns.\n\n"
+          "Past performance is not indicative of future results and should not be relied upon as the basis for making an investment decision.\n\n"
           "Investment in securities market is subject to market risks. "
+          "Returns shown are historical and do not guarantee similar performance in the future. "
           "Please read all related documents carefully before investing.",
           style: TextStyle(fontSize: 14, height: 1.5),
         ),
@@ -1029,7 +1030,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final perf = portfolio.performanceData;
     final cagrOk = perf?.cagr != null && perf!.cagr! >= -90 && !perf.cagr!.isNaN;
     final sharpeOk = perf?.sharpeRatio != null && perf!.sharpeRatio!.abs() <= 6 && !perf.sharpeRatio!.isNaN;
-    final cagrStr = cagrOk ? '${perf!.cagr!.toStringAsFixed(1)}%' : 'N/A';
+    final cagrStr = cagrOk ? (perf!.cagr! < 10 ? 'TBC' : '${perf.cagr!.toStringAsFixed(1)}%') : 'N/A';
     final sharpeStr = sharpeOk ? perf!.sharpeRatio!.toStringAsFixed(2) : 'N/A';
 
     return SizedBox(
@@ -1613,7 +1614,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   // ---------------------------------------------------------------------------
 
   Widget _distributionTab() {
-    // Show disclaimer warning for non-subscribers viewing performance
+    // Show disclaimer for non-subscribers before revealing performance
     if (!_isSubscribed && !_disclaimerAccepted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _showPerformanceDisclaimer();
@@ -1639,7 +1640,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    "Past performance is not guarantee of future returns",
+                    "Past performance is not indicative of future results",
                     style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
                   ),
                 ),
@@ -1654,17 +1655,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             ),
           ),
         _rebalanceInfoSection(),
-        if (_isSubscribed) ...[
+        // Performance: show for all users (after disclaimer consent for non-subscribers)
+        if (_isSubscribed || _disclaimerAccepted) ...[
           if (_performancePoints.isNotEmpty || _loadingPerformance)
             _performanceChartSection(),
           if (portfolio.performanceData != null)
             _performanceMetricsSectionFull(),
-        ] else ...[
-          const SizedBox(height: 16),
-          _paywallCard(
-            "Subscribe to View Performance",
-            description: "Performance charts, returns, risk metrics, and ratios are available for subscribers only.",
-          ),
         ],
       ],
     );
@@ -1677,7 +1673,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       children: [
         _metricsCardGrouped("Returns & Risk", [
           [
-            _metricItem("CAGR", perf.cagr, isPercent: true),
+            perf.cagr != null && perf.cagr! < 10
+                ? _metricItemRaw("CAGR", "TBC")
+                : _metricItem("CAGR", perf.cagr, isPercent: true),
             _metricItem("Total Return", perf.totalReturn, isPercent: true),
           ],
           [
@@ -1776,7 +1774,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         Expanded(
           child: _gradientMetricCard(
             "CAGR",
-            cagrOk ? "${cagrVal!.toStringAsFixed(1)}%" : "N/A",
+            cagrOk ? (cagrVal! < 10 ? "TBC" : "${cagrVal.toStringAsFixed(1)}%") : "N/A",
             Icons.timeline,
             [Colors.purple.shade400, Colors.purple.shade700],
           ),
@@ -2606,34 +2604,6 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       return _emptyTabContent("Strategy details not available yet.");
     }
 
-    if (!_isSubscribed) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (hasWhy)
-            _section(
-              "Why This Strategy",
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    portfolio.whyThisStrategy!.length > 120
-                        ? "${portfolio.whyThisStrategy!.substring(0, 120)}..."
-                        : portfolio.whyThisStrategy!,
-                    style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 12),
-          _paywallCard(
-            "Subscribe to Read More",
-            description: "Full strategy details and investment rationale are available for subscribers.",
-          ),
-        ],
-      );
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2683,29 +2653,6 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final validSections = sections.where((e) => e.value != null && e.value!.isNotEmpty).toList();
     if (validSections.isEmpty) {
       return _emptyTabContent("Methodology details not available yet.");
-    }
-
-    if (!_isSubscribed) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (validSections.isNotEmpty)
-            _section(
-              validSections.first.key,
-              Text(
-                validSections.first.value!.length > 120
-                    ? "${validSections.first.value!.substring(0, 120)}..."
-                    : validSections.first.value!,
-                style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
-              ),
-            ),
-          const SizedBox(height: 12),
-          _paywallCard(
-            "Subscribe to View Methodology",
-            description: "Full methodology details including screening, weighting, and asset allocation are available for subscribers.",
-          ),
-        ],
-      );
     }
 
     return Column(
