@@ -61,6 +61,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   WebViewController? _zerodhaWebController;
   List<Map<String, dynamic>>? _zerodhaStockDetails;
   List<List<Map<String, dynamic>>>? _zerodhaBatches;
+  List<List<Map<String, dynamic>>>? _zerodhaStockDetailsBatches;
   int _currentBatchIndex = 0;
 
   // Fyers WebView state
@@ -271,9 +272,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     } on ZerodhaBasketRequiredException catch (e) {
       _zerodhaStockDetails = e.stockDetails;
       _zerodhaApiKey = e.apiKey;
-      // Use first batch for initial WebView (subsequent batches handled after callback)
       _zerodhaBatches = e.batches;
+      _zerodhaStockDetailsBatches = e.stockDetailsBatches;
       _currentBatchIndex = 0;
+      debugPrint('[ExecutionStatus:Zerodha] ${e.batches.length} batches of basket items');
       _setupZerodhaWebView(e.apiKey, e.batches.first);
       return;
     } on FyersBasketRequiredException catch (e) {
@@ -311,16 +313,25 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       return;
     }
 
-    // Process-trade backend handles DB updates (user_net_pf_model, advice_executed)
-    // but we also explicitly set execution status from frontend to ensure the
-    // latest execution always reflects the correct state — matching the pattern
-    // used in the Zerodha publisher flow. This prevents stale statuses from
-    // previous executions or manual confirmations overriding the current result.
+    // Matching web UpdateRebalanceModal.js: for normal (non-publisher) execution,
+    // do NOT explicitly call update/subscriber-execution — the process-trade
+    // backend handles status updates internally. Only enroll in status-check-queue
+    // so the async poller can reconcile orders from the broker's order book.
+    // (Publisher flows — Zerodha/Fyers — still call _updateExecutionStatus directly.)
     final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
         ? OrderExecutionService.instance.lastUsedBrokerName
         : 'DummyBroker';
 
-    await _updateExecutionStatus(orderResults, brokerName);
+    try {
+      await AqApiService.instance.addToStatusCheckQueue(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: brokerName,
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus] addToStatusCheckQueue failed: $e');
+    }
 
     CacheService.instance.invalidatePortfolioData(
       widget.email,
@@ -629,6 +640,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         (advisorSubdomain.isNotEmpty && url.contains(advisorSubdomain));
   }
 
+  /// Returns the stock details for the current Zerodha batch.
+  List<Map<String, dynamic>> _currentBatchStockDetails() {
+    if (_zerodhaStockDetailsBatches != null &&
+        _currentBatchIndex < _zerodhaStockDetailsBatches!.length) {
+      return _zerodhaStockDetailsBatches![_currentBatchIndex];
+    }
+    return _zerodhaStockDetails ?? [];
+  }
+
   Future<void> _handleZerodhaBasketSuccess() async {
     // Dedup: prevent double-processing if both callback AND polling fire
     if (_state == 'recording') return;
@@ -636,14 +656,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     _stopOrderPolling();
     setState(() => _state = 'recording');
 
+    final batchNum = _currentBatchIndex + 1;
+    final totalBatches = _zerodhaBatches?.length ?? 1;
+    debugPrint('[ExecutionStatus:Zerodha] Recording batch $batchNum/$totalBatches');
+
     final uniqueId = '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}';
 
-    // ── Step 1: Record publisher orders (matching prod handlePublisherComplete) ──
+    // ── Step 1: Record publisher orders for CURRENT BATCH only ──
     // POST /zerodha/publisher/record-orders → backend fetches actual order
     // statuses from Kite order book, matches them, returns results.
+    final batchStockDetails = _currentBatchStockDetails();
     try {
       final recordResp = await AqApiService.instance.recordZerodhaOrders(
-        stockDetails: _zerodhaStockDetails ?? [],
+        stockDetails: batchStockDetails,
         email: widget.email,
         modelId: _modelId,
         modelName: _modelName,
@@ -675,26 +700,28 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             ));
           }
         } else {
-          // No order data in response — create pending entries
-          _addPendingResultsForAllOrders(
+          // No order data in response — create pending entries for this batch
+          _addPendingResultsForOrders(
+            batchStockDetails,
             'Order submitted via Zerodha Kite — awaiting confirmation',
           );
         }
       } else {
-        // API returned non-200 — create pending entries
-        _addPendingResultsForAllOrders(
+        // API returned non-200 — create pending entries for this batch
+        _addPendingResultsForOrders(
+          batchStockDetails,
           'Basket submitted to Zerodha Kite — check Kite app for status',
         );
       }
     } catch (e) {
-      // Matching prod: on API failure, create synthetic "Unknown" status orders
-      // so the user sees something. Async poller will reconcile actual status.
       debugPrint('[ExecutionStatus:Zerodha] record-orders API failed: $e');
-      for (final order in widget.orders) {
+      for (final stock in batchStockDetails) {
         results.add(OrderResult(
-          symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
-          transactionType: order['transactionType'] ?? 'BUY',
-          quantity: order['quantity'] ?? 0,
+          symbol: stock['tradingSymbol'] ?? stock['symbol'] ?? '',
+          transactionType: stock['transactionType'] ?? 'BUY',
+          quantity: (stock['quantity'] ?? 0) is int
+              ? stock['quantity'] as int
+              : int.tryParse(stock['quantity'].toString()) ?? 0,
           status: 'pending',
           message: 'Order sent via Zerodha. Please check your Kite app for actual status.',
         ));
@@ -711,6 +738,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         );
       } catch (_) {}
     }
+
+    // ── Check if more batches remain ──
+    _currentBatchIndex++;
+    if (_zerodhaBatches != null && _currentBatchIndex < _zerodhaBatches!.length) {
+      debugPrint('[ExecutionStatus:Zerodha] Showing next batch ${_currentBatchIndex + 1}/$totalBatches');
+      // Reset dedup flags and show next batch WebView
+      _publisherProcessed = false;
+      _setupZerodhaWebView(_zerodhaApiKey!, _zerodhaBatches![_currentBatchIndex]);
+      return;
+    }
+
+    // ── All batches done — finalize ──
 
     // ── Step 2: Sync user portfolio ──
     try {
@@ -872,14 +911,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
   }
 
-  /// Helper: add pending result entries for all orders when API response
-  /// doesn't contain order data.
-  void _addPendingResultsForAllOrders(String message) {
-    for (final order in widget.orders) {
+  /// Helper: add pending result entries for a list of orders/stocks.
+  void _addPendingResultsForOrders(List<Map<String, dynamic>> orders, String message) {
+    for (final order in orders) {
       results.add(OrderResult(
-        symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
+        symbol: order['tradingSymbol'] ?? order['symbol'] ?? '',
         transactionType: order['transactionType'] ?? 'BUY',
-        quantity: order['quantity'] ?? 0,
+        quantity: (order['quantity'] ?? 0) is int
+            ? order['quantity'] as int
+            : int.tryParse(order['quantity'].toString()) ?? 0,
         price: (order['price'] as num?)?.toDouble(),
         status: 'pending',
         message: message,
@@ -1184,7 +1224,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       setState(() => _state = 'done');
     } on ZerodhaBasketRequiredException catch (e) {
       _zerodhaStockDetails = e.stockDetails;
-      _setupZerodhaWebView(e.apiKey, e.basketItems);
+      _zerodhaApiKey = e.apiKey;
+      _zerodhaBatches = e.batches;
+      _zerodhaStockDetailsBatches = e.stockDetailsBatches;
+      _currentBatchIndex = 0;
+      _setupZerodhaWebView(e.apiKey, e.batches.first);
     } catch (e) {
       setState(() {
         _state = 'error';
@@ -1221,7 +1265,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         allowBackNavigation: true,
         displayActions: false,
         imageUrl: null,
-        menu: "Place Orders — Zerodha",
+        menu: (_zerodhaBatches != null && _zerodhaBatches!.length > 1)
+            ? "Place Orders — Zerodha (${_currentBatchIndex + 1}/${_zerodhaBatches!.length})"
+            : "Place Orders — Zerodha",
         child: Column(
           children: [
             Expanded(

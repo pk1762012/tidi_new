@@ -524,17 +524,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// 2. PUT /rebalance/update/subscriber-execution as "executed"
   /// 3. POST /rebalance/add-user/status-check-queue (real brokers only)
   Future<void> _markAsAlreadyAligned() async {
-    final broker = _connectedBroker?.broker ?? 'DummyBroker';
-    final isDummy = broker.toLowerCase() == 'dummybroker';
+    // Always use DummyBroker — matching prod UpdateRebalanceModal.js markAsExecuted()
+    // (lines 242, 261). The web always writes the "already aligned" record to
+    // DummyBroker regardless of connected broker. The 3-tier execution matcher
+    // falls back to DummyBroker record when no broker-specific record is found.
+    const broker = 'DummyBroker';
     final advisor = widget.portfolio.advisor.isNotEmpty
         ? widget.portfolio.advisor
         : AqApiService.instance.advisorName;
 
-    String? modelId;
-    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-      modelId = widget.portfolio.rebalanceHistory.last.modelId;
-    }
-    modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+    final modelId = (widget.portfolio.rebalanceHistory.isNotEmpty
+        ? widget.portfolio.rebalanceHistory.last.modelId
+        : null)
+        ?? widget.portfolio.strategyId
+        ?? widget.portfolio.id;
 
     try {
       // Step 1: Process-trade with empty trades (matching web markAsExecuted)
@@ -542,7 +545,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         email: widget.email,
         broker: broker,
         modelName: widget.portfolio.modelName,
-        modelId: modelId ?? '',
+        modelId: modelId,
         advisor: advisor,
         uniqueId: _calculatedUniqueId ?? '',
         trades: [],
@@ -557,25 +560,38 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         executionStatus: 'executed',
       );
 
-      // Step 3: Add to status-check-queue for real brokers only.
-      // DummyBroker has no real orders to check — the queue's background
-      // poller could reset the status back to toExecute.
-      if (!isDummy) {
-        try {
-          await AqApiService.instance.addToStatusCheckQueue(
-            email: widget.email,
-            modelName: widget.portfolio.modelName,
-            advisor: advisor,
-            broker: broker,
-          );
-        } catch (e) {
-          debugPrint('[RebalanceReview] markAsAlreadyAligned queue error: $e');
-        }
-      }
+      // Step 3: Skip status-check-queue — DummyBroker has no real orders
+      // to check and the queue's background poller could reset status back
+      // to toExecute (matching prod: markAsExecuted skips queue).
 
-      debugPrint('[RebalanceReview] markAsAlreadyAligned: 3-step flow complete (broker=$broker)');
+      debugPrint('[RebalanceReview] markAsAlreadyAligned: 2-step flow complete (broker=$broker)');
+
+      // Matching prod UpdateRebalanceModal.js: delayed refreshes at 1.5s, 4s, 8s
+      // to allow cross-server DB sync before the user navigates back.
+      // Invalidate cache so the next status fetch gets fresh data.
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
+      _scheduleDelayedStatusRefresh();
     } catch (e) {
       debugPrint('[RebalanceReview] markAsAlreadyAligned error: $e');
+    }
+  }
+
+  /// Schedule delayed status refreshes matching web's setTimeout pattern
+  /// (1.5s, 4s, 8s) to warm the cache for when the user navigates back.
+  void _scheduleDelayedStatusRefresh() {
+    for (final delay in [1500, 4000, 8000]) {
+      Future.delayed(Duration(milliseconds: delay), () {
+        if (!mounted) return;
+        CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
+        RebalanceStatusService.fetchAllRebalanceStatuses(
+          widget.email,
+          connectedBroker: _connectedBroker?.broker,
+        ).then((_) {
+          debugPrint('[RebalanceReview] delayed refresh ($delay ms) complete');
+        }).catchError((e) {
+          debugPrint('[RebalanceReview] delayed refresh ($delay ms) error: $e');
+        });
+      });
     }
   }
 

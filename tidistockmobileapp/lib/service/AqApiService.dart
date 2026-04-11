@@ -889,7 +889,7 @@ class AqApiService {
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}dhan/generate-tpin'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(),
       body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
     );
   }
@@ -905,7 +905,7 @@ class AqApiService {
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}dhan/enter-tpin'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(),
       body: jsonEncode({
         'clientId': clientId,
         'accessToken': accessToken,
@@ -980,7 +980,7 @@ class AqApiService {
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}dhan/edis-status'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(),
       body: jsonEncode({
         'clientId': clientId,
         'accessToken': accessToken,
@@ -1027,8 +1027,8 @@ class AqApiService {
     required String advisor,
     required String uniqueId,
     required List<Map<String, dynamic>> trades,
-    // Matching prod: server fetches credentials from DB.
-    // Frontend only sends accessToken for fresh OAuth session tokens.
+    // Matching prod ProcessTrades.js: send both clientCode and accessToken.
+    String? clientCode,
     String? accessToken,
     // Corporate action pending info (matching prod UpdateRebalanceModal.js)
     List<Map<String, dynamic>>? caPendingInfo,
@@ -1044,6 +1044,7 @@ class AqApiService {
         'modelName': modelName,
         'advisor': advisor,
         'unique_id': uniqueId,
+        if (clientCode != null) 'clientCode': clientCode,
         if (accessToken != null) 'accessToken': accessToken,
         'caPendingInfo': caPendingInfo ?? [],
       }),

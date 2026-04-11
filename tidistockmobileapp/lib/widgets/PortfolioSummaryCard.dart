@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 
 import '../components/home/portfolio/BrokerSelectionPage.dart';
 import '../components/home/portfolio/CurrentHoldingsPreviewPage.dart';
@@ -286,6 +287,8 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
   Future<void> _fetchRebalanceStatuses() async {
     if (_userEmail == null || _userEmail!.isEmpty) return;
     try {
+      // Invalidate subscription cache so we get fresh execution status
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
       final connectedBroker = await RebalanceStatusService.fetchConnectedBrokerName(_userEmail!)
           .timeout(const Duration(seconds: 10), onTimeout: () => null);
       final statuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
@@ -358,7 +361,32 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
     );
   }
 
+  /// Card gradient matching prod RebalanceCard.js (lines 1350-1361).
+  List<Color> _cardGradient(RebalanceCardState? state) {
+    switch (state) {
+      case RebalanceCardState.executed:
+        // Web: from-gray-400 (#9CA3AF) to-gray-500 (#6B7280)
+        return [const Color(0xFF9CA3AF), const Color(0xFF6B7280)];
+      case RebalanceCardState.pendingVerification:
+        // Web: from-[#2a2a2a] to-[#D4A843]
+        return [const Color(0xFF2A2A2A), const Color(0xFFD4A843)];
+      case RebalanceCardState.partiallyExecuted:
+      case RebalanceCardState.failed:
+        // Web: from-[#2a2a2a] to-[#DE8846]
+        return [const Color(0xFF2A2A2A), const Color(0xFFDE8846)];
+      case RebalanceCardState.pending:
+      case null:
+        // Web: from-blue-950 (#172554) to-[#1E40AF]
+        return [const Color(0xFF172554), const Color(0xFF1E40AF)];
+    }
+  }
+
   Widget _portfolioCard(ModelPortfolio portfolio) {
+    final status = _rebalanceStatusMap[portfolio.modelName] ??
+        _rebalanceStatusMap[portfolio.modelName.toLowerCase()];
+    final gradientColors = _cardGradient(status?.cardState);
+    final isExecuted = status?.cardState == RebalanceCardState.executed;
+
     return GestureDetector(
       onTap: () {
         HapticFeedback.mediumImpact();
@@ -372,19 +400,22 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [const Color(0xFF1A237E), const Color(0xFF283593)],
-          ),
+          gradient: LinearGradient(colors: gradientColors),
           borderRadius: BorderRadius.circular(14),
+          // Web: opacity-75 for executed state
+          // Applied via Opacity widget wrapping is less clean; use color opacity instead
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF1A237E).withOpacity(0.2),
+              color: gradientColors.first.withOpacity(0.2),
               blurRadius: 8,
               offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: Column(
+        // Web: opacity-75 for executed state
+        child: Opacity(
+          opacity: isExecuted ? 0.75 : 1.0,
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Portfolio name + risk badge + stock count
@@ -442,7 +473,7 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
               child: _rebalanceActionRow(portfolio),
             ),
           ],
-        ),
+        )),
       ),
     );
   }
@@ -460,30 +491,36 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard> {
       color = Colors.white70;
       icon = Icons.chevron_right;
     } else {
+      // Matching prod RebalanceCard.js button text & badge colors (lines 1456-1487)
       switch (status.cardState) {
         case RebalanceCardState.pending:
-          label = 'Rebalance Pending — Review';
-          color = Colors.orange;
+          // Web: "Accept Rebalance" (white button)
+          label = 'Accept Rebalance';
+          color = Colors.white;
           icon = Icons.sync;
           break;
         case RebalanceCardState.partiallyExecuted:
+          // Web: "Retry Rebalance" in #DE8846
           label = 'Partially Executed — Retry';
-          color = Colors.orange;
+          color = const Color(0xFFDE8846);
           icon = Icons.warning_rounded;
           break;
         case RebalanceCardState.failed:
-          label = 'Action Required';
-          color = Colors.red.shade300;
+          // Web: "Repair Portfolio" in #DE8846
+          label = 'Repair Portfolio';
+          color = const Color(0xFFDE8846);
           icon = Icons.error_outline;
           break;
         case RebalanceCardState.pendingVerification:
-          label = 'Check Order Status';
-          color = Colors.amber.shade700;
+          // Web: "Check Order Status" (border-yellow-400)
+          label = 'Verifying Order Status...';
+          color = const Color(0xFFD4A843);
           icon = Icons.hourglass_top;
           break;
         case RebalanceCardState.executed:
-          label = 'All Aligned — No Action Needed';
-          color = Colors.green.shade300;
+          // Web: "Rebalance Accepted" (bg-gray-300 text-gray-500 disabled)
+          label = 'No actions required';
+          color = const Color(0xFF6B7280); // gray-500
           icon = Icons.check_circle_outline;
           break;
       }

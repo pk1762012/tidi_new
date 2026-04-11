@@ -496,6 +496,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     if (userEmail == null) return;
 
     try {
+      // Invalidate subscription cache so we get fresh execution status
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
       // Fetch connected broker for broker-match check (mirrors rgx_app)
       final connectedBroker = await RebalanceStatusService.fetchConnectedBrokerName(userEmail!);
       final statuses = await RebalanceStatusService.fetchAllRebalanceStatuses(

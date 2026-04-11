@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_stock.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
@@ -693,20 +694,11 @@ class _InvestmentModalState extends State<InvestmentModal>
           },
         ],
       );
-      // Reset execution status to toExecute — investment amount changed,
-      // so portfolio needs to be rebalanced with the new amount.
-      try {
-        await AqApiService.instance.updateSubscriberExecution(
-          email: widget.email,
-          modelName: widget.portfolio.modelName,
-          advisor: widget.portfolio.advisor,
-          broker: brokerName,
-          executionStatus: 'toExecute',
-        );
-        debugPrint('[InvestmentModal] Reset execution status to toExecute after modify');
-      } catch (e) {
-        debugPrint('[InvestmentModal] resetExecution failed (non-fatal): $e');
-      }
+      // Matching web ModifyInvestmentModal.js: do NOT reset subscriberExecution
+      // status here. The next rebalance/calculate call handles it — the backend
+      // picks up the new subscription_amount_raw and recalculates accordingly.
+      // Invalidate subscription cache so detail page gets fresh data
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

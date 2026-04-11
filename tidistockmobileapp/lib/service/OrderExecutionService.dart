@@ -9,18 +9,22 @@ import 'package:tidistockmobileapp/service/BrokerSessionService.dart';
 
 /// Exception thrown when broker is Zerodha and requires WebView basket flow.
 /// ExecutionStatusPage catches this and switches to WebView mode.
-/// Supports batching (matching web's brokerPublisher.js maxBasketSize=60).
+/// Supports batching (Kite basket reliably processes ~10 orders per submission).
 class ZerodhaBasketRequiredException implements Exception {
   final String apiKey;
-  /// Batches of basket items (each batch <= 60 items).
+  /// Batches of basket items (each batch <= 10 items).
   /// If only 1 batch, it's equivalent to the old flat basketItems.
   final List<List<Map<String, dynamic>>> batches;
   final List<Map<String, dynamic>> stockDetails;
+  /// Stock details split into the same batches as basket items,
+  /// so each batch's record-orders call only sends its own stocks.
+  final List<List<Map<String, dynamic>>> stockDetailsBatches;
 
   ZerodhaBasketRequiredException({
     required this.apiKey,
     required this.batches,
     required this.stockDetails,
+    required this.stockDetailsBatches,
   });
 
   /// Convenience: flat list of all basket items across batches.
@@ -276,8 +280,9 @@ class OrderExecutionService {
         };
       }).toList();
 
-      // Batch into groups of 60 (matching web BROKER_PUBLISHER_CONFIG.Zerodha.maxBasketSize)
-      const maxBatchSize = 60;
+      // Batch into groups of 10 — Kite basket form POST only reliably processes
+      // ~10 orders per submission (unlike the web Publisher SDK which handles 60).
+      const maxBatchSize = 10;
       final batches = <List<Map<String, dynamic>>>[];
       for (var i = 0; i < allBasketItems.length; i += maxBatchSize) {
         batches.add(allBasketItems.sublist(
@@ -304,6 +309,17 @@ class OrderExecutionService {
         'user_broker': 'Zerodha',
       }).toList();
 
+      // Split stockDetails into the same batch grouping as basket items
+      final stockDetailsBatches = <List<Map<String, dynamic>>>[];
+      for (var i = 0; i < stockDetails.length; i += maxBatchSize) {
+        stockDetailsBatches.add(stockDetails.sublist(
+          i,
+          i + maxBatchSize > stockDetails.length
+              ? stockDetails.length
+              : i + maxBatchSize,
+        ));
+      }
+
       // Update DB before showing basket
       try {
         await AqApiService.instance.updateZerodhaRecoBeforeBasket(
@@ -323,6 +339,7 @@ class OrderExecutionService {
         apiKey: zerodhaApiKey,
         batches: batches,
         stockDetails: stockDetails,
+        stockDetailsBatches: stockDetailsBatches,
       );
     }
 
@@ -382,7 +399,8 @@ class OrderExecutionService {
     }
 
     // 4. Non-Zerodha: call CCXT rebalance/process-trade
-    // Matching prod: only send accessToken. Server fetches credentials from DB.
+    // Matching prod ProcessTrades.js: send both clientCode and accessToken.
+    final clientCode = credBroker.clientCode ?? '';
     final response = await AqApiService.instance.processTrade(
       email: email,
       broker: brokerName,
@@ -391,6 +409,7 @@ class OrderExecutionService {
       advisor: advisor,
       uniqueId: uniqueId,
       trades: trades,
+      clientCode: clientCode.isNotEmpty ? clientCode : null,
       accessToken: jwtToken.isNotEmpty ? jwtToken : null,
       caPendingInfo: caPendingInfo,
     );
@@ -571,14 +590,26 @@ class OrderExecutionService {
       return results;
     }
 
-    // Step 2: Update subscriber execution status
+    // Step 2: Update subscriber execution status with explicit status
+    // (matching ExecutionStatusPage._updateExecutionStatus logic)
+    final successCount = results.where((r) => r.status == 'success').length;
+    final String execStatus;
+    if (successCount == results.length) {
+      execStatus = 'executed';
+    } else if (successCount > 0) {
+      execStatus = 'partial';
+    } else {
+      execStatus = 'toExecute'; // all failed → stay as toExecute
+    }
     try {
-      await AqApiService.instance.updateSubscriberExecution(
+      final subExecResp = await AqApiService.instance.updateSubscriberExecution(
         email: email,
         modelName: modelName,
         advisor: advisor,
         broker: 'DummyBroker',
+        executionStatus: execStatus,
       );
+      debugPrint('[OrderExecution] DummyBroker updateSubscriberExecution: HTTP ${subExecResp.statusCode} ${subExecResp.body}');
     } catch (e) {
       debugPrint('[OrderExecution] DummyBroker updateSubscriberExecution failed: $e');
     }

@@ -45,6 +45,7 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
   bool get _isGroww => _brokerLower == 'groww';
   bool get _isAxis => _brokerLower == 'axis securities' || _brokerLower == 'axis';
   bool get _isAliceBlue => _brokerLower == 'aliceblue';
+  bool get _isDhan => _brokerLower == 'dhan';
 
   @override
   void initState() {
@@ -66,6 +67,8 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
         loginUrl = await _getAliceBlueLoginUrl();
       } else if (_isGroww) {
         loginUrl = await _getGrowwLoginUrl();
+      } else if (_isDhan) {
+        loginUrl = _getDhanLoginUrl();
       } else {
         loginUrl = await _getGenericLoginUrl();
       }
@@ -225,6 +228,17 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
     return null;
   }
 
+  /// Dhan: Partner OAuth via CCXT GET /dhan/login.
+  /// Matching web's getDhanLoginUrl() in brokerAuth.js.
+  /// The CCXT endpoint generates a partner consent, redirects user to Dhan's
+  /// login page, and on success redirects back with dhan_client_id + dhan_access_token.
+  String _getDhanLoginUrl() {
+    final ccxtUrl = AqApiService.instance.ccxtUrl;
+    final origin = 'https://${AqApiService.instance.advisorSubdomain}.alphaquark.in';
+    final returnPath = '/stock-recommendation';
+    return '${ccxtUrl}dhan/login?origin=${Uri.encodeComponent(origin)}&returnPath=${Uri.encodeComponent(returnPath)}';
+  }
+
   /// Generic: aq_backend POST /api/{broker}/update-key.
   Future<String?> _getGenericLoginUrl() async {
     final uid = await AqApiService.instance.getUserObjectId(widget.email) ?? widget.email;
@@ -331,6 +345,7 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
         url.contains('access_token') ||
         url.contains('status=success') ||
         url.contains('user_broker=AliceBlue') ||
+        url.contains('dhan_client_id') ||
         url.contains('stock-recommendation') ||
         url.contains('zerodha/callback') ||
         url.contains('motilal-oswal/callback') ||
@@ -415,6 +430,25 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
           setState(() {
             _status = 'error';
             _errorMessage = 'Groww authentication was denied or failed.';
+          });
+          return;
+        }
+      }
+
+      // Dhan Partner OAuth returns dhan_client_id + dhan_access_token
+      // Matching prod connectBroker.js lines 265-338
+      if (_isDhan) {
+        final dhanClientId = uri.queryParameters['dhan_client_id'];
+        final dhanAccessToken = uri.queryParameters['dhan_access_token'];
+        if (dhanClientId != null && dhanAccessToken != null) {
+          await _handleDhanCallback(dhanClientId, dhanAccessToken);
+          return;
+        }
+        final error = uri.queryParameters['error'];
+        if (error != null) {
+          setState(() {
+            _status = 'error';
+            _errorMessage = Uri.decodeComponent(error);
           });
           return;
         }
@@ -670,6 +704,37 @@ class _BrokerAuthPageState extends State<BrokerAuthPage> {
       brokerData: {
         'jwtToken': accessToken,
         'clientCode': clientId,
+        'status': 'connected',
+      },
+    );
+
+    await _onConnectionSuccess();
+  }
+
+  /// Dhan: save partner OAuth credentials (dhan_client_id + dhan_access_token).
+  /// Matching prod connectBroker.js Dhan OAuth callback (lines 265-338):
+  /// PUT /api/user/connect-broker with clientCode + jwtToken.
+  Future<void> _handleDhanCallback(String clientId, String accessToken) async {
+    debugPrint('[BrokerAuth:Dhan] saving dhan_client_id + dhan_access_token...');
+
+    final uid = await AqApiService.instance.getUserObjectId(widget.email);
+    if (uid != null) {
+      await AqApiService.instance.connectCredentialBroker(
+        uid: uid,
+        userBroker: 'Dhan',
+        credentials: {
+          'clientCode': clientId,
+          'jwtToken': accessToken,
+        },
+      );
+    }
+
+    await AqApiService.instance.connectBrokerByEmail(
+      email: widget.email,
+      broker: 'Dhan',
+      brokerData: {
+        'clientCode': clientId,
+        'jwtToken': accessToken,
         'status': 'connected',
       },
     );

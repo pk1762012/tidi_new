@@ -122,6 +122,83 @@ class RebalanceStatusService {
     return [];
   }
 
+  /// 3-tier execution matching — mirrors prod StockRecommendation.js (lines 3051-3065):
+  ///   1. Match by (user_email, user_broker) for the connected broker
+  ///   2. Fallback to DummyBroker record (markAsExecuted always writes DummyBroker)
+  ///   3. If no broker at all, use first matching email record
+  ///
+  /// Special case: if the current broker's entry is `toExecute` but DummyBroker
+  /// shows `executed`, return the DummyBroker entry. This handles the scenario
+  /// where a user executed via DummyBroker first, then connected a real broker
+  /// (which creates a fresh `toExecute` entry). The portfolio is already
+  /// aligned from the DummyBroker execution — the new broker entry is stale.
+  static Map<String, dynamic>? _matchExecution(
+    dynamic rawExec,
+    String email,
+    String connectedBroker,
+  ) {
+    if (rawExec is List) {
+      if (rawExec.isEmpty) return {'executionStatus': 'toExecute'};
+
+      // Tier 1: exact broker match
+      Map<String, dynamic>? brokerMatch;
+      Map<String, dynamic>? dummyMatch;
+      Map<String, dynamic>? anyEmailMatch;
+
+      for (final item in rawExec) {
+        if (item is! Map) continue;
+        final execEmail = (item['user_email'] ?? '').toString().toLowerCase();
+        final execBroker = (item['user_broker'] ?? item['broker'] ?? '').toString().toLowerCase();
+
+        if (execEmail != email.toLowerCase()) continue;
+
+        // Tier 1: exact broker match
+        if (execBroker == connectedBroker.toLowerCase()) {
+          brokerMatch ??= Map<String, dynamic>.from(item);
+        }
+        // Tier 2: DummyBroker fallback
+        if (execBroker == 'dummybroker') {
+          dummyMatch ??= Map<String, dynamic>.from(item);
+        }
+        // Tier 3: any email match
+        anyEmailMatch ??= Map<String, dynamic>.from(item);
+      }
+
+      // If current broker has an entry, check if DummyBroker is already executed.
+      // When DummyBroker is executed but the current broker is still toExecute,
+      // the portfolio is already aligned — use the DummyBroker status.
+      if (brokerMatch != null) {
+        final brokerStatus = (brokerMatch['executionStatus'] ?? brokerMatch['status'] ?? '').toString().toLowerCase();
+        if (brokerStatus == 'toexecute' || brokerStatus.isEmpty) {
+          final dummyStatus = (dummyMatch?['executionStatus'] ?? dummyMatch?['status'] ?? '').toString().toLowerCase();
+          if (dummyStatus == 'executed' && dummyMatch != null) {
+            return dummyMatch;
+          }
+        }
+        return brokerMatch;
+      }
+
+      // Tier 2
+      if (dummyMatch != null) return dummyMatch;
+      // Tier 3: only when no broker specified
+      if (connectedBroker.toLowerCase() == 'dummybroker' && anyEmailMatch != null) {
+        return anyEmailMatch;
+      }
+
+      // No record for this broker → fresh
+      return {'executionStatus': 'toExecute'};
+    } else if (rawExec is Map) {
+      final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
+      if (execBroker.isEmpty ||
+          execBroker == connectedBroker.toLowerCase() ||
+          execBroker == 'dummybroker') {
+        return Map<String, dynamic>.from(rawExec);
+      }
+      return {'executionStatus': 'toExecute'};
+    }
+    return null;
+  }
+
   /// Fetch all pending rebalances for a user's subscribed strategies.
   ///
   /// Returns an empty list if the user has no subscriptions or no
@@ -155,38 +232,8 @@ class RebalanceStatusService {
               rebalance['subscriberExecutions'] ??
               rebalance;
 
-          // Find execution matching (user_email, user_broker) — prod pattern:
-          // each broker has its own execution record in subscriberExecutions.
-          Map<String, dynamic>? execData;
-          if (rawExec is List) {
-            if (rawExec.isEmpty) {
-              execData = {'executionStatus': 'toExecute'};
-            } else {
-              // Match by email AND connected broker
-              for (final item in rawExec) {
-                if (item is Map) {
-                  final execEmail = (item['user_email'] ?? '').toString().toLowerCase();
-                  final execBroker = (item['user_broker'] ?? item['broker'] ?? '').toString().toLowerCase();
-                  if (execEmail == email.toLowerCase() &&
-                      execBroker == connectedBroker.toLowerCase()) {
-                    execData = Map<String, dynamic>.from(item);
-                    break;
-                  }
-                }
-              }
-              // No record for this broker → fresh for this broker
-              execData ??= {'executionStatus': 'toExecute'};
-            }
-          } else if (rawExec is Map) {
-            // Single execution object — check if broker matches
-            final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
-            if (execBroker.isEmpty || execBroker == connectedBroker.toLowerCase()) {
-              execData = Map<String, dynamic>.from(rawExec);
-            } else {
-              // Execution is for a different broker → fresh for current broker
-              execData = {'executionStatus': 'toExecute'};
-            }
-          }
+          // 3-tier execution matching (prod StockRecommendation.js pattern)
+          final execData = _matchExecution(rawExec, email, connectedBroker);
           if (execData == null) continue;
 
           final status = (execData['executionStatus'] ??
@@ -268,38 +315,8 @@ class RebalanceStatusService {
               rebalance['subscriberExecutions'] ??
               rebalance;
 
-          // Find execution matching (user_email, user_broker) — prod pattern:
-          // each broker has its own execution record in subscriberExecutions.
-          Map<String, dynamic>? execData;
-          if (rawExec is List) {
-            if (rawExec.isEmpty) {
-              execData = {'executionStatus': 'toExecute'};
-            } else {
-              // Match by email AND connected broker
-              for (final item in rawExec) {
-                if (item is Map) {
-                  final execEmail = (item['user_email'] ?? '').toString().toLowerCase();
-                  final execBroker = (item['user_broker'] ?? item['broker'] ?? '').toString().toLowerCase();
-                  if (execEmail == email.toLowerCase() &&
-                      execBroker == connectedBroker.toLowerCase()) {
-                    execData = Map<String, dynamic>.from(item);
-                    break;
-                  }
-                }
-              }
-              // No record for this broker → fresh for this broker
-              execData ??= {'executionStatus': 'toExecute'};
-            }
-          } else if (rawExec is Map) {
-            // Single execution object — check if broker matches
-            final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
-            if (execBroker.isEmpty || execBroker == connectedBroker.toLowerCase()) {
-              execData = Map<String, dynamic>.from(rawExec);
-            } else {
-              // Execution is for a different broker → fresh for current broker
-              execData = {'executionStatus': 'toExecute'};
-            }
-          }
+          // 3-tier execution matching (prod StockRecommendation.js pattern)
+          final execData = _matchExecution(rawExec, email, connectedBroker);
           if (execData == null) continue;
 
           final status = (execData['executionStatus'] ??

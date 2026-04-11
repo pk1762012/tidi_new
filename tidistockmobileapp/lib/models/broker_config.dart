@@ -237,40 +237,17 @@ class BrokerRegistry {
     ),
 
     // ── Dhan ────────────────────────────────────────────────────────────
+    // Partner OAuth via CCXT — matching web's getDhanLoginUrl() in brokerAuth.js.
+    // Previously credential-based (user manually entered Client ID + Access Token),
+    // but Dhan's API rejects requests from non-whitelisted IPs. Partner OAuth
+    // generates tokens pre-authorized for the server IP.
     BrokerConfig(
       name: 'Dhan',
       key: 'dhan',
       logoAsset: 'assets/images/brokers/dhan.png',
-      authType: BrokerAuthType.credential,
-      youtubeVideoId: 'MhAfqNQKSrQ',
-      fields: [
-        BrokerFieldConfig(
-          label: 'Client ID',
-          key: 'clientCode',
-          placeholder: 'Enter client ID',
-        ),
-        BrokerFieldConfig(
-          label: 'Access Token',
-          key: 'jwtToken',
-          isSecret: true,
-          placeholder: 'Enter access token',
-        ),
-      ],
-      instructionSteps: [
-        'Login to Dhan at login.dhan.co\n'
-            '  Use the QR code option to log in.',
-        'Open in desktop view (not available in mobile app).',
-        'Find your Client ID:\n'
-            '  Click your profile picture → "My Profile on Dhan" → Copy the Client ID.',
-        'Navigate to Trading APIs:\n'
-            '  Select "Dhan HQ Trading APIs" from the menu.',
-        'Generate Access Token:\n'
-            '  - Click "+ New Token"\n'
-            '  - Enter app name\n'
-            '  - Set validity to 30 days\n'
-            '  - Click "Generate Token"',
-        'Copy the Access Token and paste it below.',
-      ],
+      authType: BrokerAuthType.oauth,
+      fields: [],
+      instructionSteps: [],
     ),
 
     // ── AliceBlue ───────────────────────────────────────────────────────
