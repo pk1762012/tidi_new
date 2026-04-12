@@ -150,6 +150,14 @@ class _InvestmentModalState extends State<InvestmentModal>
       return;
     }
 
+    if (widget.portfolio.maxNetWorth != null && amount > widget.portfolio.maxNetWorth!) {
+      setState(() {
+        errorMessage = "Maximum investment: \u20B9${_currencyFormat.format(widget.portfolio.maxNetWorth!)}";
+        allocations = [];
+      });
+      return;
+    }
+
     // In modify mode, skip allocation preview — just validate amount
     if (_isModifyMode) {
       setState(() {
@@ -463,7 +471,8 @@ class _InvestmentModalState extends State<InvestmentModal>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            "Min investment: \u20B9${_currencyFormat.format(widget.portfolio.minInvestment)}",
+                            "Min investment: \u20B9${_currencyFormat.format(widget.portfolio.minInvestment)}"
+                            "${widget.portfolio.maxNetWorth != null ? '  |  Max: \u20B9${_currencyFormat.format(widget.portfolio.maxNetWorth!)}' : ''}",
                             style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                           ),
                         ),
@@ -720,7 +729,8 @@ class _InvestmentModalState extends State<InvestmentModal>
       // Modify mode: simple "Confirm Allocation" button
       final entered = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
       final total = _effectiveTotal;
-      final isValid = entered > 0 && total >= widget.portfolio.minInvestment;
+      final isValid = entered > 0 && total >= widget.portfolio.minInvestment &&
+          (widget.portfolio.maxNetWorth == null || total <= widget.portfolio.maxNetWorth!);
       return Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         decoration: BoxDecoration(
@@ -751,7 +761,9 @@ class _InvestmentModalState extends State<InvestmentModal>
     // Update-amount-only mode: just save the subscription amount and go back
     if (widget.updateAmountOnly) {
       final entered = double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
-      final isValid = entered > 0 && entered >= widget.portfolio.minInvestment && errorMessage == null;
+      final isValid = entered > 0 && entered >= widget.portfolio.minInvestment &&
+          (widget.portfolio.maxNetWorth == null || entered <= widget.portfolio.maxNetWorth!) &&
+          errorMessage == null;
       return Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         decoration: BoxDecoration(

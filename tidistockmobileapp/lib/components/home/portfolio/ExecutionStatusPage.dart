@@ -50,8 +50,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   List<OrderResult> results = [];
   int completedCount = 0;
 
-  // States: executing, zerodha_webview, recording, done, error
-  String _state = 'executing';
+  // States: confirm, executing, zerodha_webview, recording, done, error
+  String _state = 'confirm';
   bool get executing => _state == 'executing' || _state == 'recording';
   bool hasError = false;
   bool isBrokerError = false;
@@ -103,7 +103,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   @override
   void initState() {
     super.initState();
-    _executeOrders();
+    // Do NOT auto-execute — show 'confirm' state with "Place Order" button.
+    // Matching web master's manual "Place Order" trigger.
   }
 
   @override
@@ -247,6 +248,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // ---------------------------------------------------------------------------
 
   Future<void> _executeOrders() async {
+    setState(() {
+      _state = 'executing';
+      hasError = false;
+      isBrokerError = false;
+      errorMessage = null;
+      results.clear();
+      completedCount = 0;
+    });
+
     List<OrderResult> orderResults;
     try {
       orderResults = await OrderExecutionService.instance.executeOrders(
@@ -1368,7 +1378,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
 
     return CustomScaffold(
-      allowBackNavigation: !executing,
+      allowBackNavigation: !executing && _state != 'done',
       displayActions: false,
       imageUrl: null,
       menu: "Trade Details",
@@ -1478,9 +1488,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     ),
                   ),
 
+                // ── Confirm state: show pending order cards as preview ──
+                if (_state == 'confirm')
+                  ...widget.orders.map((o) => _confirmOrderCard(o)),
+
                 // Order result cards (RGX style — full-width flat)
-                const SizedBox(height: 8),
-                ...results.map((r) => _orderResultCard(r)),
+                if (_state != 'confirm') ...[
+                  const SizedBox(height: 8),
+                  ...results.map((r) => _orderResultCard(r)),
+                ],
 
                 // Skeleton cards while executing
                 if (executing)
@@ -1492,6 +1508,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               ],
             ),
           ),
+          if (_state == 'confirm') _bottomActions(),
           if (!executing && _state == 'done') _bottomActions(),
           if (_state == 'error') _bottomActions(),
         ],
@@ -1504,6 +1521,17 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // ---------------------------------------------------------------------------
 
   Widget _statusSection() {
+    // Confirmation state — show order summary before execution
+    if (_state == 'confirm') {
+      return _statusRow(
+        icon: Icons.playlist_add_check_rounded,
+        iconBgColor: const Color(0xFF1A237E),
+        iconColor: Colors.white,
+        title: "Review & Confirm Orders",
+        subtitle: "${widget.orders.length} orders ready. Tap \"Place Order\" below to execute.",
+      );
+    }
+
     if (executing) {
       return Container(
         margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -2029,6 +2057,59 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   }
 
   // ---------------------------------------------------------------------------
+  // Order preview card for 'confirm' state
+  // ---------------------------------------------------------------------------
+
+  Widget _confirmOrderCard(Map<String, dynamic> order) {
+    final symbol = order['symbol']?.toString() ?? order['tradingSymbol']?.toString() ?? '';
+    final txType = (order['transactionType'] ?? 'BUY').toString().toUpperCase();
+    final qty = order['quantity']?.toString() ?? '';
+    final price = order['price'];
+    final isBuy = txType == 'BUY';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: isBuy ? Colors.green.shade50 : Colors.red.shade50,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              txType,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: isBuy ? Colors.green.shade700 : Colors.red.shade700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(symbol,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
+          if (qty.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Text("Qty: $qty",
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+            ),
+          if (price != null)
+            Text("\u20B9${NumberFormat('#,##,###.##').format(price)}",
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
+        ],
+      ),
+    );
+  }
+
   // Skeleton card while executing
   // ---------------------------------------------------------------------------
 
@@ -2063,7 +2144,74 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // Bottom actions
   // ---------------------------------------------------------------------------
 
+  /// Check if Indian market is currently open (9:15 AM – 3:30 PM IST, Mon–Fri).
+  bool get _isMarketOpen {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    if (now.weekday == DateTime.saturday || now.weekday == DateTime.sunday) return false;
+    final minutes = now.hour * 60 + now.minute;
+    return minutes >= 555 && minutes <= 930; // 9:15 to 15:30
+  }
+
   Widget _bottomActions() {
+    // ── Confirm state: show "Place Order" button ──
+    if (_state == 'confirm') {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.08),
+                blurRadius: 10,
+                offset: const Offset(0, -4))
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _isMarketOpen ? _executeOrders : null,
+                  icon: Icon(_isMarketOpen ? Icons.send_rounded : Icons.schedule, size: 20),
+                  label: Text(
+                    _isMarketOpen ? "Place Order" : "Market Closed",
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    disabledBackgroundColor: Colors.grey.shade400,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF1A237E)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: const Text("Go Back",
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1A237E))),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(

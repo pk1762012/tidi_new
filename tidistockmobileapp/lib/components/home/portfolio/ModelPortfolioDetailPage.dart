@@ -27,6 +27,7 @@ import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
 
 import 'BrokerSelectionPage.dart';
 import 'CurrentHoldingsPreviewPage.dart';
+import 'RebalanceReviewPage.dart';
 import 'InvestInPlanSheet.dart';
 import 'InvestmentModal.dart';
 import 'PendingOrdersPage.dart';
@@ -77,6 +78,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   PortfolioRebalanceStatus? _rebalanceStatus;
   bool _disclaimerAccepted = false;
   bool _brokerLoading = false;
+
+  // Repair trades (matching web master RebalanceCard.js repair flow)
+  List<Map<String, dynamic>> _repairTrades = [];
 
   static const Map<String, String> _indexSymbols = {
     'Nifty 50': '^NSEI',
@@ -311,7 +315,31 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     await Future.wait([
       _fetchHoldings(),
       Future(() => _checkPendingRebalance()),
+      _fetchRepairTrades(),
     ]);
+  }
+
+  /// Fetch repair trades for this portfolio (matching web's repair badge + retry flow).
+  Future<void> _fetchRepairTrades() async {
+    if (userEmail == null) return;
+    try {
+      final resp = await AqApiService.instance.getRepairTrades(userEmail!);
+      if (resp.statusCode == 200 && mounted) {
+        final data = jsonDecode(resp.body);
+        final List<dynamic> items = data is List ? data : (data is Map && data['data'] is List ? data['data'] : []);
+        _repairTrades = items
+            .where((t) {
+              final mId = t['modelId']?.toString();
+              return (mId == portfolio.id || mId == portfolio.strategyId) &&
+                  t['failedTrades'] is List && (t['failedTrades'] as List).isNotEmpty;
+            })
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (mounted) setState(() {});
+      }
+    } catch (e) {
+      debugPrint('[DetailPage] _fetchRepairTrades error: $e');
+    }
   }
 
   Future<void> _fetchHoldings() async {
@@ -966,6 +994,52 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               ),
             ],
           ),
+          // Repair button (matching web master's repair flow for CA-pending failed trades)
+          if (_repairTrades.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  final broker = await _ensureBrokerConnected();
+                  if (broker == null || !mounted) return;
+                  final failedTrades = <Map<String, dynamic>>[];
+                  for (final rt in _repairTrades) {
+                    if (rt['failedTrades'] is List) {
+                      for (final ft in rt['failedTrades']) {
+                        failedTrades.add(Map<String, dynamic>.from(ft));
+                      }
+                    }
+                  }
+                  if (failedTrades.isEmpty) return;
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => RebalanceReviewPage(
+                        portfolio: portfolio,
+                        email: userEmail!,
+                        brokerConnection: broker,
+                        repairMode: true,
+                        repairTrades: failedTrades,
+                      ),
+                    ),
+                  ).then((_) {
+                    _checkPendingRebalance();
+                    _fetchRepairTrades();
+                  });
+                },
+                icon: const Icon(Icons.build_rounded, size: 16),
+                label: Text("Repair ${_repairTrades.fold<int>(0, (sum, rt) => sum + ((rt['failedTrades'] as List?)?.length ?? 0))} Failed Trades"),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.orange.shade700,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  elevation: 0,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           // "Modify Investment" button — matching prod StrategyDetailsWithPortfolioData.js
           SizedBox(

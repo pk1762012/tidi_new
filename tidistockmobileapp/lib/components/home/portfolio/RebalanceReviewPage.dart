@@ -34,6 +34,13 @@ class RebalanceReviewPage extends StatefulWidget {
   /// When provided, skips redundant broker gate and prefetch in _initRebalance.
   final BrokerConnection? brokerConnection;
 
+  /// When true, skip /rebalance/calculate and use [repairTrades] directly.
+  /// Matching web master's repair flow for CA-pending failed trades.
+  final bool repairMode;
+
+  /// Failed trades to retry (only used when [repairMode] is true).
+  final List<Map<String, dynamic>>? repairTrades;
+
   const RebalanceReviewPage({
     super.key,
     required this.portfolio,
@@ -41,6 +48,8 @@ class RebalanceReviewPage extends StatefulWidget {
     this.rebalanceFlag,
     this.heldSymbols,
     this.brokerConnection,
+    this.repairMode = false,
+    this.repairTrades,
   });
 
   @override
@@ -148,6 +157,31 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           }
         }
       }
+    }
+
+    // ── Repair mode: skip calculate, use failed trades directly ──
+    if (widget.repairMode && widget.repairTrades != null && widget.repairTrades!.isNotEmpty) {
+      debugPrint('[RebalanceReview] Repair mode: ${widget.repairTrades!.length} failed trades');
+      _rebalanceFlag = 0; // full rebalance for repair
+      _serverCalculated = true;
+      final repairActions = <_RebalanceAction>[];
+      for (final trade in widget.repairTrades!) {
+        final txType = (trade['transactionType']?.toString().toUpperCase() ?? 'BUY');
+        repairActions.add(_RebalanceAction(
+          symbol: trade['symbol']?.toString() ?? trade['tradingSymbol']?.toString() ?? '',
+          type: txType == 'SELL' ? _ActionType.sell : _ActionType.buy,
+          quantity: (trade['quantity'] is num) ? (trade['quantity'] as num).toInt() : int.tryParse(trade['quantity']?.toString() ?? '') ?? 0,
+          price: (trade['price'] is num) ? (trade['price'] as num).toDouble() : double.tryParse(trade['price']?.toString() ?? '') ?? 0,
+          exchange: trade['exchange']?.toString() ?? 'NSE',
+        ));
+      }
+      if (mounted) {
+        setState(() {
+          actions = repairActions;
+          loading = false;
+        });
+      }
+      return;
     }
 
     // ── Step 3: Check execution status FRESH from API ──

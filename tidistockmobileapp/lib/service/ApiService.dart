@@ -89,7 +89,7 @@ class ApiService {
   }
 
   Future<http.Response> createUser(String fName, String lName, String phoneNumber) async {
-    return http.post(
+    return _resilientHttp(() => http.post(
       Uri.parse(apiUrl + 'api/user/create'),
       headers: {
         'Content-Type': 'application/json',
@@ -99,7 +99,7 @@ class ApiService {
       "lastName": lName,
       "phone_number": phoneNumber
     })
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(const Duration(seconds: 15)));
   }
 
   Future<http.Response> loginUser(String phoneNumber) async {
