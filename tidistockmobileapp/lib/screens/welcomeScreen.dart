@@ -317,6 +317,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         firstName: gAccount.displayName?.split(' ').first,
         lastName: gAccount.displayName?.split(' ').skip(1).join(' '),
       );
+    } on SocketException catch (e) {
+      debugPrint('[SocialLogin] Google SocketException: $e');
+      _showErrorSnackBar("No internet connection. Please check your network.");
     } catch (e, stack) {
       debugPrint('[SocialLogin] Google error: $e\n$stack');
       _showErrorSnackBar("Google sign-in failed. Please try again.");
@@ -564,7 +567,22 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       final response = await apiService.firebaseLookup(firebaseToken);
       debugPrint('[FirebaseLogin] lookup status: ${response.statusCode}, body: ${response.body}');
 
-      final data = jsonDecode(response.body);
+      // Handle server errors before JSON parsing to avoid FormatException
+      if (response.statusCode >= 500) {
+        _showErrorSnackBar("Server error. Please try again later.");
+        if (mounted) setState(() => _isSocialLoading = false);
+        return;
+      }
+
+      Map<String, dynamic> data;
+      try {
+        data = jsonDecode(response.body);
+      } catch (_) {
+        debugPrint('[FirebaseLogin] Failed to parse response body');
+        _showErrorSnackBar("Server returned an unexpected response. Please try again.");
+        if (mounted) setState(() => _isSocialLoading = false);
+        return;
+      }
 
       if (response.statusCode == 202 && data['data']?['linked'] == true) {
         // Already linked — log in directly
@@ -575,12 +593,20 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         _firebaseFirstName = firstName ?? data['data']?['social_info']?['first_name'];
         _firebaseLastName = lastName ?? data['data']?['social_info']?['last_name'];
         _showPhoneCollectionDialog();
+      } else if (response.statusCode == 401) {
+        _showErrorSnackBar(data['message'] ?? "Authentication failed. Please try again.");
       } else {
-        _showErrorSnackBar(data['message'] ?? "Login failed.");
+        _showErrorSnackBar(data['message'] ?? "Login failed. Please try again.");
       }
+    } on SocketException catch (e) {
+      debugPrint('[FirebaseLogin] SocketException: $e');
+      _showErrorSnackBar("No internet connection. Please check your network.");
+    } on TimeoutException catch (e) {
+      debugPrint('[FirebaseLogin] Timeout: $e');
+      _showErrorSnackBar("Connection timed out. Please try again.");
     } catch (e, stack) {
       debugPrint('[FirebaseLogin] error: $e\n$stack');
-      _showErrorSnackBar("Network error. Please try again.");
+      _showErrorSnackBar("Something went wrong. Please try again.");
     }
     if (mounted) setState(() => _isSocialLoading = false);
   }
