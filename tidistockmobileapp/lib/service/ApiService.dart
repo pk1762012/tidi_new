@@ -976,6 +976,7 @@ class ApiService {
       key: 'stock_analysis:$symbol',
       fetcher: () => getStockAnalysis(symbol),
       onData: onData,
+      parseResponse: (r) => jsonDecode(r.body)['data'],
     );
   }
 

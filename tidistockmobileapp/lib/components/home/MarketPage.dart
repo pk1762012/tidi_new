@@ -223,7 +223,9 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
       await ApiService().getCachedFNOStockAnalysis(
         onData: (data, {required fromCache}) {
           if (!mounted) return;
-          stockData = data is List ? data : [];
+          setState(() {
+            stockData = data is List ? data : [];
+          });
         },
       );
     } catch (e) {
@@ -232,7 +234,9 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
         await ApiService().getCachedNifty50StockAnalysis(
           onData: (data, {required fromCache}) {
             if (!mounted) return;
-            stockData = data is List ? data : [];
+            setState(() {
+              stockData = data is List ? data : [];
+            });
           },
         );
       } catch (e2) {
