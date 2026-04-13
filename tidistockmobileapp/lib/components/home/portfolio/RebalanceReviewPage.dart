@@ -1094,11 +1094,29 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   void _scrollToCheckbox() {
     setState(() => _highlightCheckbox = true);
-    // Scroll to bottom where the checkbox lives
+    // Scroll precisely to the checkbox widget rather than maxScrollExtent.
+    // The ListView has `SizedBox(height: 80)` below the checkbox, so
+    // animating to `maxScrollExtent` overshoots the checkbox and lands at
+    // the blank space / bottom CTA — user saw nothing move (Bugs-Prod #5).
+    // `Scrollable.ensureVisible` with `alignment: 0.2` places the checkbox
+    // roughly 20% from the top of the viewport, well inside the user's
+    // field of view.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      final ctx = _checkboxKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 400),
+          curve: Curves.easeInOut,
+          alignment: 0.2,
+        );
+      } else if (_scrollController.hasClients) {
+        // Fallback: if the checkbox hasn't mounted yet, scroll toward the
+        // end minus the trailing spacer + bottom CTA padding.
+        final target = (_scrollController.position.maxScrollExtent - 160)
+            .clamp(0.0, _scrollController.position.maxScrollExtent);
         _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
+          target,
           duration: const Duration(milliseconds: 400),
           curve: Curves.easeInOut,
         );
