@@ -1907,6 +1907,19 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       Color(0xFF283593), Color(0xFF558B2F), Color(0xFFAD1457),
     ];
 
+    // fl_chart's PieChart crashes ("Unsupported operation: Infinity or
+    // NaN toInt") if any section value is non-finite — it eventually
+    // pipes the value through toInt() for angle calculations. Compute
+    // each pct defensively and drop non-finite entries entirely.
+    final pieStocks = _sortedStocks.where((s) => s.weight.isFinite && s.weight > 0).toList();
+    final pieTotalWeight = pieStocks.fold<double>(0.0, (a, s) => a + s.weight);
+    double pctFor(dynamic stock) {
+      if (pieTotalWeight <= 0) return 0.0;
+      final raw = (stock.weight as double) / pieTotalWeight * 100;
+      return raw.isFinite ? raw : 0.0;
+    }
+    if (pieStocks.isEmpty) return const SizedBox.shrink();
+
     return _section(
       "Portfolio Allocation",
       Column(
@@ -1915,9 +1928,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             height: 200,
             child: PieChart(
               PieChartData(
-                sections: List.generate(_sortedStocks.length, (index) {
-                  final stock = _sortedStocks[index];
-                  final pct = _totalWeight > 0 ? (stock.weight / _totalWeight * 100) : 0.0;
+                sections: List.generate(pieStocks.length, (index) {
+                  final stock = pieStocks[index];
+                  final pct = pctFor(stock);
                   return PieChartSectionData(
                     value: pct,
                     title: pct >= 5 ? '${pct.toStringAsFixed(0)}%' : '',
@@ -1935,9 +1948,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           Wrap(
             spacing: 12,
             runSpacing: 8,
-            children: List.generate(_sortedStocks.length, (index) {
-              final stock = _sortedStocks[index];
-              final pct = _totalWeight > 0 ? (stock.weight / _totalWeight * 100) : 0.0;
+            children: List.generate(pieStocks.length, (index) {
+              final stock = pieStocks[index];
+              final pct = pctFor(stock);
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
