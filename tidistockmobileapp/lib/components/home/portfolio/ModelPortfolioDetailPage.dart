@@ -1103,12 +1103,6 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final isPositive = returns >= 0;
     final fmt = NumberFormat('#,##,###');
 
-    final perf = portfolio.performanceData;
-    final cagrOk = perf?.cagr != null && perf!.cagr! >= -90 && !perf.cagr!.isNaN;
-    final sharpeOk = perf?.sharpeRatio != null && perf!.sharpeRatio!.abs() <= 6 && !perf.sharpeRatio!.isNaN;
-    final cagrStr = cagrOk ? (perf!.cagr! < 10 ? 'TBC' : '${perf.cagr!.toStringAsFixed(1)}%') : 'N/A';
-    final sharpeStr = sharpeOk ? perf!.sharpeRatio!.toStringAsFixed(2) : 'N/A';
-
     return SizedBox(
       height: 110,
       child: ListView(
@@ -1120,12 +1114,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           _statCard("Current", "\u20B9${fmt.format(_totalCurrent.round())}",
               Icons.trending_up, Colors.teal),
           const SizedBox(width: 10),
-          _statCard("Returns", "${isPositive ? '+' : ''}${returns.toStringAsFixed(1)}%",
+          _statCard("P&L", "${isPositive ? '+' : ''}${returns.toStringAsFixed(1)}%",
               Icons.show_chart, isPositive ? Colors.green : Colors.red),
-          const SizedBox(width: 10),
-          _statCard("CAGR", cagrStr, Icons.timeline, Colors.purple),
-          const SizedBox(width: 10),
-          _statCard("Sharpe", sharpeStr, Icons.analytics, Colors.orange),
         ],
       ),
     );
@@ -2417,15 +2407,49 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 ],
                 lineTouchData: LineTouchData(
                   touchTooltipData: LineTouchTooltipData(
+                    getTooltipColor: (_) => const Color(0xFF0D1B2A),
+                    tooltipBorderRadius: BorderRadius.circular(8),
+                    tooltipPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    tooltipBorder: BorderSide(color: Colors.white.withOpacity(0.15)),
                     getTooltipItems: (spots) => spots.map((spot) {
                       final isPortfolio = spot.barIndex == 0;
+                      // Portfolio + resampled index share the same x axis,
+                      // so show the date label only on the first tooltip line.
+                      final isFirst = spot == spots.first;
+                      String dateLabel = '';
+                      if (isFirst) {
+                        final dateIdx = spot.x.round().clamp(0, _performancePoints.length - 1);
+                        final rawDate = _performancePoints[dateIdx]['date']?.toString();
+                        if (rawDate != null && rawDate.isNotEmpty) {
+                          final parsed = DateTime.tryParse(rawDate);
+                          dateLabel = parsed != null
+                              ? DateFormat('d MMM yyyy').format(parsed)
+                              : rawDate;
+                        }
+                      }
+                      final label = isPortfolio ? 'Portfolio' : _selectedIndex;
+                      final lineColor = isPortfolio
+                          ? const Color(0xFF4FC3F7)
+                          : Colors.orange.shade300;
                       return LineTooltipItem(
-                        '${isPortfolio ? "Portfolio" : _selectedIndex}: ${spot.y.toStringAsFixed(1)}',
+                        '$label: ${spot.y.toStringAsFixed(1)}',
                         TextStyle(
-                          color: isPortfolio ? const Color(0xFF1565C0) : Colors.orange.shade400,
+                          color: lineColor,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
+                        children: dateLabel.isEmpty
+                            ? null
+                            : [
+                                TextSpan(
+                                  text: '\n$dateLabel',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.75),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                       );
                     }).toList(),
                   ),
