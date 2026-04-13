@@ -1259,33 +1259,41 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           final holdingsData = jsonDecode(holdingsResp.body);
           final holdingsList = _parseBrokerHoldings(holdingsData);
 
-          final removedSymbols = <String>[];
-          orders.removeWhere((order) {
-            if (order['transactionType'] != 'SELL') return false;
-            final sym = (order['symbol'] ?? '').toString();
-            final held = holdingsList[sym] ?? holdingsList[_normalizeSymbol(sym)] ?? 0;
-            if (held <= 0) {
-              removedSymbols.add(sym);
-              return true;
-            }
-            return false;
-          });
+          // CRITICAL: only filter if we got a non-empty holdings map.
+          // An empty map means the API returned an unexpected format —
+          // trust server-side validation instead of filtering out all sells.
+          if (holdingsList.isNotEmpty) {
+            final removedSymbols = <String>[];
+            orders.removeWhere((order) {
+              if (order['transactionType'] != 'SELL') return false;
+              final sym = (order['symbol'] ?? '').toString();
+              final held = holdingsList[sym] ?? holdingsList[_normalizeSymbol(sym)] ?? 0;
+              if (held <= 0) {
+                removedSymbols.add(sym);
+                return true;
+              }
+              return false;
+            });
 
-          if (removedSymbols.isNotEmpty && mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  "Removed ${removedSymbols.length} sell order(s) — not held in ${connectedBroker.broker}: "
-                  "${removedSymbols.join(', ')}",
+            if (removedSymbols.isNotEmpty && mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    "Removed ${removedSymbols.length} sell order(s) — not held in ${connectedBroker.broker}: "
+                    "${removedSymbols.join(', ')}",
+                  ),
+                  duration: const Duration(seconds: 5),
+                  backgroundColor: Colors.orange.shade700,
                 ),
-                duration: const Duration(seconds: 5),
-                backgroundColor: Colors.orange.shade700,
-              ),
-            );
+              );
+            }
+          } else {
+            debugPrint(
+                '[RebalanceReview] Holdings API returned 200 but empty/unparseable — '
+                'skipping client-side sell filter, trusting server validation.');
           }
         } else {
-          // BUG FIX: Non-200 from holdings API → log warning but don't block.
-          // The qty=0 guard above already filtered the worst cases.
+          // Non-200 from holdings API → log warning but don't block.
           debugPrint(
               '[RebalanceReview] Holdings API returned ${holdingsResp.statusCode} '
               'for ${connectedBroker.broker} — relying on qty=0 pre-filter only.');
@@ -1598,9 +1606,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     if (data is List) {
       list = data;
     } else if (data is Map) {
-      list = data['holdings'] ?? data['data'] ?? data['data']?['holdings'] ?? [];
-      if (list.isEmpty && data['data'] is List) {
-        list = data['data'];
+      // Try nested shapes in order of specificity:
+      //   1. { data: { holdings: [...] } }  ← real backend response
+      //   2. { data: [...] }
+      //   3. { holdings: [...] }
+      //   4. Fallback to empty
+      final d = data['data'];
+      if (d is Map && d['holdings'] is List) {
+        list = d['holdings'];
+      } else if (d is List) {
+        list = d;
+      } else if (data['holdings'] is List) {
+        list = data['holdings'];
       }
     }
 
