@@ -1,22 +1,55 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_stock.dart';
 import 'package:tidistockmobileapp/models/rebalance_entry.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/service/OrderExecutionService.dart';
+import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
+import 'BrokerSelectionPage.dart';
+import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
+import 'InvestmentModal.dart';
 
 class RebalanceReviewPage extends StatefulWidget {
   final ModelPortfolio portfolio;
   final String email;
 
+  /// When non-null, skip the preference modal and use this flag directly.
+  /// 0 = full rebalance, 1 = 2% threshold.
+  /// Passed from CurrentHoldingsPreviewPage (matching prod flow order).
+  final int? rebalanceFlag;
+
+  /// Symbols held by the user as confirmed in Step 2 (CurrentHoldingsPreviewPage).
+  /// When non-null and empty, all SELL orders are filtered out since user holds nothing.
+  /// Matches prod flow where handleCheckStatus validates holdings before rebalance.
+  final Set<String>? heldSymbols;
+
+  /// Broker connection with full credentials (passed from CurrentHoldingsPreviewPage).
+  /// When provided, skips redundant broker gate and prefetch in _initRebalance.
+  final BrokerConnection? brokerConnection;
+
+  /// When true, skip /rebalance/calculate and use [repairTrades] directly.
+  /// Matching web master's repair flow for CA-pending failed trades.
+  final bool repairMode;
+
+  /// Failed trades to retry (only used when [repairMode] is true).
+  final List<Map<String, dynamic>>? repairTrades;
+
   const RebalanceReviewPage({
     super.key,
     required this.portfolio,
     required this.email,
+    this.rebalanceFlag,
+    this.heldSymbols,
+    this.brokerConnection,
+    this.repairMode = false,
+    this.repairTrades,
   });
 
   @override
@@ -27,18 +60,73 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   List<_RebalanceAction> actions = [];
   bool loading = true;
   bool termsAccepted = false;
+  bool _highlightCheckbox = false;
+  final GlobalKey _checkboxKey = GlobalKey();
+  final ScrollController _scrollController = ScrollController();
   RebalanceHistoryEntry? latestRebalance;
   RebalanceHistoryEntry? previousRebalance;
+
+  // Execution status tracking
+  bool _alreadyExecuted = false;
+  bool _partiallyExecuted = false;
+  bool _serverCalculated = false; // true when actions came from POST /rebalance/calculate
+  String? _researchReportLink;
+
+  // Rebalance preference (matching alphab2b RebalanceCard.js showCheckboxModal)
+  int _rebalanceFlag = 0; // 0 = full rebalance, 1 = 2% threshold
+
+  // CA pending info from /rebalance/calculate response
+  List<Map<String, dynamic>> _caPendingInfo = [];
+
+  // Corporate action upcoming warnings
+  List<Map<String, dynamic>> _upcomingSplits = [];
+  List<Map<String, dynamic>> _upcomingDividends = [];
+
+  // Unique ID from server calculation (needed for execution)
+  String? _calculatedUniqueId;
+
+  // Connected broker (cached after initial check)
+  BrokerConnection? _connectedBroker;
+
+  // DummyBroker (non-broker) editable data — matching alphab2b UpdateRebalanceModal.js
+  bool _isDummyBrokerMode = false;
+  List<Map<String, dynamic>> _editableData = [];
+
+  // Funds check state
+  bool _fundsCheckFailed = false;
+
+  // Server error states (matching prod UpdateRebalanceModal.js error branches)
+  bool _subscriptionAmountNotSet = false;
+  bool _lowAllowedBalance = false;
+  double? _minInvestmentValue;
+  double? _portfolioCurrentValue; // current market value from server
+  double? _requiredMinimumAmount; // required subscription amount from server
+  String? _serverErrorMessage;
 
   @override
   void initState() {
     super.initState();
-    _computeRebalanceActions();
+    _initRebalance();
   }
 
-  Future<void> _computeRebalanceActions() async {
-    final history = widget.portfolio.rebalanceHistory;
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initRebalance() async {
+    var history = widget.portfolio.rebalanceHistory;
+
+    // Plans API may return rebalanceHistory without adviceEntries.
+    // Fetch full strategy data (which includes adviceEntries) if needed.
+    if (history.isEmpty || history.last.adviceEntries.isEmpty) {
+      debugPrint('[RebalanceReview] rebalanceHistory empty or no adviceEntries — fetching strategy details for "${widget.portfolio.modelName}"');
+      history = await _fetchEnrichedHistory() ?? history;
+    }
+
     if (history.isEmpty) {
+      debugPrint('[RebalanceReview] No rebalance history available after enrichment');
       setState(() => loading = false);
       return;
     }
@@ -46,119 +134,339 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     latestRebalance = history.last;
     previousRebalance = history.length > 1 ? history[history.length - 2] : null;
 
-    // Build map of previous holdings
-    final Map<String, PortfolioStock> previousStocks = {};
-    if (previousRebalance != null) {
-      for (final s in previousRebalance!.adviceEntries) {
-        previousStocks[s.symbol] = s;
-      }
-    }
+    // Check for research report link
+    _researchReportLink = latestRebalance!.researchReportLink;
 
-    // Also try to get user's actual current holdings
-    Map<String, double> currentHoldings = {};
-    try {
-      final response = await AqApiService.instance.getSubscriptionRawAmount(
-        email: widget.email,
-        modelName: widget.portfolio.modelName,
-      );
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final subData = data['data'];
-        if (subData != null) {
-          final userNetPf = subData['user_net_pf_model'] ?? [];
-          if (userNetPf is List && userNetPf.isNotEmpty) {
-            final latest = userNetPf.last;
-            List<dynamic> stockList = [];
-            if (latest is List) stockList = latest;
-            if (latest is Map) stockList = latest['stocks'] ?? latest['holdings'] ?? [];
-            for (final s in stockList) {
-              if (s is Map<String, dynamic>) {
-                final symbol = s['symbol'] ?? s['tradingSymbol'] ?? '';
-                final qty = (s['quantity'] ?? s['qty'] ?? 0).toDouble();
-                if (symbol.isNotEmpty) currentHoldings[symbol] = qty;
-              }
-            }
+    // ── Step 1: Use broker passed from previous screen, or fetch fresh ──
+    // Matching prod: broker is already resolved by this point (done in
+    // ModelPortfolioDetailPage._ensureBrokerConnected + CurrentHoldingsPreviewPage).
+    if (widget.brokerConnection != null) {
+      _connectedBroker = widget.brokerConnection;
+      debugPrint('[RebalanceReview] Using passed broker: ${_connectedBroker?.broker}');
+    } else {
+      // Fallback for deep links or direct navigation
+      await _prefetchBroker();
+      if (_connectedBroker == null && mounted) {
+        final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
+        if (!hasNoBrokerPref) {
+          final result = await BrokerSelectionPage.show(context, email: widget.email);
+          if (result != null && result.broker != 'DummyBroker') {
+            AqApiService.instance.invalidateUserCache();
+            await _prefetchBroker();
+            _connectedBroker ??= result;
           }
         }
       }
-    } catch (_) {}
-
-    // Compute actions
-    final List<_RebalanceAction> computed = [];
-    final allSymbols = <String>{};
-
-    // Add all symbols from latest rebalance
-    for (final s in latestRebalance!.adviceEntries) {
-      allSymbols.add(s.symbol);
-    }
-    // Add all symbols from previous (to detect removals)
-    allSymbols.addAll(previousStocks.keys);
-    allSymbols.addAll(currentHoldings.keys);
-
-    final latestMap = <String, PortfolioStock>{};
-    for (final s in latestRebalance!.adviceEntries) {
-      latestMap[s.symbol] = s;
     }
 
-    for (final symbol in allSymbols) {
-      final inLatest = latestMap.containsKey(symbol);
-      final inPrevious = previousStocks.containsKey(symbol) || currentHoldings.containsKey(symbol);
-      final currentQty = currentHoldings[symbol] ?? 0;
-
-      if (inLatest && !inPrevious) {
-        // New stock to BUY
-        computed.add(_RebalanceAction(
-          symbol: symbol,
-          exchange: latestMap[symbol]!.exchange ?? 'NSE',
-          type: _ActionType.buy,
-          newWeight: latestMap[symbol]!.weight,
-          oldWeight: 0,
-          currentQty: 0,
-          price: latestMap[symbol]!.price ?? 0,
+    // ── Repair mode: skip calculate, use failed trades directly ──
+    if (widget.repairMode && widget.repairTrades != null && widget.repairTrades!.isNotEmpty) {
+      debugPrint('[RebalanceReview] Repair mode: ${widget.repairTrades!.length} failed trades');
+      _rebalanceFlag = 0; // full rebalance for repair
+      _serverCalculated = true;
+      final repairActions = <_RebalanceAction>[];
+      for (final trade in widget.repairTrades!) {
+        final txType = (trade['transactionType']?.toString().toUpperCase() ?? 'BUY');
+        repairActions.add(_RebalanceAction(
+          symbol: trade['symbol']?.toString() ?? trade['tradingSymbol']?.toString() ?? '',
+          type: txType == 'SELL' ? _ActionType.sell : _ActionType.buy,
+          quantity: (trade['quantity'] is num) ? (trade['quantity'] as num).toInt() : int.tryParse(trade['quantity']?.toString() ?? '') ?? 0,
+          price: (trade['price'] is num) ? (trade['price'] as num).toDouble() : double.tryParse(trade['price']?.toString() ?? '') ?? 0,
+          exchange: trade['exchange']?.toString() ?? 'NSE',
         ));
-      } else if (!inLatest && inPrevious) {
-        // Stock removed — SELL
-        computed.add(_RebalanceAction(
-          symbol: symbol,
-          exchange: previousStocks[symbol]?.exchange ?? 'NSE',
-          type: _ActionType.sell,
-          newWeight: 0,
-          oldWeight: previousStocks[symbol]?.weight ?? 0,
-          currentQty: currentQty,
-          price: previousStocks[symbol]?.price ?? 0,
-        ));
-      } else if (inLatest && inPrevious) {
-        // Existing stock — check weight change
-        final newWeight = latestMap[symbol]!.weight;
-        final oldWeight = previousStocks[symbol]?.weight ?? 0;
-        final weightDiff = newWeight - oldWeight;
+      }
+      if (mounted) {
+        setState(() {
+          actions = repairActions;
+          loading = false;
+        });
+      }
+      return;
+    }
 
-        _ActionType type;
-        if (weightDiff > 0.01) {
-          type = _ActionType.buy;
-        } else if (weightDiff < -0.01) {
-          type = _ActionType.sell;
-        } else {
-          type = _ActionType.hold;
+    // ── Step 3: Check execution status FRESH from API ──
+    // Fetch fresh status instead of relying on stale in-memory data —
+    // the status may have been reset (e.g., after modify investment).
+    final currentBrokerName = _connectedBroker?.broker ?? 'DummyBroker';
+    try {
+      final freshStatuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
+        widget.email,
+        connectedBroker: currentBrokerName,
+      );
+      final freshStatus = freshStatuses[widget.portfolio.modelName];
+      if (freshStatus != null) {
+        if (freshStatus.cardState == RebalanceCardState.executed) {
+          _alreadyExecuted = true;
+        } else if (freshStatus.cardState == RebalanceCardState.partiallyExecuted) {
+          _partiallyExecuted = true;
         }
-
-        computed.add(_RebalanceAction(
-          symbol: symbol,
-          exchange: latestMap[symbol]!.exchange ?? 'NSE',
-          type: type,
-          newWeight: newWeight,
-          oldWeight: oldWeight,
-          currentQty: currentQty,
-          price: latestMap[symbol]!.price ?? 0,
-        ));
+        debugPrint('[RebalanceReview] Fresh status for ${widget.portfolio.modelName}: ${freshStatus.cardState} (broker=$currentBrokerName)');
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] Fresh status fetch failed, falling back to in-memory: $e');
+      // Fallback to in-memory data
+      final allExecs = latestRebalance!.subscriberExecutions
+          .where((e) => e.userEmail == widget.email)
+          .toList();
+      SubscriberExecution? relevantExec;
+      if (_connectedBroker != null && _connectedBroker!.broker != 'DummyBroker') {
+        relevantExec = allExecs.where((e) =>
+            e.userBroker?.toLowerCase() == _connectedBroker!.broker.toLowerCase()
+        ).firstOrNull;
+      } else {
+        relevantExec = allExecs.where((e) => e.userBroker == 'DummyBroker').firstOrNull
+            ?? allExecs.firstOrNull;
+      }
+      if (relevantExec != null) {
+        if (relevantExec.isExecuted) {
+          _alreadyExecuted = true;
+        } else if (relevantExec.status.toLowerCase() == 'partial') {
+          _partiallyExecuted = true;
+        }
       }
     }
 
-    // Sort: sells first, then buys, then holds
-    computed.sort((a, b) {
-      final order = {_ActionType.sell: 0, _ActionType.buy: 1, _ActionType.hold: 2};
-      return (order[a.type] ?? 3).compareTo(order[b.type] ?? 3);
-    });
+    // Use pre-selected preference if provided (from CurrentHoldingsPreviewPage flow),
+    // otherwise show the preference modal (matching prod RebalanceCard.js step order).
+    if (widget.rebalanceFlag != null) {
+      _rebalanceFlag = widget.rebalanceFlag!;
+    } else if (mounted && !_alreadyExecuted) {
+      await _showRebalancePreferenceModal();
+    }
+
+    // If already executed with the SAME broker context, skip calculate.
+    if (_alreadyExecuted) {
+      setState(() => loading = false);
+      return;
+    }
+
+    // ── Step 4: Calculate rebalance ──
+    // This also resets subscriberExecution to "toExecute" on the backend.
+    await _computeRebalanceActions(history);
+
+    // DummyBroker mode if no broker connected or DummyBroker is the broker
+    if ((_connectedBroker == null || _connectedBroker!.broker == 'DummyBroker') && actions.isNotEmpty) {
+      _isDummyBrokerMode = true;
+      _initEditableData();
+    }
+  }
+
+  /// Initialize editable data for DummyBroker mode
+  /// Matching prod UpdateRebalanceModal.js: editableQty = item.qty (line 210)
+  /// Uses server quantity directly — no defaulting to 1.
+  void _initEditableData() {
+    _editableData = actions.asMap().entries.map((entry) {
+      final action = entry.value;
+      return {
+        'index': entry.key,
+        'symbol': action.symbol,
+        'exchange': action.exchange,
+        'orderType': action.type == _ActionType.buy ? 'BUY' : 'SELL',
+        'editablePrice': action.price,
+        'editableQty': action.quantity,
+        'token': action.token ?? '',
+        'isCaPending': action.isCaPending,
+        'zerodhaTradeId': action.zerodhaTradeId ?? '',
+      };
+    }).toList();
+    if (mounted) setState(() {});
+  }
+
+  /// Pre-fetch the user's connected broker so we can pass credentials
+  /// to /rebalance/calculate. Matching prod: credentials come from
+  /// getUserDetails (api/user/getUser/{email}). Migration is handled
+  /// separately by ReviewBrokerRecordsSheet on broker connect.
+  Future<void> _prefetchBroker() async {
+    try {
+      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+      final currentBroker = (userDetails?['user_broker'] ?? '').toString();
+      final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+
+      if (currentBroker.isEmpty ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected') {
+        return;
+      }
+
+      _connectedBroker = BrokerConnection(
+        broker: currentBroker,
+        jwtToken: (userDetails?['jwtToken'] ?? '').toString(),
+        clientCode: (userDetails?['clientCode'] ?? '').toString(),
+        apiKey: (userDetails?['apiKey'] ?? '').toString(),
+        secretKey: (userDetails?['secretKey'] ?? '').toString(),
+        sid: (userDetails?['sid'] ?? '').toString(),
+        serverId: (userDetails?['serverId'] ?? '').toString(),
+        status: 'connected',
+      );
+      debugPrint('[RebalanceReview] _prefetchBroker: ${_connectedBroker!.broker}');
+    } catch (e) {
+      debugPrint('[RebalanceReview] _prefetchBroker error: $e');
+    }
+  }
+
+  /// Show preference modal: full rebalance vs 2% threshold
+  /// (matching alphab2b RebalanceCard.js showCheckboxModal)
+  Future<void> _showRebalancePreferenceModal() async {
+    final result = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36, height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Text("Rebalance Preference",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Text("Choose how to handle small weight changes",
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+            const SizedBox(height: 20),
+            _preferenceOption(
+              title: "Full Rebalance",
+              subtitle: "Execute all weight changes regardless of size",
+              icon: Icons.sync,
+              color: Colors.blue,
+              value: 0,
+              onTap: () => Navigator.pop(ctx, 0),
+            ),
+            const SizedBox(height: 12),
+            _preferenceOption(
+              title: "Ignore Small Changes (2%)",
+              subtitle: "Skip trades where weight change is less than 2%",
+              icon: Icons.filter_alt_outlined,
+              color: Colors.orange,
+              value: 1,
+              onTap: () => Navigator.pop(ctx, 1),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null) {
+      _rebalanceFlag = result;
+    }
+  }
+
+  Widget _preferenceOption({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required int value,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withOpacity(0.2)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios, size: 16, color: color.withOpacity(0.5)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _computeRebalanceActions(List<RebalanceHistoryEntry> history) async {
+    // ── SERVER-SIDE CALCULATION (rgx_app approach) ──
+    final serverActions = await _tryServerSideCalculation();
+    if (serverActions != null) {
+      if (serverActions.isEmpty) {
+        // 0 trades = portfolio already aligned. Matching prod
+        // UpdateRebalanceModal.js markAsExecuted(): auto-mark as executed
+        // so the card greys out with "Already Aligned".
+        debugPrint('[RebalanceReview] Server returned 0 actions — portfolio already aligned');
+        await _markAsAlreadyAligned();
+        setState(() {
+          actions = [];
+          loading = false;
+          _alreadyExecuted = true;
+        });
+        return;
+      }
+
+      debugPrint('[RebalanceReview] Using server-side calculation: ${serverActions.length} actions');
+      _serverCalculated = true;
+
+      // ── Fill missing prices via REST LTP fallback ──
+      // Matching prod UpdateRebalanceModal.js: when server returns price=0,
+      // fetch live LTP from market-data/ltp endpoint.
+      await _fillMissingPrices(serverActions);
+
+      // Check for upcoming corporate actions (matching alphab2b)
+      await _checkUpcomingCorporateActions(serverActions);
+
+      // Filter sell actions for stocks user doesn't hold (matching prod flow
+      // where handleCheckStatus validates holdings before rebalance/calculate)
+      _filterSellsAgainstHoldings(serverActions);
+
+      setState(() {
+        actions = serverActions;
+        loading = false;
+      });
+      return;
+    }
+
+    // ── Server returned a specific error — don't fall back to client-side ──
+    // Override _alreadyExecuted so the error UI takes priority (matching prod:
+    // RebalanceCard.js intercepts subscription amount error before showing any
+    // execution state).
+    if (_subscriptionAmountNotSet || _lowAllowedBalance) {
+      setState(() {
+        actions = [];
+        loading = false;
+        _alreadyExecuted = false;
+      });
+      return;
+    }
+
+    // ── CLIENT-SIDE FALLBACK ──
+    debugPrint('[RebalanceReview] Server-side calculation unavailable, using client-side fallback');
+    final computed = _computeClientSideActions(history);
+
+    // Filter sell actions for stocks user doesn't hold
+    _filterSellsAgainstHoldings(computed);
 
     setState(() {
       actions = computed;
@@ -166,32 +474,939 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     });
   }
 
-  void _executeRebalance() {
-    if (!termsAccepted) return;
+  /// Check for upcoming corporate actions (splits, dividends) for trade symbols.
+  /// Matching alphab2b UpdateRebalanceModal.js corporate action check.
+  Future<void> _checkUpcomingCorporateActions(List<_RebalanceAction> actionList) async {
+    try {
+      final symbols = actionList.map((a) => a.symbol).toList();
+      if (symbols.isEmpty) return;
 
-    // Generate orders: sells first, then buys
+      final resp = await AqApiService.instance.getUpcomingCorporateActions(symbols: symbols);
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        if (data['status'] == 0 && data['data'] != null) {
+          final splits = data['data']['splits'];
+          final dividends = data['data']['dividends'];
+          if (splits is List && splits.isNotEmpty) {
+            _upcomingSplits = splits.map((s) => Map<String, dynamic>.from(s)).toList();
+          }
+          if (dividends is List && dividends.isNotEmpty) {
+            _upcomingDividends = dividends.map((d) => Map<String, dynamic>.from(d)).toList();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] corporate action check error: $e');
+    }
+  }
+
+  /// Fill missing prices (price == 0) via REST LTP fallback.
+  /// Matching prod UpdateRebalanceModal.js: when /rebalance/calculate returns
+  /// price=0 for a stock, fetch live LTP from market-data/ltp endpoint.
+  Future<void> _fillMissingPrices(List<_RebalanceAction> actionList) async {
+    final zeroPriceActions = actionList.where((a) => a.price <= 0).toList();
+    if (zeroPriceActions.isEmpty) return;
+
+    debugPrint('[RebalanceReview] ${zeroPriceActions.length} actions have price=0, fetching LTP fallback');
+
+    try {
+      final orders = zeroPriceActions.map((a) => {
+        'symbol': a.symbol,
+        'exchange': a.exchange,
+      }).toList();
+
+      final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
+
+      int filled = 0;
+      for (final action in actionList) {
+        if (action.price <= 0) {
+          // Try exact match, then without -EQ suffix
+          final ltp = ltpMap[action.symbol] ??
+              ltpMap[action.symbol.replaceAll(RegExp(r'-EQ$'), '')];
+          if (ltp != null && ltp > 0) {
+            action.price = ltp;
+            filled++;
+          }
+        }
+      }
+      debugPrint('[RebalanceReview] Filled $filled/${ zeroPriceActions.length} missing prices via LTP fallback');
+
+      // Also update editable data for DummyBroker mode
+      if (_isDummyBrokerMode && _editableData.isNotEmpty) {
+        for (final ed in _editableData) {
+          if ((ed['editablePrice'] as num?)?.toDouble() == 0) {
+            final sym = ed['symbol']?.toString() ?? '';
+            final ltp = ltpMap[sym] ??
+                ltpMap[sym.replaceAll(RegExp(r'-EQ$'), '')];
+            if (ltp != null && ltp > 0) {
+              ed['editablePrice'] = ltp;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] _fillMissingPrices error: $e');
+    }
+  }
+
+  /// Matching prod UpdateRebalanceModal.js markAsExecuted():
+  /// When rebalance/calculate returns 0 trades (portfolio already aligned),
+  /// auto-mark as executed so the card greys out.
+  ///
+  /// 3-step flow (matching web):
+  /// 1. POST /rebalance/process-trade with empty trades
+  /// 2. PUT /rebalance/update/subscriber-execution as "executed"
+  /// 3. POST /rebalance/add-user/status-check-queue (real brokers only)
+  Future<void> _markAsAlreadyAligned() async {
+    // Always use DummyBroker — matching prod UpdateRebalanceModal.js markAsExecuted()
+    // (lines 242, 261). The web always writes the "already aligned" record to
+    // DummyBroker regardless of connected broker. The 3-tier execution matcher
+    // falls back to DummyBroker record when no broker-specific record is found.
+    const broker = 'DummyBroker';
+    final advisor = widget.portfolio.advisor.isNotEmpty
+        ? widget.portfolio.advisor
+        : AqApiService.instance.advisorName;
+
+    final modelId = (widget.portfolio.rebalanceHistory.isNotEmpty
+        ? widget.portfolio.rebalanceHistory.last.modelId
+        : null)
+        ?? widget.portfolio.strategyId
+        ?? widget.portfolio.id;
+
+    try {
+      // Step 1: Process-trade with empty trades (matching web markAsExecuted)
+      await AqApiService.instance.processTrade(
+        email: widget.email,
+        broker: broker,
+        modelName: widget.portfolio.modelName,
+        modelId: modelId,
+        advisor: advisor,
+        uniqueId: _calculatedUniqueId ?? '',
+        trades: [],
+      );
+
+      // Step 2: Mark subscriber execution as "executed"
+      await AqApiService.instance.updateSubscriberExecution(
+        email: widget.email,
+        modelName: widget.portfolio.modelName,
+        advisor: advisor,
+        broker: broker,
+        executionStatus: 'executed',
+      );
+
+      // Step 3: Skip status-check-queue — DummyBroker has no real orders
+      // to check and the queue's background poller could reset status back
+      // to toExecute (matching prod: markAsExecuted skips queue).
+
+      debugPrint('[RebalanceReview] markAsAlreadyAligned: 2-step flow complete (broker=$broker)');
+
+      // Matching prod UpdateRebalanceModal.js: delayed refreshes at 1.5s, 4s, 8s
+      // to allow cross-server DB sync before the user navigates back.
+      // Invalidate cache so the next status fetch gets fresh data.
+      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
+      _scheduleDelayedStatusRefresh();
+    } catch (e) {
+      debugPrint('[RebalanceReview] markAsAlreadyAligned error: $e');
+    }
+  }
+
+  /// Schedule delayed status refreshes matching web's setTimeout pattern
+  /// (1.5s, 4s, 8s) to warm the cache for when the user navigates back.
+  void _scheduleDelayedStatusRefresh() {
+    for (final delay in [1500, 4000, 8000]) {
+      Future.delayed(Duration(milliseconds: delay), () {
+        if (!mounted) return;
+        CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
+        RebalanceStatusService.fetchAllRebalanceStatuses(
+          widget.email,
+          connectedBroker: _connectedBroker?.broker,
+        ).then((_) {
+          debugPrint('[RebalanceReview] delayed refresh ($delay ms) complete');
+        }).catchError((e) {
+          debugPrint('[RebalanceReview] delayed refresh ($delay ms) error: $e');
+        });
+      });
+    }
+  }
+
+  /// Uses heldSymbols from Step 2 (CurrentHoldingsPreviewPage) which already
+  /// did the prod handleCheckStatus min(modelQty, brokerQty) cross-reference.
+  /// If heldSymbols is empty → user has no holdings → remove all SELL actions.
+  void _filterSellsAgainstHoldings(List<_RebalanceAction> actionList) {
+    if (widget.heldSymbols == null) return; // no Step 2 data, skip filter
+
+    final held = widget.heldSymbols!;
+    final removedSymbols = <String>[];
+
+    actionList.removeWhere((action) {
+      if (action.type != _ActionType.sell) return false;
+      final sym = action.symbol.toUpperCase();
+      if (!held.contains(sym)) {
+        removedSymbols.add(action.symbol);
+        return true;
+      }
+      return false;
+    });
+
+    if (removedSymbols.isNotEmpty) {
+      debugPrint(
+          '[RebalanceReview] Filtered ${removedSymbols.length} sell action(s) — '
+          'not in Step 2 holdings: ${removedSymbols.join(', ')}');
+    }
+  }
+
+  /// Call POST /rebalance/calculate (server-side, like rgx_app).
+  /// Returns BUY/SELL actions with exact quantities, or null on failure.
+  /// Passes broker credentials so CCXT can fetch live holdings.
+  Future<List<_RebalanceAction>?> _tryServerSideCalculation() async {
+    try {
+      String? modelId;
+      if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+        modelId = widget.portfolio.rebalanceHistory.last.modelId;
+      }
+      modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+
+      final broker = _connectedBroker;
+      final userBroker = broker?.broker ?? 'DummyBroker';
+      final userFund = '0';
+
+      final advisor = widget.portfolio.advisor.isNotEmpty
+          ? widget.portfolio.advisor
+          : AqApiService.instance.advisorName;
+
+      debugPrint('[RebalanceReview] Calling rebalanceCalculate: model=${widget.portfolio.modelName}, modelId=$modelId, broker=$userBroker, advisor=$advisor, flag=$_rebalanceFlag');
+
+      // Angel One rate limiting delay (matching web RebalanceCard.js).
+      // Angel One has strict rate limits (~1 req/sec); the rebalance/calculate
+      // API internally makes another API call (holdings), so we need a gap.
+      if (userBroker.toLowerCase().contains('angel')) {
+        await Future.delayed(const Duration(milliseconds: 1200));
+      }
+
+      final resp = await AqApiService.instance.rebalanceCalculate(
+        userEmail: widget.email,
+        modelName: widget.portfolio.modelName,
+        advisor: advisor,
+        modelId: modelId,
+        userBroker: userBroker,
+        userFund: userFund,
+        flag: _rebalanceFlag,
+        brokerCredentials: broker,
+      );
+
+      debugPrint('[RebalanceReview] rebalanceCalculate status=${resp.statusCode}');
+      debugPrint('[RebalanceReview] rebalanceCalculate body=${resp.body.length > 500 ? resp.body.substring(0, 500) : resp.body}');
+
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final data = jsonDecode(resp.body);
+
+        // ── Error states from server (matching prod UpdateRebalanceModal.js) ──
+        final serverStatus = data['status'];
+        final serverMessage = (data['message'] ?? '').toString();
+
+        // Server may return empty buy/sell with a message explaining why.
+        // status:1 with auth errors means broker credentials are invalid — do NOT
+        // treat as "already aligned". Matching prod: error states prevent execution.
+        if (serverMessage.isNotEmpty) {
+          // Broker auth error (invalid token, expired session, etc.)
+          // Do NOT treat empty buy/sell as "aligned" — this is a credential issue.
+          final msgLower = serverMessage.toLowerCase();
+          if (msgLower.contains('invalid') && (msgLower.contains('api_key') ||
+              msgLower.contains('access_token') || msgLower.contains('token')) ||
+              msgLower.contains('session expired') ||
+              msgLower.contains('unauthorized') ||
+              msgLower.contains('authentication')) {
+            _serverErrorMessage = 'Broker session expired. Please reconnect your broker and try again.';
+            debugPrint('[RebalanceReview] Broker auth error: $serverMessage');
+            return null;
+          }
+
+          // "Subscription Amount Not Set" — amount cleared or never set
+          if (msgLower.contains('subscription amount')) {
+            _subscriptionAmountNotSet = true;
+            _serverErrorMessage = serverMessage;
+            final minVal = data['minInvestmentValue'];
+            if (minVal != null && minVal is num && minVal > 0) {
+              _minInvestmentValue = minVal.toDouble();
+            }
+            debugPrint('[RebalanceReview] Server error: subscription amount not set');
+            return null;
+          }
+
+          // "Low Allowed Balance" — only block if subscription amount is genuinely
+          // not set. If server says "less than required minimum" it means market
+          // value dropped below subscription amount — this is NOT a user error,
+          // just let it fall through to "already aligned" (0 trades).
+          // Only match genuine "low allowed balance" where user needs to act.
+          if (serverMessage.toLowerCase().contains('low allowed balance')) {
+            _lowAllowedBalance = true;
+            _serverErrorMessage = serverMessage;
+            final minVal = data['minInvestmentValue'];
+            if (minVal != null && minVal is num && minVal > 0) {
+              _minInvestmentValue = minVal.toDouble();
+            }
+            debugPrint('[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)');
+            return null;
+          }
+          // "less than required minimum" = portfolio value is below subscription
+          // amount. Matching prod: this is a WARNING, not a blocker. The backend
+          // still calculates buy/sell trades with available amount. Parse the
+          // shortfall info for display but do NOT block — let trades proceed.
+          if (msgLower.contains('less than required minimum')) {
+            final totalVal = data['totalValue'];
+            if (totalVal != null && totalVal is num) {
+              _portfolioCurrentValue = totalVal.toDouble();
+            }
+            final reqMatch = RegExp(r'required minimum amount \((\d+\.?\d*)\)').firstMatch(serverMessage);
+            if (reqMatch != null) {
+              _requiredMinimumAmount = double.tryParse(reqMatch.group(1)!);
+            }
+            debugPrint('[RebalanceReview] Portfolio value below subscription — WARNING only (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)');
+
+            // Check if backend still returned trades despite the warning
+            final buyList = data['buy'];
+            final sellList = data['sell'];
+            final hasTrades = (buyList is List && buyList.isNotEmpty) ||
+                (sellList is List && sellList.isNotEmpty);
+            if (hasTrades) {
+              // Trades available — show warning card but proceed with trades
+              _lowAllowedBalance = true;
+              debugPrint('[RebalanceReview] Backend returned trades despite shortfall — proceeding');
+              // Don't return null — fall through to normal trade parsing below
+            } else {
+              // No trades and shortfall — show the blocking card
+              _lowAllowedBalance = true;
+              _serverErrorMessage = serverMessage;
+              debugPrint('[RebalanceReview] No trades + shortfall — blocking');
+              return null;
+            }
+          }
+
+          // ── Generic status=1 catch-all (matching prod isRebalanceErrorResponse) ──
+          // Any unmatched status:1 with a message is an error — do NOT fall through
+          // to empty buy/sell which would be treated as "already aligned".
+          else if (serverStatus == 1) {
+            _serverErrorMessage = serverMessage;
+            debugPrint('[RebalanceReview] Server status=1 error (unmatched): $serverMessage');
+            return null;
+          }
+        } else if (serverStatus == 1) {
+          // status=1 with empty message — generic server error
+          _serverErrorMessage = 'Rebalance calculation failed. Please try again.';
+          debugPrint('[RebalanceReview] Server status=1 error (no message)');
+          return null;
+        }
+
+        // Extract CA pending info (matching alphab2b)
+        final caPending = data['caPendingInfo'];
+        if (caPending is List && caPending.isNotEmpty) {
+          _caPendingInfo = caPending.map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+
+        // Extract unique_id for execution
+        _calculatedUniqueId = data['uniqueId']?.toString();
+
+        final result = _parseServerActions(data);
+        if (result.isNotEmpty) return result;
+
+        // Server returned 0 buy/sell = portfolio already aligned.
+        // Return empty list (not null) so _computeRebalanceActions can
+        // detect "already aligned" and auto-mark as executed.
+        debugPrint('[RebalanceReview] Server returned 0 actions — portfolio aligned');
+        return [];
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] rebalanceCalculate error: $e');
+    }
+    return null;
+  }
+
+  /// Re-call server-side calculation with the actual connected broker.
+  /// Called at execution time when the initial DummyBroker call failed.
+  Future<List<_RebalanceAction>?> _tryServerSideCalculationWithBroker(
+      BrokerConnection broker) async {
+    try {
+      String? modelId;
+      if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+        modelId = widget.portfolio.rebalanceHistory.last.modelId;
+      }
+      modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+
+      final advisor = widget.portfolio.advisor.isNotEmpty
+          ? widget.portfolio.advisor
+          : AqApiService.instance.advisorName;
+
+      debugPrint('[RebalanceReview] Re-calling rebalanceCalculate with real broker=${broker.broker}');
+
+      // Angel One rate limiting delay (matching web RebalanceCard.js)
+      if (broker.broker.toLowerCase().contains('angel')) {
+        await Future.delayed(const Duration(milliseconds: 1200));
+      }
+
+      final resp = await AqApiService.instance.rebalanceCalculate(
+        userEmail: widget.email,
+        modelName: widget.portfolio.modelName,
+        advisor: advisor,
+        modelId: modelId,
+        userBroker: broker.broker,
+        userFund: '0',
+        flag: _rebalanceFlag,
+        brokerCredentials: broker,
+      );
+
+      debugPrint('[RebalanceReview] rebalanceCalculate (retry) status=${resp.statusCode}');
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final data = jsonDecode(resp.body);
+        final result = _parseServerActions(data);
+        if (result.isNotEmpty) return result;
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] rebalanceCalculate (retry) error: $e');
+    }
+    return null;
+  }
+
+  /// Parse server response from POST /rebalance/calculate.
+  /// Handles two formats returned by the CCXT server:
+  ///   Array format: { buy: [{symbol, quantity, exchange, price}], sell: [...] }
+  ///   Object format: { buy: {"SYMBOL": qty}, sell: {"SYMBOL": qty} }
+  /// Filters out CASH-EQ (not a real tradeable stock, per rgx_app).
+  List<_RebalanceAction> _parseServerActions(Map<String, dynamic> data) {
+    final List<_RebalanceAction> result = [];
+    final rawBuy = data['buy'];
+    final rawSell = data['sell'];
+
+    void addActions(dynamic raw, _ActionType type) {
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is! Map) continue;
+          final symbol = (item['symbol'] ?? '').toString();
+          if (symbol.isEmpty || symbol.contains('CASH-EQ')) continue;
+          result.add(_RebalanceAction(
+            symbol: symbol,
+            exchange: (item['exchange'] ?? (symbol.endsWith('-EQ') ? 'NSE' : 'BSE')).toString(),
+            type: type,
+            quantity: _toInt(item['quantity']) ?? 0,
+            price: _toDouble(item['price']) ?? 0,
+            token: item['token']?.toString(),
+            isCaPending: item['isCaPending'] == true,
+            zerodhaTradeId: item['zerodhaTradeId']?.toString(),
+          ));
+        }
+      } else if (raw is Map) {
+        for (final entry in raw.entries) {
+          final symbol = entry.key.toString();
+          if (symbol.isEmpty || symbol.contains('CASH-EQ')) continue;
+          final qty = _toInt(entry.value) ?? 0;
+          result.add(_RebalanceAction(
+            symbol: symbol,
+            exchange: symbol.endsWith('-EQ') ? 'NSE' : 'BSE',
+            type: type,
+            quantity: qty,
+            price: 0,
+          ));
+        }
+      }
+    }
+
+    addActions(rawSell, _ActionType.sell);
+    addActions(rawBuy, _ActionType.buy);
+
+    debugPrint('[RebalanceReview] Parsed server actions: ${result.length} (sell=${result.where((a) => a.type == _ActionType.sell).length}, buy=${result.where((a) => a.type == _ActionType.buy).length})');
+    return result;
+  }
+
+  /// Client-side fallback when server calculation is unavailable.
+  /// Unlike the old logic, this does NOT produce HOLD actions (matching rgx_app).
+  /// For new subscribers (never executed), all stocks are BUY.
+  List<_RebalanceAction> _computeClientSideActions(List<RebalanceHistoryEntry> history) {
+    final latest = history.last;
+    final previous = history.length > 1 ? history[history.length - 2] : null;
+
+    // Check if user has ever executed a rebalance for this portfolio
+    final execForUser = latest.getExecutionForUser(widget.email);
+    final neverExecuted = execForUser == null ||
+        execForUser.status.toLowerCase() == 'toexecute' ||
+        execForUser.status.toLowerCase() == 'pending';
+
+    final Map<String, PortfolioStock> previousStocks = {};
+    if (previous != null) {
+      for (final s in previous.adviceEntries) {
+        previousStocks[s.symbol] = s;
+      }
+    }
+
+    final latestMap = <String, PortfolioStock>{};
+    for (final s in latest.adviceEntries) {
+      latestMap[s.symbol] = s;
+    }
+
+    final allSymbols = <String>{
+      ...latestMap.keys,
+      ...previousStocks.keys,
+    };
+
+    final List<_RebalanceAction> computed = [];
+
+    for (final symbol in allSymbols) {
+      // Filter out CASH-EQ — not a real tradeable stock (same as rgx_app)
+      if (symbol.contains('CASH-EQ')) continue;
+
+      final inLatest = latestMap.containsKey(symbol);
+      final inPrevious = previousStocks.containsKey(symbol);
+
+      if (inLatest && !inPrevious) {
+        // New stock → BUY (skip if already held from partial execution)
+        final alreadyHeld = widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
+        if (!alreadyHeld) {
+          computed.add(_RebalanceAction(
+            symbol: symbol,
+            exchange: latestMap[symbol]!.exchange ?? 'NSE',
+            type: _ActionType.buy,
+            quantity: 0,
+            price: latestMap[symbol]!.price ?? 0,
+          ));
+        }
+      } else if (!inLatest && inPrevious) {
+        // Removed stock → SELL
+        computed.add(_RebalanceAction(
+          symbol: symbol,
+          exchange: previousStocks[symbol]?.exchange ?? 'NSE',
+          type: _ActionType.sell,
+          quantity: 0,
+          price: previousStocks[symbol]?.price ?? 0,
+        ));
+      } else if (inLatest && inPrevious) {
+        final newWeight = latestMap[symbol]!.weight;
+        final oldWeight = previousStocks[symbol]?.weight ?? 0;
+        final weightDiff = newWeight - oldWeight;
+
+        if (neverExecuted && newWeight > 0) {
+          // User never executed → they need to BUY everything in the portfolio
+          // BUT skip stocks they already hold from a partial previous execution
+          final alreadyHeld = widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
+          if (!alreadyHeld) {
+            computed.add(_RebalanceAction(
+              symbol: symbol,
+              exchange: latestMap[symbol]!.exchange ?? 'NSE',
+              type: _ActionType.buy,
+              quantity: 0,
+              price: latestMap[symbol]!.price ?? 0,
+            ));
+          }
+        } else if (weightDiff > 0.01) {
+          computed.add(_RebalanceAction(
+            symbol: symbol,
+            exchange: latestMap[symbol]!.exchange ?? 'NSE',
+            type: _ActionType.buy,
+            quantity: 0,
+            price: latestMap[symbol]!.price ?? 0,
+          ));
+        } else if (weightDiff < -0.01) {
+          computed.add(_RebalanceAction(
+            symbol: symbol,
+            exchange: latestMap[symbol]!.exchange ?? 'NSE',
+            type: _ActionType.sell,
+            quantity: 0,
+            price: latestMap[symbol]!.price ?? 0,
+          ));
+        }
+        // No HOLD — stocks with unchanged weight and already executed are
+        // simply not shown, matching rgx_app behavior.
+      }
+    }
+
+    // Sort: sells first, then buys
+    computed.sort((a, b) {
+      final order = {_ActionType.sell: 0, _ActionType.buy: 1};
+      return (order[a.type] ?? 2).compareTo(order[b.type] ?? 2);
+    });
+
+    return computed;
+  }
+
+  static double? _toDouble(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value);
+    return null;
+  }
+
+  static int? _toInt(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+
+  /// Fetch full rebalance history with adviceEntries from the strategy
+  /// details endpoint or subscribed-strategies endpoint.
+  Future<List<RebalanceHistoryEntry>?> _fetchEnrichedHistory() async {
+    // 1. Try strategy details endpoint (has full rebalanceHistory)
+    try {
+      CacheService.instance.invalidate('aq/model-portfolio/strategy:${widget.portfolio.modelName}');
+      final resp = await AqApiService.instance.getStrategyDetails(widget.portfolio.modelName);
+      debugPrint('[RebalanceReview] getStrategyDetails status=${resp.statusCode}');
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final raw = data is Map<String, dynamic> ? data : <String, dynamic>{};
+        final strategyPortfolio = ModelPortfolio.fromJson(raw);
+        if (strategyPortfolio.rebalanceHistory.isNotEmpty &&
+            strategyPortfolio.rebalanceHistory.last.adviceEntries.isNotEmpty) {
+          debugPrint('[RebalanceReview] Got ${strategyPortfolio.rebalanceHistory.length} entries from strategy details, latest has ${strategyPortfolio.rebalanceHistory.last.adviceEntries.length} advice entries');
+          return strategyPortfolio.rebalanceHistory;
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] getStrategyDetails error: $e');
+    }
+
+    // 2. Fallback: try subscribed-strategies endpoint
+    try {
+      CacheService.instance.invalidate('aq/model-portfolio/subscribed:${widget.email}');
+      final resp = await AqApiService.instance.getSubscribedStrategies(widget.email);
+      debugPrint('[RebalanceReview] getSubscribedStrategies status=${resp.statusCode}');
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final List<dynamic> list = data is List
+            ? data
+            : (data is Map
+                ? (data['subscribedPortfolios'] ?? data['data'] ?? data['strategies'] ?? [])
+                : []);
+        for (final item in list) {
+          if (item is! Map) continue;
+          final portfolio = ModelPortfolio.fromJson(Map<String, dynamic>.from(item));
+          if (portfolio.modelName == widget.portfolio.modelName &&
+              portfolio.rebalanceHistory.isNotEmpty &&
+              portfolio.rebalanceHistory.last.adviceEntries.isNotEmpty) {
+            debugPrint('[RebalanceReview] Got ${portfolio.rebalanceHistory.length} entries from subscribed-strategies, latest has ${portfolio.rebalanceHistory.last.adviceEntries.length} advice entries');
+            return portfolio.rebalanceHistory;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] getSubscribedStrategies error: $e');
+    }
+
+    debugPrint('[RebalanceReview] Could not fetch enriched rebalance history');
+    return null;
+  }
+
+  void _scrollToCheckbox() {
+    setState(() => _highlightCheckbox = true);
+    // Scroll to bottom where the checkbox lives
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 400),
+          curve: Curves.easeInOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _executeRebalance() async {
+    if (!termsAccepted || _alreadyExecuted) return;
+
+    // --- DummyBroker mode: skip broker check, go directly to confirmation ---
+    if (_isDummyBrokerMode) {
+      await _executeDummyBrokerOrders();
+      return;
+    }
+
+    // --- Broker pre-check ---
+    final connectedBroker = await _checkBrokerConnection();
+    if (connectedBroker == null || !mounted) return;
+
+    // --- Funds check (matching alphab2b RebalanceCard.js fetchFunds) ---
+    try {
+      final fundsResp = await AqApiService.instance.fetchFunds(
+        broker: connectedBroker.broker,
+        email: widget.email,
+        clientCode: connectedBroker.clientCode,
+        apiKey: connectedBroker.apiKey,
+        jwtToken: connectedBroker.jwtToken,
+        secretKey: connectedBroker.secretKey,
+        sid: connectedBroker.sid,
+        serverId: connectedBroker.serverId,
+      );
+      if (fundsResp.statusCode == 200) {
+        final fundsData = jsonDecode(fundsResp.body);
+        final fundsStatus = fundsData['status'];
+        // status 1 or 2 means token expired (matching alphab2b)
+        if (fundsStatus == 1 || fundsStatus == 2) {
+          if (mounted) {
+            _fundsCheckFailed = true;
+            await _showTokenExpiredDialog(connectedBroker.broker);
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] fetchFunds error: $e');
+      // Don't block execution if funds check fails
+    }
+
+    if (!mounted) return;
+
+    // --- Validate broker match ---
+    if (latestRebalance != null) {
+      final execForUser = latestRebalance!.getExecutionForUser(widget.email);
+      if (execForUser != null) {
+        final execBroker = execForUser.userBroker ?? '';
+        if (execBroker.isNotEmpty &&
+            execBroker != 'DummyBroker' &&
+            execBroker.toLowerCase() != connectedBroker.broker.toLowerCase()) {
+          final proceed = await _showBrokerMismatchDialog(execBroker, connectedBroker.broker);
+          if (proceed != true || !mounted) return;
+        }
+      }
+    }
+
+    // ── Re-compute with real broker (rgx_app calls /rebalance/calculate at
+    //    execute time with the actual broker, not DummyBroker) ──
+    List<_RebalanceAction> execActions = actions;
+    if (!_serverCalculated) {
+      // Initial page load failed to get server data — retry now with real broker.
+      final freshActions = await _tryServerSideCalculationWithBroker(connectedBroker);
+      if (freshActions != null && freshActions.isNotEmpty) {
+        execActions = freshActions;
+        _serverCalculated = true;
+        if (mounted) setState(() => actions = freshActions);
+      }
+    }
+
+    // Generate orders from actions.
+    // Matching prod: quantities come from /rebalance/calculate (NET = target - current).
+    // Frontend uses them as-is — no defaulting to 1.
     final orders = <Map<String, dynamic>>[];
 
-    for (final action in actions) {
-      if (action.type == _ActionType.hold) continue;
+    for (final action in execActions) {
+      final qty = action.quantity;
+      if (qty <= 0) continue;
 
       orders.add({
         'symbol': action.symbol,
         'exchange': action.exchange,
         'transactionType': action.type == _ActionType.buy ? 'BUY' : 'SELL',
-        'quantity': action.currentQty > 0 ? action.currentQty.toInt() : 1,
+        'quantity': qty,
         'orderType': 'MARKET',
         'productType': 'CNC',
         'price': action.price,
+        if (action.token != null) 'token': action.token,
+        if (action.isCaPending) 'isCaPending': true,
+        if (action.zerodhaTradeId != null) 'zerodhaTradeId': action.zerodhaTradeId,
       });
     }
 
     if (orders.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("No trades required for this rebalance.")),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(!_serverCalculated
+                ? 'Could not calculate quantities. Please try again during market hours.'
+                : 'No trades required for this rebalance.'),
+            backgroundColor: !_serverCalculated ? Colors.orange.shade700 : null,
+          ),
+        );
+      }
       return;
     }
+
+    // --- CA Pending repair: verify shares credited at broker ---
+    // (matching prod UpdateRebalanceModal.js checkCaPendingRepair)
+    final caPendingOrders = orders.where((o) => o['isCaPending'] == true).toList();
+    if (caPendingOrders.isNotEmpty && connectedBroker != null) {
+      try {
+        final symbols = caPendingOrders.map((o) => <String, String>{
+          'symbol': (o['symbol'] ?? '').toString(),
+          'exchange': (o['exchange'] ?? 'NSE').toString(),
+        }).toList();
+
+        final holdingsResp = await AqApiService.instance.checkBrokerHoldings(
+          userEmail: widget.email,
+          userBroker: connectedBroker.broker,
+          symbols: symbols,
+          apiKey: connectedBroker.apiKey,
+          secretKey: connectedBroker.secretKey,
+          accessToken: connectedBroker.jwtToken,
+          clientCode: connectedBroker.clientCode,
+        );
+
+        if (holdingsResp.statusCode == 200 && mounted) {
+          final data = jsonDecode(holdingsResp.body);
+          final shortfall = data['shortfall'] ?? data['missing'] ?? [];
+          if (shortfall is List && shortfall.isNotEmpty) {
+            final proceed = await _showCaPendingShortfallDialog(shortfall);
+            if (proceed != true || !mounted) return;
+          }
+        }
+      } catch (e) {
+        debugPrint('[RebalanceReview] checkBrokerHoldings error: $e');
+      }
+    }
+
+    // --- Holdings validation: filter sell orders with 0 broker holdings ---
+    final hasSellOrders = orders.any((o) => o['transactionType'] == 'SELL');
+    if (hasSellOrders) {
+      try {
+        final holdingsResp = await AqApiService.instance.getBrokerHoldings(
+          email: widget.email,
+          broker: connectedBroker.broker,
+        );
+        if (holdingsResp.statusCode == 200) {
+          final holdingsData = jsonDecode(holdingsResp.body);
+          final holdingsList = _parseBrokerHoldings(holdingsData);
+
+          // CRITICAL: only filter if we got a non-empty holdings map.
+          // An empty map means the API returned an unexpected format —
+          // trust server-side validation instead of filtering out all sells.
+          if (holdingsList.isNotEmpty) {
+            final removedSymbols = <String>[];
+            orders.removeWhere((order) {
+              if (order['transactionType'] != 'SELL') return false;
+              final sym = (order['symbol'] ?? '').toString();
+              final held = holdingsList[sym] ?? holdingsList[_normalizeSymbol(sym)] ?? 0;
+              if (held <= 0) {
+                removedSymbols.add(sym);
+                return true;
+              }
+              return false;
+            });
+
+            if (removedSymbols.isNotEmpty && mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    "Removed ${removedSymbols.length} sell order(s) — not held in ${connectedBroker.broker}: "
+                    "${removedSymbols.join(', ')}",
+                  ),
+                  duration: const Duration(seconds: 5),
+                  backgroundColor: Colors.orange.shade700,
+                ),
+              );
+            }
+          } else {
+            debugPrint(
+                '[RebalanceReview] Holdings API returned 200 but empty/unparseable — '
+                'skipping client-side sell filter, trusting server validation.');
+          }
+        } else {
+          // Non-200 from holdings API → log warning but don't block.
+          debugPrint(
+              '[RebalanceReview] Holdings API returned ${holdingsResp.statusCode} '
+              'for ${connectedBroker.broker} — relying on qty=0 pre-filter only.');
+        }
+      } catch (e) {
+        debugPrint('[RebalanceReview] Holdings validation error: $e');
+      }
+
+      if (!mounted) return;
+
+      if (orders.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("No valid trades remaining after holdings check."),
+          ),
+        );
+        return;
+      }
+    }
+
+    // --- EDIS / DDPI / TPIN check for all brokers with sell orders ---
+    final hasSellOrdersAfterFilter = orders.any((o) => o['transactionType'] == 'SELL');
+    final brokerLower = connectedBroker.broker.toLowerCase();
+    // DummyBroker doesn't need real EDIS authorization
+    final needsEdisCheck = hasSellOrdersAfterFilter && brokerLower != 'dummybroker';
+
+    if (needsEdisCheck) {
+      // Work with a potentially-refreshed broker object.
+      BrokerConnection effectiveBroker = connectedBroker;
+
+      // For Zerodha: call save-ddpi-status so the server updates
+      // is_authorized_for_sell based on today's TPIN session, then re-fetch
+      // fresh broker data before deciding whether to show the auth page.
+      if (brokerLower == 'zerodha' &&
+          connectedBroker.apiKey != null &&
+          connectedBroker.secretKey != null &&
+          connectedBroker.jwtToken != null) {
+        try {
+          await AqApiService.instance.zerodhaSaveDdpiStatus(
+            email: widget.email,
+            apiKey: connectedBroker.apiKey!,
+            secretKey: connectedBroker.secretKey!,
+            accessToken: connectedBroker.jwtToken!,
+          );
+          // Re-fetch so we get the freshly-updated is_authorized_for_sell
+          // and ddpi_status from the DB.
+          final freshBroker = await _checkBrokerConnection();
+          if (freshBroker != null) effectiveBroker = freshBroker;
+        } catch (e) {
+          debugPrint('[RebalanceReview] zerodhaSaveDdpiStatus error: $e');
+        }
+      }
+
+      // Permanent DDPI (physical demat or DDPI POA) never expires.
+      final hasPermanentDdpi = effectiveBroker.ddpiEnabled ||
+          (effectiveBroker.ddpiStatus != null &&
+              ['physical', 'ddpi'].contains(effectiveBroker.ddpiStatus!.toLowerCase()));
+
+      // Determine if selling is authorized — matching prod UpdateRebalanceModal.js
+      // per-broker EDIS/DDPI checks.
+      bool canSell = false;
+
+      if (brokerLower == 'zerodha') {
+        // Zerodha: permanent DDPI or session-level TPIN authorization
+        canSell = hasPermanentDdpi || effectiveBroker.isAuthorizedForSell;
+      } else if (brokerLower == 'dhan') {
+        // Dhan: live EDIS status check (matching prod dhanEdisStatus check)
+        canSell = await _checkDhanEdisStatus(effectiveBroker);
+      } else if (brokerLower == 'angel one' || brokerLower == 'angelone') {
+        // Angel One: ddpi_enabled or is_authorized_for_sell
+        canSell = effectiveBroker.ddpiEnabled || effectiveBroker.isAuthorizedForSell;
+      } else if (brokerLower == 'fyers') {
+        // Fyers: is_authorized_for_sell
+        canSell = effectiveBroker.isAuthorizedForSell;
+      } else {
+        // Other brokers (AliceBlue, Axis, ICICI, Upstox, Kotak, HDFC, Motilal, Groww):
+        // is_authorized_for_sell
+        canSell = effectiveBroker.isAuthorizedForSell;
+      }
+
+      if (!canSell) {
+        if (!mounted) return;
+
+        // Collect sell order details for brokers that need ISIN info (Dhan)
+        final sellOrderDetails = orders
+            .where((o) => o['transactionType'] == 'SELL')
+            .toList();
+
+        final edisResult = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DdpiAuthPage(
+              broker: effectiveBroker,
+              sellOrders: sellOrderDetails,
+              email: widget.email,
+            ),
+          ),
+        );
+
+        if (edisResult != true) {
+          // User cancelled EDIS auth — abort execution
+          return;
+        }
+        if (!mounted) return;
+      }
+    }
+
+    // Resolve modelId from latest rebalance history
+    String? modelId;
+    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+      modelId = widget.portfolio.rebalanceHistory.last.modelId;
+    }
+    modelId ??= widget.portfolio.id;
 
     Navigator.pushReplacement(
       context,
@@ -200,9 +1415,391 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           portfolio: widget.portfolio,
           email: widget.email,
           orders: orders,
+          modelId: modelId,
+          modelName: widget.portfolio.modelName,
+          advisor: widget.portfolio.advisor,
+          caPendingInfo: _caPendingInfo,
         ),
       ),
     );
+  }
+
+  /// Check broker connection before execution. Returns a connected broker or null.
+  Future<BrokerConnection?> _checkBrokerConnection() async {
+    try {
+      // ── Step 1: Check user-level broker status (matching prod refreshBrokerStatus) ──
+      AqApiService.instance.invalidateUserCache();
+      final userDetails = await AqApiService.instance
+          .getUserDetails(widget.email)
+          .timeout(const Duration(seconds: 10));
+
+      final currentBroker = userDetails?['user_broker'];
+      final brokerStatus = userDetails?['connect_broker_status'];
+
+      // Matching prod: if broker undefined or status !== "connected" → show modal
+      if (currentBroker == null ||
+          currentBroker == 'DummyBroker' ||
+          brokerStatus != 'connected') {
+        if (!mounted) return null;
+        final result = await BrokerSelectionPage.show(context, email: widget.email);
+        return result;
+      }
+
+      // ── Step 2: Fetch actual broker credentials ──
+      CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+      final response = await AqApiService.instance.getConnectedBrokers(widget.email);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final rawData = data['data'];
+        final List<dynamic> brokerList;
+        if (rawData is List) {
+          brokerList = rawData;
+        } else if (rawData is Map) {
+          brokerList = rawData['connected_brokers'] ?? [];
+        } else {
+          brokerList = data['connected_brokers'] ?? [];
+        }
+        final connected = brokerList
+            .map((e) => BrokerConnection.fromJson(e))
+            .where((b) => b.isEffectivelyConnected && b.broker != 'DummyBroker')
+            .toList();
+
+        if (connected.isNotEmpty) {
+          return connected.first;
+        }
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] _checkBrokerConnection error: $e');
+    }
+
+    // No connected broker — open broker selection modal
+    if (!mounted) return null;
+    final result = await BrokerSelectionPage.show(context, email: widget.email);
+    return result;
+  }
+
+  /// Show warning dialog when execution broker doesn't match connected broker.
+  Future<bool?> _showBrokerMismatchDialog(String executionBroker, String connectedBroker) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700, size: 24),
+            const SizedBox(width: 8),
+            const Text("Broker Mismatch", style: TextStyle(fontSize: 18)),
+          ],
+        ),
+        content: Text(
+          "This rebalance was set up for $executionBroker, but you are "
+          "currently connected to $connectedBroker.\n\n"
+          "Orders will be placed through $connectedBroker.",
+          style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange.shade700,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text("Continue Anyway"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Show warning when CA pending stocks have a shortfall at broker.
+  /// (matching prod UpdateRebalanceModal.js CA pending repair warning modal)
+  Future<bool?> _showCaPendingShortfallDialog(List<dynamic> shortfall) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700, size: 24),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text("Shares Not Yet Credited", style: TextStyle(fontSize: 17)),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "Some stocks from a recent corporate action have not been "
+              "credited to your broker yet. Proceeding may result in rejected orders.",
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            ...shortfall.take(5).map((s) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                "\u2022 ${s is Map ? (s['symbol'] ?? s) : s}",
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.orange.shade800),
+              ),
+            )),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange.shade700,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text("Proceed Anyway"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Live Dhan EDIS status check — matching prod UpdateRebalanceModal.js:
+  ///   if (!dhanEdisStatus?.data?.length || dhanEdisStatus?.data?.some(h => h.edis === false))
+  /// Returns true if all holdings are EDIS-authorized.
+  Future<bool> _checkDhanEdisStatus(BrokerConnection broker) async {
+    try {
+      final clientId = broker.clientCode ?? '';
+      final accessToken = broker.jwtToken ?? '';
+      if (clientId.isEmpty || accessToken.isEmpty) return false;
+
+      final resp = await AqApiService.instance.getDhanEdisStatus(
+        clientId: clientId,
+        accessToken: accessToken,
+      );
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final holdings = data['data'];
+        if (holdings == null || holdings is! List || holdings.isEmpty) {
+          return false;
+        }
+        // If ANY holding has edis === false, authorization is needed
+        return !holdings.any((h) => h is Map && h['edis'] == false);
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] Dhan EDIS status check error: $e');
+    }
+    return false;
+  }
+
+  /// Parse broker holdings response into a symbol → quantity map.
+  Map<String, double> _parseBrokerHoldings(dynamic data) {
+    final holdings = <String, double>{};
+    List<dynamic> list = [];
+
+    if (data is List) {
+      list = data;
+    } else if (data is Map) {
+      // Try nested shapes in order of specificity:
+      //   1. { data: { holdings: [...] } }  ← real backend response
+      //   2. { data: [...] }
+      //   3. { holdings: [...] }
+      //   4. Fallback to empty
+      final d = data['data'];
+      if (d is Map && d['holdings'] is List) {
+        list = d['holdings'];
+      } else if (d is List) {
+        list = d;
+      } else if (data['holdings'] is List) {
+        list = data['holdings'];
+      }
+    }
+
+    for (final h in list) {
+      if (h is! Map) continue;
+      final symbol = (h['tradingsymbol'] ?? h['tradingSymbol'] ?? h['symbol'] ?? '').toString();
+      final qty = (h['quantity'] ?? h['qty'] ?? h['t1_quantity'] ?? 0);
+      final dQty = (qty is num) ? qty.toDouble() : double.tryParse(qty.toString()) ?? 0;
+      if (symbol.isNotEmpty) {
+        holdings[symbol] = (holdings[symbol] ?? 0) + dQty;
+        // Also store normalized version
+        holdings[_normalizeSymbol(symbol)] = (holdings[_normalizeSymbol(symbol)] ?? 0) + dQty;
+      }
+    }
+    return holdings;
+  }
+
+  /// Normalize a trading symbol: strip exchange suffixes like -EQ, .NS etc.
+  String _normalizeSymbol(String symbol) {
+    return symbol
+        .replaceAll(RegExp(r'[-.]EQ$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\.NS$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\.BSE$', caseSensitive: false), '')
+        .trim();
+  }
+
+  /// Execute orders in DummyBroker mode (matching alphab2b DummyBrokerHoldingConfirmation.js)
+  /// Uses OrderExecutionService.executeDummyBrokerOrders which calls:
+  ///   1. POST /rebalance/process-trade (user_broker: "DummyBroker")
+  ///   2. PUT  /rebalance/update/subscriber-execution
+  ///   3. POST /rebalance/add-user/status-check-queue
+  /// Does NOT navigate to ExecutionStatusPage — trades are just recorded.
+  Future<void> _executeDummyBrokerOrders() async {
+    final orders = <Map<String, dynamic>>[];
+
+    for (final ed in _editableData) {
+      final qty = (ed['editableQty'] as num?)?.toInt() ?? 0;
+      if (qty <= 0) continue;
+
+      orders.add({
+        'symbol': ed['symbol'],
+        'exchange': ed['exchange'] ?? 'NSE',
+        'transactionType': ed['orderType'],
+        'quantity': qty,
+        'orderType': 'MARKET',
+        'productType': 'CNC',
+        'price': (ed['editablePrice'] as num?)?.toDouble() ?? 0,
+        if ((ed['token'] ?? '').toString().isNotEmpty) 'token': ed['token'],
+        if (ed['isCaPending'] == true) 'isCaPending': true,
+        if ((ed['zerodhaTradeId'] ?? '').toString().isNotEmpty)
+          'zerodhaTradeId': ed['zerodhaTradeId'],
+      });
+    }
+
+    if (orders.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("No trades to execute.")),
+        );
+      }
+      return;
+    }
+
+    String? modelId;
+    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+      modelId = widget.portfolio.rebalanceHistory.last.modelId;
+    }
+    modelId ??= widget.portfolio.id;
+
+    // Show loading
+    if (mounted) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    try {
+      await OrderExecutionService.instance.executeDummyBrokerOrders(
+        orders: orders,
+        email: widget.email,
+        modelName: widget.portfolio.modelName,
+        modelId: modelId ?? '',
+        advisor: widget.portfolio.advisor,
+        onOrderUpdate: (completed, total, result) {
+          debugPrint('[RebalanceReview] DummyBroker order $completed/$total: ${result.status}');
+        },
+      );
+
+      if (mounted) {
+        Navigator.pop(context); // dismiss loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Trades recorded successfully! Execute them manually in your broker app."),
+            duration: Duration(seconds: 4),
+          ),
+        );
+        // Pop all the way back to the portfolio detail page (matching prod
+        // DummyBrokerHoldingConfirmation.js which navigates back to portfolio).
+        // Navigation stack: DetailPage → CurrentHoldingsPreview → RebalanceReview
+        // Pop twice to skip CurrentHoldingsPreviewPage.
+        Navigator.pop(context); // pop RebalanceReviewPage → CurrentHoldingsPreview
+        if (mounted) Navigator.pop(context); // pop CurrentHoldingsPreview → DetailPage
+      }
+    } catch (e) {
+      debugPrint('[RebalanceReview] DummyBroker execution error: $e');
+      if (mounted) {
+        Navigator.pop(context); // dismiss loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error recording trades: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  /// Show token expired dialog (matching alphab2b setOpenTokenExpireModel)
+  Future<void> _showTokenExpiredDialog(String broker) async {
+    return showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.timer_off, color: Colors.red.shade600, size: 24),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text("Session Expired", style: TextStyle(fontSize: 18)),
+            ),
+          ],
+        ),
+        content: Text(
+          "Your $broker session has expired. Please reconnect your broker to continue with trade execution.",
+          style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              if (!mounted) return;
+              final result = await BrokerSelectionPage.show(context, email: widget.email);
+              if (result != null && mounted) {
+                setState(() {
+                  _connectedBroker = result;
+                  _fundsCheckFailed = false;
+                });
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange.shade700,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text("Reconnect Broker"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Calculate total investment for DummyBroker mode
+  /// (matching alphab2b UpdateRebalanceModal.js calculateTotalInvestment)
+  double _calculateDummyBrokerTotal() {
+    double total = 0;
+    for (final ed in _editableData) {
+      final price = (ed['editablePrice'] as num?)?.toDouble() ?? 0;
+      final qty = (ed['editableQty'] as num?)?.toDouble() ?? 0;
+      final investment = qty * price;
+      if (ed['orderType'] == 'BUY') {
+        total += investment;
+      } else {
+        total -= investment;
+      }
+    }
+    return total < 0 ? 0 : total;
   }
 
   @override
@@ -218,11 +1815,111 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               children: [
                 Expanded(
                   child: ListView(
+                    controller: _scrollController,
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
                     children: [
                       // Rebalance header
                       _rebalanceHeader(),
+
+                      // Execution status badges
+                      if (_alreadyExecuted)
+                        Container(
+                          margin: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.green.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.green.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.check_circle, color: Colors.green.shade700, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  "This rebalance has already been executed.",
+                                  style: TextStyle(fontSize: 13, color: Colors.green.shade700, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                      if (_partiallyExecuted)
+                        Container(
+                          margin: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.amber.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.warning_rounded, color: Colors.amber.shade700, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  "Partially executed. You can resume execution below.",
+                                  style: TextStyle(fontSize: 13, color: Colors.amber.shade800, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                      // Research report link
+                      if (_researchReportLink != null && _researchReportLink!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: InkWell(
+                            onTap: () {
+                              // Open research report — could use url_launcher
+                              debugPrint('[RebalanceReview] Research report: $_researchReportLink');
+                            },
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.blue.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.blue.shade200),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.description_outlined, color: Colors.blue.shade700, size: 18),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      "View Research Report",
+                                      style: TextStyle(fontSize: 13, color: Colors.blue.shade700, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  Icon(Icons.open_in_new, color: Colors.blue.shade400, size: 16),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+
                       const SizedBox(height: 16),
+
+                      // ── "Subscription Amount Not Set" error ──
+                      // Matching prod UpdateRebalanceModal.js: shown when plan expired
+                      // and subscription amount was cleared.
+                      if (_subscriptionAmountNotSet) _subscriptionAmountNotSetCard(),
+
+                      // ── "Low Allowed Balance" error ──
+                      // Matching prod UpdateRebalanceModal.js: investment amount is
+                      // below minimum required to allocate to all stocks.
+                      if (_lowAllowedBalance) _lowAllowedBalanceCard(),
+
+                      // CA Pending Warning (matching alphab2b UpdateRebalanceModal.js)
+                      if (_caPendingInfo.isNotEmpty) _caPendingWarning(),
+
+                      // Corporate Action Upcoming Warnings
+                      if (_upcomingSplits.isNotEmpty || _upcomingDividends.isNotEmpty)
+                        _corporateActionWarning(),
 
                       // Summary
                       _summary(),
@@ -237,29 +1934,48 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       const SizedBox(height: 16),
 
                       // Terms
-                      GestureDetector(
-                        onTap: () => setState(() => termsAccepted = !termsAccepted),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Checkbox(
-                              value: termsAccepted,
-                              onChanged: (v) => setState(() => termsAccepted = v ?? false),
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: 10),
-                                child: Text(
-                                  "I have reviewed the rebalance changes and authorize "
-                                  "the execution of these trades via my connected broker.",
-                                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
+                      AnimatedContainer(
+                        key: _checkboxKey,
+                        duration: const Duration(milliseconds: 300),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: _highlightCheckbox
+                              ? Border.all(color: Colors.red, width: 1.5)
+                              : Border.all(color: Colors.transparent, width: 1.5),
+                          color: _highlightCheckbox ? Colors.red.shade50 : Colors.transparent,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                        child: GestureDetector(
+                          onTap: () => setState(() {
+                            termsAccepted = !termsAccepted;
+                            if (termsAccepted) _highlightCheckbox = false;
+                          }),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Checkbox(
+                                value: termsAccepted,
+                                onChanged: (v) => setState(() {
+                                  termsAccepted = v ?? false;
+                                  if (termsAccepted) _highlightCheckbox = false;
+                                }),
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Text(
+                                    "I have reviewed the rebalance changes and authorize "
+                                    "the execution of these trades via my connected broker.",
+                                    style: TextStyle(fontSize: 13, color: _highlightCheckbox ? Colors.red.shade700 : Colors.grey.shade700, height: 1.4),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
+                      const SizedBox(height: 80),
                     ],
                   ),
                 ),
@@ -278,20 +1994,389 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: termsAccepted ? _executeRebalance : null,
+                        onPressed: (_alreadyExecuted || _subscriptionAmountNotSet || _lowAllowedBalance)
+                            ? null
+                            : () {
+                                if (!termsAccepted) {
+                                  _scrollToCheckbox();
+                                  return;
+                                }
+                                _executeRebalance();
+                              },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2E7D32),
+                          backgroundColor: (_alreadyExecuted || _subscriptionAmountNotSet || _lowAllowedBalance)
+                              ? Colors.grey.shade400
+                              : termsAccepted ? const Color(0xFF2E7D32) : Colors.black,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           elevation: 0,
                         ),
-                        child: const Text("Accept & Execute Rebalance",
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+                        child: Text(
+                          _alreadyExecuted
+                              ? "Already Executed"
+                              : _partiallyExecuted
+                                  ? "Resume Execution"
+                                  : _isDummyBrokerMode
+                                      ? "Confirm Manual Execution"
+                                      : "Accept & Execute Rebalance",
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
                       ),
                     ),
                   ),
                 ),
               ],
             ),
+    );
+  }
+
+  /// "Subscription Amount Not Set" error card.
+  /// Matching prod UpdateRebalanceModal.js: shown when plan expired and
+  /// subscription amount was cleared from the database.
+  Widget _subscriptionAmountNotSetCard() {
+    final fmt = NumberFormat('#,##,###');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.orange.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 22, color: Colors.orange.shade700),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text("Subscription Amount Not Set",
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.orange.shade900)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            "Your subscription amount has been cleared, possibly due to plan expiry "
+            "or renewal. Please update your investment amount to continue with rebalancing.",
+            style: TextStyle(fontSize: 13, color: Colors.orange.shade800, height: 1.5),
+          ),
+          if (_minInvestmentValue != null && _minInvestmentValue! > 0) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("Minimum Required",
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+                  Text("\u20B9${fmt.format(_minInvestmentValue!.round())}",
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.orange.shade800)),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => InvestmentModal(
+                      portfolio: widget.portfolio,
+                      email: widget.email,
+                      brokerName: _connectedBroker?.broker,
+                      updateAmountOnly: true,
+                    ),
+                  ),
+                ).then((_) {
+                  // After updating subscription amount, retry calculation
+                  setState(() {
+                    loading = true;
+                    _subscriptionAmountNotSet = false;
+                    _serverErrorMessage = null;
+                  });
+                  _initRebalance();
+                });
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              child: const Text("Update Subscription Amount",
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.blue.shade50,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, size: 16, color: Colors.blue.shade600),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    "This can happen when your plan expires and is renewed. "
+                    "The subscription amount needs to be set again for the system "
+                    "to calculate the correct stock quantities.",
+                    style: TextStyle(fontSize: 12, color: Colors.blue.shade700, height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "Low Allowed Balance" error card.
+  /// Matching prod UpdateRebalanceModal.js simplified UI from commit e5e972b.
+  Widget _lowAllowedBalanceCard() {
+    final fmt = NumberFormat('#,##,###');
+    final shortfall = (_requiredMinimumAmount != null && _portfolioCurrentValue != null)
+        ? _requiredMinimumAmount! - _portfolioCurrentValue!
+        : null;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.orange.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.trending_down, size: 22, color: Colors.orange.shade800),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text("Portfolio Value Below Target",
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.orange.shade900)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            "Your portfolio's current market value has dropped below your subscription amount. "
+            "Top up your investment to cover the shortfall, or the system can't calculate new stock quantities.",
+            style: TextStyle(fontSize: 13, color: Colors.orange.shade800, height: 1.5),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              children: [
+                if (_portfolioCurrentValue != null)
+                  _infoRow("Current Portfolio Value", "\u20B9${fmt.format(_portfolioCurrentValue!.round())}", Colors.grey.shade700),
+                if (_requiredMinimumAmount != null) ...[
+                  const SizedBox(height: 6),
+                  _infoRow("Subscription Amount", "\u20B9${fmt.format(_requiredMinimumAmount!.round())}", Colors.grey.shade700),
+                ],
+                if (shortfall != null && shortfall > 0) ...[
+                  const Divider(height: 16),
+                  _infoRow("Shortfall", "\u20B9${fmt.format(shortfall.round())}", Colors.orange.shade800),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => InvestmentModal(
+                      portfolio: widget.portfolio,
+                      email: widget.email,
+                      brokerName: _connectedBroker?.broker,
+                      updateAmountOnly: true,
+                    ),
+                  ),
+                ).then((_) {
+                  // After updating amount, retry calculation
+                  setState(() {
+                    loading = true;
+                    _lowAllowedBalance = false;
+                    _serverErrorMessage = null;
+                  });
+                  _initRebalance();
+                });
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              child: const Text("Update Investment Amount",
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _infoRow(String label, String value, Color valueColor) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+        Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: valueColor)),
+      ],
+    );
+  }
+
+  /// CA Pending Warning (matching alphab2b UpdateRebalanceModal.js)
+  Widget _caPendingWarning() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orange.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 20, color: Colors.orange.shade700),
+              const SizedBox(width: 8),
+              Text("Corporate Action Pending",
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.orange.shade800)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            "Some stocks have pending corporate actions (splits/bonus). "
+            "Shares may not have been credited to your broker yet.",
+            style: TextStyle(fontSize: 12, color: Colors.orange.shade800, height: 1.4),
+          ),
+          const SizedBox(height: 10),
+          // CA pending table
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              children: [
+                // Header
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Row(
+                    children: const [
+                      Expanded(flex: 2, child: Text("Stock", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                      Expanded(child: Text("Ratio", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                      Expanded(child: Text("Expected", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                      Expanded(child: Text("Available", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                      Expanded(child: Text("Pending", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                ..._caPendingInfo.map((ca) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Row(
+                    children: [
+                      Expanded(flex: 2, child: Text(ca['symbol'] ?? '', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+                      Expanded(child: Text(ca['ratio'] ?? '', style: const TextStyle(fontSize: 11), textAlign: TextAlign.center)),
+                      Expanded(child: Text('${ca['expected_qty'] ?? '-'}', style: const TextStyle(fontSize: 11), textAlign: TextAlign.center)),
+                      Expanded(child: Text('${ca['available_qty'] ?? '-'}', style: const TextStyle(fontSize: 11), textAlign: TextAlign.center)),
+                      Expanded(child: Text('${ca['pending_qty'] ?? '-'}',
+                        style: TextStyle(fontSize: 11, color: Colors.red.shade700, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                    ],
+                  ),
+                )),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Corporate Action Upcoming Warning (matching alphab2b UpdateRebalanceModal.js)
+  Widget _corporateActionWarning() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.amber.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.event_note, size: 20, color: Colors.amber.shade800),
+              const SizedBox(width: 8),
+              Text("Upcoming Corporate Actions",
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_upcomingSplits.isNotEmpty) ...[
+            Text("Stock Splits:", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.amber.shade900)),
+            const SizedBox(height: 4),
+            ..._upcomingSplits.map((s) => Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 2),
+              child: Text(
+                "\u2022 ${s['symbol']} — Ratio ${s['ratio']} on ${s['date']}",
+                style: TextStyle(fontSize: 12, color: Colors.amber.shade800),
+              ),
+            )),
+          ],
+          if (_upcomingDividends.isNotEmpty) ...[
+            if (_upcomingSplits.isNotEmpty) const SizedBox(height: 6),
+            Text("Dividends:", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.amber.shade900)),
+            const SizedBox(height: 4),
+            ..._upcomingDividends.map((d) => Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 2),
+              child: Text(
+                "\u2022 ${d['symbol']} — \u20B9${d['amount']} ex-date ${d['ex_date']}",
+                style: TextStyle(fontSize: 12, color: Colors.amber.shade800),
+              ),
+            )),
+          ],
+        ],
+      ),
     );
   }
 
@@ -310,9 +2395,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             children: [
               Icon(Icons.sync, color: Colors.orange.shade700, size: 22),
               const SizedBox(width: 10),
-              Text(widget.portfolio.modelName,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
-                    color: Colors.orange.shade800)),
+              Expanded(
+                child: Text(widget.portfolio.modelName,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
+                      color: Colors.orange.shade800),
+                  overflow: TextOverflow.ellipsis),
+              ),
             ],
           ),
           if (latestRebalance?.rebalanceDate != null) ...[
@@ -330,15 +2418,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   Widget _summary() {
     final buyCount = actions.where((a) => a.type == _ActionType.buy).length;
     final sellCount = actions.where((a) => a.type == _ActionType.sell).length;
-    final holdCount = actions.where((a) => a.type == _ActionType.hold).length;
 
     return Row(
       children: [
         _summaryChip("BUY", buyCount, Colors.green),
         const SizedBox(width: 10),
         _summaryChip("SELL", sellCount, Colors.red),
-        const SizedBox(width: 10),
-        _summaryChip("HOLD", holdCount, Colors.grey),
       ],
     );
   }
@@ -388,10 +2473,167 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text("Proposed Changes",
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          Row(
+            children: [
+              const Expanded(
+                child: Text("Proposed Changes",
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              ),
+              if (_isDummyBrokerMode)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.blue.shade200),
+                  ),
+                  child: Text("Manual Mode",
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.blue.shade700)),
+                ),
+            ],
+          ),
+          // DummyBroker note (matching alphab2b UpdateRebalanceModal.js selectNonBroker note)
+          if (_isDummyBrokerMode) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("Note: ", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade800)),
+                  Expanded(
+                    child: Text(
+                      "Requires \u20B9${NumberFormat('#,##,###.##').format(_calculateDummyBrokerTotal())} in your broker. "
+                      "Execute manually and confirm below.",
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
-          ...actions.map((action) => _actionRow(action)),
+          // Table header for DummyBroker editable mode
+          if (_isDummyBrokerMode) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(flex: 3, child: Text("Stock",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                  const Expanded(flex: 2, child: Text("Price (\u20B9)",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                  const Expanded(flex: 2, child: Text("Qty",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                ],
+              ),
+            ),
+            ...actions.asMap().entries.map((entry) => _editableActionRow(entry.key, entry.value)),
+          ] else
+            ...actions.map((action) => _actionRow(action)),
+        ],
+      ),
+    );
+  }
+
+  /// Editable action row for DummyBroker mode
+  /// (matching alphab2b UpdateRebalanceModal.js editable price/qty inputs)
+  Widget _editableActionRow(int index, _RebalanceAction action) {
+    final color = action.type == _ActionType.buy ? Colors.green : Colors.red;
+    final label = action.type == _ActionType.buy ? "BUY" : "SELL";
+    final editable = index < _editableData.length ? _editableData[index] : null;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(action.symbol,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  overflow: TextOverflow.ellipsis),
+                Text(label,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+                if (action.isCaPending)
+                  Container(
+                    margin: const EdgeInsets.only(top: 2),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade100,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text("Split Pending",
+                      style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Colors.orange.shade700)),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: SizedBox(
+              height: 36,
+              child: TextField(
+                controller: TextEditingController(
+                  text: editable != null ? (editable['editablePrice'] as num).toStringAsFixed(2) : '0.00',
+                ),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                  isDense: true,
+                ),
+                onChanged: (val) {
+                  final price = double.tryParse(val) ?? 0;
+                  if (index < _editableData.length) {
+                    setState(() => _editableData[index]['editablePrice'] = price);
+                  }
+                },
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 2,
+            child: SizedBox(
+              height: 36,
+              child: TextField(
+                controller: TextEditingController(
+                  text: editable != null ? '${editable['editableQty']}' : '0',
+                ),
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                  isDense: true,
+                ),
+                onChanged: (val) {
+                  final qty = int.tryParse(val) ?? 0;
+                  if (index < _editableData.length) {
+                    setState(() => _editableData[index]['editableQty'] = qty);
+                  }
+                },
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -412,12 +2654,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         icon = Icons.remove_circle;
         label = "SELL";
         break;
-      case _ActionType.hold:
-        color = Colors.grey;
-        icon = Icons.horizontal_rule;
-        label = "HOLD";
-        break;
     }
+
+    final qtyText = action.quantity > 0 ? 'Qty: ${action.quantity}' : action.exchange;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -437,7 +2676,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               children: [
                 Text(action.symbol,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                Text("${action.exchange} | ${action.oldWeight.toStringAsFixed(1)} → ${action.newWeight.toStringAsFixed(1)} wt",
+                Text("$qtyText${action.price > 0 ? ' | \u20B9${action.price.toStringAsFixed(2)}' : ''}",
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
               ],
             ),
@@ -521,24 +2760,26 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 }
 
-enum _ActionType { buy, sell, hold }
+enum _ActionType { buy, sell }
 
 class _RebalanceAction {
   final String symbol;
   final String exchange;
   final _ActionType type;
-  final double newWeight;
-  final double oldWeight;
-  final double currentQty;
-  final double price;
+  final int quantity;   // Server-computed quantity (0 = not yet computed)
+  double price;         // Mutable: may be filled by LTP fallback when server returns 0
+  final String? token;  // Zerodha instrument token
+  final bool isCaPending; // Corporate action pending flag
+  final String? zerodhaTradeId; // For Zerodha basket repair
 
   _RebalanceAction({
     required this.symbol,
     required this.exchange,
     required this.type,
-    required this.newWeight,
-    required this.oldWeight,
-    required this.currentQty,
+    required this.quantity,
     required this.price,
+    this.token,
+    this.isCaPending = false,
+    this.zerodhaTradeId,
   });
 }

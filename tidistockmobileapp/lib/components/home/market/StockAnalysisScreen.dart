@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../../service/ApiService.dart';
+import '../../../service/SubscriptionService.dart';
 import '../../../theme/theme.dart';
+import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../../../widgets/customScaffold.dart';
 
 import 'StockDetailsScreen.dart';
@@ -24,13 +26,21 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   List<Map<String, dynamic>> _stocks = [];
+  bool _hasAccess = false; // default locked until verified
 
   @override
   void initState() {
     super.initState();
+    _loadAccess();
     _searchController.addListener(() {
       _searchStock(_searchController.text.trim());
     });
+  }
+
+  Future<void> _loadAccess() async {
+    final access = await SubscriptionService.hasAccess();
+    debugPrint('[StockAnalysis] hasAccess=$access');
+    if (mounted) setState(() => _hasAccess = access);
   }
 
   Future<void> _searchStock(String query) async {
@@ -100,22 +110,49 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
               ),
               const SizedBox(height: 12),
 
-              // 🔍 Search Field
-              TextField(
-                controller: _searchController,
-                style: const TextStyle(color: Colors.black),
-                decoration: InputDecoration(
-                  hintText: "Search stocks...",
-                  hintStyle: TextStyle(color: lightColorScheme.primary),
-                  prefixIcon: const Icon(Icons.search, color: Colors.black),
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
+              // Search Field — locked for free users
+              if (_hasAccess)
+                TextField(
+                  controller: _searchController,
+                  style: const TextStyle(color: Colors.black),
+                  decoration: InputDecoration(
+                    hintText: "Search stocks...",
+                    hintStyle: TextStyle(color: lightColorScheme.primary),
+                    prefixIcon: const Icon(Icons.search, color: Colors.black),
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                )
+              else
+                GestureDetector(
+                  onTap: () async {
+                    final redeemed = await SubscriptionPromptDialog.show(context);
+                    if (redeemed == true) {
+                      await _loadAccess();
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lock_outline, color: Colors.grey.shade500, size: 20),
+                        const SizedBox(width: 10),
+                        Text(
+                          "Search stocks...",
+                          style: TextStyle(color: Colors.grey.shade500, fontSize: 16),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
 
@@ -157,7 +194,12 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
                       final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
 
                       return InkWell(
-                        onTap: () {
+                        onTap: () async {
+                          if (!_hasAccess) {
+                            final redeemed = await SubscriptionPromptDialog.show(context);
+                            if (redeemed == true) await _loadAccess();
+                            return;
+                          }
                           Navigator.push(
                             context,
                             MaterialPageRoute(

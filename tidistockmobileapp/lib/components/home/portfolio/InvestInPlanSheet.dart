@@ -11,6 +11,7 @@ import '../../../service/ApiService.dart';
 import '../../../service/AqApiService.dart';
 import '../../../service/CacheService.dart';
 import '../../../service/RazorPayService.dart';
+import '../../../service/SubscriptionService.dart';
 
 // ---------------------------------------------------------------------------
 // Country code data
@@ -144,7 +145,18 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
   String? _selectedTier;
   bool _consentChecked = false;
   bool _loading = false;
+  bool _isTrialActive = false;
+  String? _subscribeError;
   late RazorpayService _razorpayService;
+
+  // Coupon
+  final _couponController = TextEditingController();
+  bool _couponLoading = false;
+  bool _couponApplied = false;
+  String? _couponMessage;
+  bool _couponIsError = false;
+  int _discountAmount = 0;
+  bool _couponEnabled = false;
 
   // Animation
   late AnimationController _progressAnimController;
@@ -157,7 +169,38 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     super.initState();
     _razorpayService = RazorpayService(
       onResult: (success) {
-        if (success) widget.onSubscribed();
+        if (success) {
+          // Create model_portfolio_user doc on ccxt-india after paid subscription
+          // Must include subscriptionAmountRaw — without it, /rebalance/calculate
+          // can't compute quantities (matching prod StrategyList.js line 1449)
+          final email = _emailController.text.trim();
+          if (email.isNotEmpty) {
+            final investText = _investmentController.text.replaceAll(',', '');
+            final investAmount = double.tryParse(investText) ?? 0;
+            String? modelId;
+            if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+              modelId = widget.portfolio.rebalanceHistory.last.modelId;
+            }
+            modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+            AqApiService.instance.insertUserDoc(
+              email: email,
+              model: widget.portfolio.modelName,
+              advisor: widget.portfolio.advisor,
+              broker: 'DummyBroker',
+              modelId: modelId,
+              subscriptionAmountRaw: [
+                {
+                  'amount': investAmount,
+                  'dateTime': DateTime.now().toUtc().toIso8601String(),
+                },
+              ],
+            ).then((_) => debugPrint('[InvestInPlanSheet] insertUserDoc (paid) success'))
+             .catchError((e) => debugPrint('[InvestInPlanSheet] insertUserDoc (paid) error: $e'));
+          }
+          widget.onSubscribed();
+        } else {
+          if (mounted) setState(() => _loading = false);
+        }
       },
     );
     if (widget.portfolio.pricing.isNotEmpty) {
@@ -188,6 +231,27 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     _expandControllers[0]!.value = 1.0;
 
     _loadUserData();
+    _loadTrialStatus();
+    _loadCouponFlag();
+  }
+
+  Future<void> _loadTrialStatus() async {
+    final status = await SubscriptionService.getStatus();
+    if (mounted) {
+      setState(() {
+        _isTrialActive = status.isTrial;
+      });
+    }
+  }
+
+  Future<void> _loadCouponFlag() async {
+    final flag = await _storage.read(key: 'COUPON_ENABLED');
+    debugPrint('[InvestInPlanSheet] COUPON_ENABLED flag from storage: "$flag"');
+    if (mounted) {
+      // Default to true so coupon field is always available;
+      // set to 'false' in DB configs to explicitly disable
+      setState(() => _couponEnabled = flag != 'false');
+    }
   }
 
   @override
@@ -206,6 +270,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     _cityController.dispose();
     _countryController.dispose();
     _postalCodeController.dispose();
+    _couponController.dispose();
     _progressAnimController.dispose();
     for (final c in _expandControllers.values) {
       c.dispose();
@@ -502,6 +567,70 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     }
   }
 
+  /// The effective amount after coupon discount.
+  int get _payableAmount => (_selectedAmount - _discountAmount).clamp(0, _selectedAmount);
+
+  Future<void> _applyCoupon() async {
+    final code = _couponController.text.trim();
+    if (code.isEmpty || _selectedTier == null) return;
+
+    setState(() {
+      _couponLoading = true;
+      _couponMessage = null;
+      _couponIsError = false;
+    });
+
+    try {
+      final result = await AqApiService.instance.validateCoupon(
+        couponCode: code,
+        planId: widget.portfolio.id,
+        amount: _selectedAmount,
+      );
+
+      if (!mounted) return;
+
+      if (result['success'] == true) {
+        final data = result['data'] as Map<String, dynamic>? ?? {};
+        final discounted = data['discountedAmount'];
+        final discount = _selectedAmount - ((discounted is num) ? discounted.toInt() : _selectedAmount);
+        setState(() {
+          _couponApplied = true;
+          _discountAmount = discount > 0 ? discount : 0;
+          _couponMessage = 'Coupon applied! You save \u20B9${NumberFormat('#,##,###').format(_discountAmount)}';
+          _couponIsError = false;
+          _couponLoading = false;
+        });
+      } else {
+        setState(() {
+          _couponApplied = false;
+          _discountAmount = 0;
+          _couponMessage = result['message'] as String? ?? 'Invalid coupon code';
+          _couponIsError = true;
+          _couponLoading = false;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _couponApplied = false;
+        _discountAmount = 0;
+        _couponMessage = 'Could not validate coupon. Please try again.';
+        _couponIsError = true;
+        _couponLoading = false;
+      });
+    }
+  }
+
+  void _resetCoupon() {
+    setState(() {
+      _couponController.clear();
+      _couponApplied = false;
+      _couponMessage = null;
+      _couponIsError = false;
+      _discountAmount = 0;
+    });
+  }
+
   Future<void> _handlePay() async {
     if (_loading || _selectedTier == null) return;
     setState(() => _loading = true);
@@ -533,7 +662,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
       planName: widget.portfolio.modelName,
       strategyId: widget.portfolio.strategyId ?? widget.portfolio.id,
       pricingTier: _selectedTier!,
-      amount: _selectedAmount,
+      amount: _payableAmount,
     );
 
     if (!opened && mounted) {
@@ -550,27 +679,88 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
 
   Future<void> _handleFreeSubscribe() async {
     if (_loading) return;
-    setState(() => _loading = true);
+
+    // Check authentication before attempting subscription
+    final token = await _storage.read(key: 'access_token');
+    final storedEmail = await _storage.read(key: 'user_email');
+    debugPrint('[InvestInPlanSheet] Auth check - token exists: ${token != null && token.isNotEmpty}, storedEmail: $storedEmail');
+
+    if (token == null || token.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _subscribeError = storedEmail != null && storedEmail.isNotEmpty
+              ? 'Session expired. Please log in again.'
+              : 'Please log in to subscribe.';
+        });
+      }
+      return;
+    }
+
+    setState(() {
+      _loading = true;
+      _subscribeError = null;
+    });
 
     try {
-      final strategyId = widget.portfolio.strategyId ?? widget.portfolio.id;
+      // strategyId for _saveLocalSubscription — prefer the AQ strategyId, fall back to id
+      final strategyId = (widget.portfolio.strategyId?.isNotEmpty == true)
+          ? widget.portfolio.strategyId!
+          : widget.portfolio.id;
       final email = _emailController.text.trim();
+      final name = _nameController.text.trim();
+      final phone = _phoneController.text.trim();
+      final pan = _panController.text.trim();
 
-      debugPrint('[InvestInPlanSheet] _handleFreeSubscribe - portfolioId: ${widget.portfolio.id}, strategyId: $strategyId, email: $email');
+      debugPrint('[InvestInPlanSheet] _handleFreeSubscribe START');
+      debugPrint('[InvestInPlanSheet] portfolioId: ${widget.portfolio.id}, strategyId: $strategyId');
+      debugPrint('[InvestInPlanSheet] user input - email: $email, name: $name, phone: $phone, pan: ${pan.isNotEmpty ? "provided" : "not provided"}');
 
-      // PRIMARY: Use AQ backend subscribe-strategy API (same as web frontend)
-      final response = await AqApiService.instance.subscribeStrategy(
-        strategyId: widget.portfolio.id,
+      // Log portfolio details for debugging
+      debugPrint('[InvestInPlanSheet] portfolio - id: ${widget.portfolio.id}, strategyId: ${widget.portfolio.strategyId}, modelName: ${widget.portfolio.modelName}');
+
+      // PRIMARY: Use tidi_Front_back API (resolves master email internally from user_id in JWT)
+      // This ensures subscription is linked to the correct user regardless of email entered
+      // Note: portfolio.id is non-nullable String (defaults to '') so we must check isEmpty
+      final portfolioId = widget.portfolio.id.isNotEmpty
+          ? widget.portfolio.id
+          : (widget.portfolio.strategyId ?? '');
+      debugPrint('[InvestInPlanSheet] Using portfolioId for API: $portfolioId');
+
+      // Ensure email & PAN are saved to backend profile before subscribing
+      // (backend looks up email from user profile, not request body)
+      try {
+        final updateResp = await ApiService().savePanDetails(
+          pan.isNotEmpty ? pan : null,
+          email.isNotEmpty ? email : null,
+        );
+        debugPrint('[InvestInPlanSheet] savePanDetails response: ${updateResp.statusCode}');
+      } catch (e) {
+        debugPrint('[InvestInPlanSheet] savePanDetails error (non-blocking): $e');
+      }
+
+      if (portfolioId.isEmpty) {
+        debugPrint('[InvestInPlanSheet] ERROR: No valid portfolioId found, cannot subscribe');
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _subscribeError = 'Unable to subscribe: portfolio ID not found. Please try again.';
+          });
+        }
+        return;
+      }
+      final response = await ApiService().subscribeFreeModelPortfolio(
+        strategyId: strategyId,
+        planId: portfolioId,
         email: email,
-        action: 'subscribe',
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
 
-      debugPrint('[InvestInPlanSheet] AQ subscribe response: ${response.statusCode} ${response.body}');
+      debugPrint('[InvestInPlanSheet] TIDI subscribe response: ${response.statusCode} ${response.body}');
 
       if (!mounted) return;
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        // Save user details to secure storage so portfolio list fetches with correct email
+        // Save user details to secure storage for display and fallback purposes
+        // Note: Master email is now resolved by tidi_Front_back internally
         await _storage.write(key: 'user_email', value: email);
         final name = _nameController.text.trim();
         if (name.isNotEmpty) {
@@ -589,16 +779,6 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
           await _storage.write(key: 'pan', value: pan);
         }
 
-        // Fire-and-forget: sync to TIDI backend (non-blocking, 15s timeout)
-        ApiService().subscribeFreeModelPortfolio(
-          planId: widget.portfolio.id,
-          strategyId: strategyId,
-        ).timeout(const Duration(seconds: 15)).then((tidiResp) {
-          debugPrint('[InvestInPlanSheet] TIDI subscribe sync: ${tidiResp.statusCode}');
-        }).catchError((e) {
-          debugPrint('[InvestInPlanSheet] TIDI subscribe sync error (non-blocking): $e');
-        });
-
         // Save locally as defensive fallback for instant display on restart
         await _saveLocalSubscription(
           strategyId: strategyId,
@@ -606,6 +786,48 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
           modelName: widget.portfolio.modelName,
           email: email,
         );
+
+        // Register subscription with AlphaQuark so getSubscribedStrategies
+        // returns it (needed for PortfolioSummaryCard & ModelPortfolioListPage)
+        try {
+          await AqApiService.instance.subscribeStrategy(
+            strategyId: strategyId,
+            email: email,
+            action: 'subscribe',
+          );
+          debugPrint('[InvestInPlanSheet] AQ subscribeStrategy success');
+        } catch (e) {
+          debugPrint('[InvestInPlanSheet] AQ subscribeStrategy error (non-fatal): $e');
+        }
+
+        // Create model_portfolio_user doc on ccxt-india (same as rgx_app)
+        // Must include subscriptionAmountRaw — without it, /rebalance/calculate
+        // can't compute quantities (matching prod StrategyList.js line 1449)
+        final investText = _investmentController.text.replaceAll(',', '');
+        final investAmount = double.tryParse(investText) ?? 0;
+        String? modelId;
+        if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+          modelId = widget.portfolio.rebalanceHistory.last.modelId;
+        }
+        modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+        try {
+          await AqApiService.instance.insertUserDoc(
+            email: email,
+            model: widget.portfolio.modelName,
+            advisor: widget.portfolio.advisor,
+            broker: 'DummyBroker',
+            modelId: modelId,
+            subscriptionAmountRaw: [
+              {
+                'amount': investAmount,
+                'dateTime': DateTime.now().toUtc().toIso8601String(),
+              },
+            ],
+          );
+          debugPrint('[InvestInPlanSheet] insertUserDoc success (amount=$investAmount)');
+        } catch (e) {
+          debugPrint('[InvestInPlanSheet] insertUserDoc error (non-fatal): $e');
+        }
 
         CacheService.instance.invalidateByPrefix('aq/admin/plan/portfolios');
         CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
@@ -620,24 +842,32 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Subscription failed. Please try again.'),
-            backgroundColor: Colors.red.shade700,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        debugPrint('[InvestInPlanSheet] Subscribe failed: ${response.statusCode} ${response.body}');
+        setState(() {
+          _subscribeError = 'Subscription failed (${response.statusCode}). Please try again.';
+        });
       }
-    } catch (e) {
-      debugPrint('[InvestInPlanSheet] _handleFreeSubscribe error: $e');
+    } catch (e, stackTrace) {
+      debugPrint('[InvestInPlanSheet] _handleFreeSubscribe FULL ERROR: $e');
+      debugPrint('[InvestInPlanSheet] Stack trace: $stackTrace');
+
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Something went wrong. Please try again.'),
-            backgroundColor: Colors.red.shade700,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        String message = 'Something went wrong. Please try again.';
+        final errorStr = e.toString();
+
+        if (errorStr.contains('SocketException') || errorStr.contains('HandshakeException')) {
+          message = 'No internet connection. Please check your network.';
+        } else if (errorStr.contains('TimeoutException')) {
+          message = 'Server took too long. Please try again.';
+        } else if (errorStr.contains('Unauthorized') || errorStr.contains('401') || errorStr.contains('403')) {
+          message = 'Session expired. Please log in again.';
+        } else if (errorStr.contains('FormatException') || errorStr.contains('JSON')) {
+          message = 'Invalid response from server. Please try again.';
+        }
+
+        setState(() {
+          _subscribeError = message;
+        });
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -1734,16 +1964,20 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.check_circle_outline,
-                      color: Color(0xFF2E7D32), size: 28),
+                  const Icon(
+                    Icons.check_circle_outline,
+                    color: Color(0xFF2E7D32), size: 28),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Free Portfolio', style: TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
-                        Text('No subscription fee required',
+                        const Text(
+                          'Free Portfolio',
+                          style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
+                        Text(
+                          'No subscription fee required',
                           style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
                       ],
                     ),
@@ -1760,7 +1994,12 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
               final amount = entry.value;
               final isSelected = _selectedTier == tier;
               return GestureDetector(
-                onTap: _loading ? null : () => setState(() => _selectedTier = tier),
+                onTap: _loading ? null : () {
+                  if (_selectedTier != tier) {
+                    _resetCoupon();
+                  }
+                  setState(() => _selectedTier = tier);
+                },
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   margin: const EdgeInsets.only(bottom: 10),
@@ -1809,6 +2048,145 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
               );
             }),
           ],
+          // Coupon code section
+          if (_couponEnabled && !_isFree && _selectedTier != null) ...[
+            const SizedBox(height: 16),
+            const Text('Have a coupon code?', style: TextStyle(
+              fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF374151))),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _couponController,
+                    enabled: !_couponApplied && !_couponLoading,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: InputDecoration(
+                      hintText: 'Enter coupon code',
+                      hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+                      prefixIcon: Icon(Icons.local_offer_outlined, color: Colors.grey.shade400, size: 20),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF2E7D32), width: 1.5),
+                      ),
+                      disabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.grey.shade200),
+                      ),
+                      filled: _couponApplied,
+                      fillColor: _couponApplied ? Colors.grey.shade100 : null,
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  height: 46,
+                  child: _couponApplied
+                      ? OutlinedButton(
+                          onPressed: _resetCoupon,
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: Colors.red.shade300),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                          ),
+                          child: Text('Remove', style: TextStyle(
+                            color: Colors.red.shade600, fontSize: 14, fontWeight: FontWeight.w600)),
+                        )
+                      : ElevatedButton(
+                          onPressed: _couponLoading || _couponController.text.trim().isEmpty
+                              ? null
+                              : _applyCoupon,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2E7D32),
+                            disabledBackgroundColor: Colors.grey.shade300,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            elevation: 0,
+                          ),
+                          child: _couponLoading
+                              ? const SizedBox(
+                                  width: 18, height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : const Text('Apply', style: TextStyle(
+                                  color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                        ),
+                ),
+              ],
+            ),
+            if (_couponMessage != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    _couponIsError ? Icons.error_outline : Icons.check_circle_outline,
+                    size: 16,
+                    color: _couponIsError ? Colors.red.shade600 : const Color(0xFF2E7D32),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _couponMessage!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: _couponIsError ? Colors.red.shade600 : const Color(0xFF2E7D32),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (_couponApplied && _discountAmount > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2E7D32).withOpacity(0.06),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF2E7D32).withOpacity(0.3)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Original price', style: TextStyle(
+                      fontSize: 13, color: Colors.grey.shade600)),
+                    Text('\u20B9${formatter.format(_selectedAmount)}', style: TextStyle(
+                      fontSize: 13, color: Colors.grey.shade600,
+                      decoration: TextDecoration.lineThrough)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2E7D32).withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF2E7D32)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('You pay', style: TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
+                    Text('\u20B9${formatter.format(_payableAmount)}', style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
+                  ],
+                ),
+              ),
+            ],
+          ],
           const SizedBox(height: 16),
           // Consent checkbox
           CheckboxListTile(
@@ -1823,6 +2201,29 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
             dense: true,
             activeColor: const Color(0xFF2E7D32),
           ),
+          if (_subscribeError != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.red.shade200),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, color: Colors.red.shade700, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _subscribeError!,
+                      style: TextStyle(color: Colors.red.shade700, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           // Pay / Subscribe button
           SizedBox(
@@ -1847,7 +2248,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
                       _isFree
                           ? 'Subscribe for Free'
                           : _selectedTier != null
-                              ? 'Pay \u20B9${formatter.format(_selectedAmount)}'
+                              ? 'Pay \u20B9${formatter.format(_payableAmount)}'
                               : 'Select a plan',
                       style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),

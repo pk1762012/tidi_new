@@ -2,10 +2,15 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/broker_connection.dart';
+import '../utils/broker_payload_fields.dart';
 import 'AqCryptoService.dart';
+import 'BrokerCryptoService.dart';
 import 'CacheService.dart';
+import 'UserIdentityService.dart';
 
 class AqApiService {
   AqApiService._();
@@ -17,6 +22,14 @@ class AqApiService {
   final String advisorName = dotenv.env['AQ_ADVISOR_NAME'] ?? '';
   final String _apiKey = dotenv.env['AQ_API_KEY'] ?? '';
   final String _apiSecret = dotenv.env['AQ_API_SECRET'] ?? '';
+
+  /// Cached user email — set from outside (e.g., splash screen) for WS subscribe_me.
+  String userEmail = '';
+
+  /// Configurable broker redirect URL matching RGX REACT_APP_BROKER_CONNECT_REDIRECT_URL.
+  /// Derived from advisor subdomain (e.g., "https://prod.alphaquark.in/stock-recommendation").
+  String get brokerRedirectUrl =>
+      'https://$advisorSubdomain.alphaquark.in/stock-recommendation';
 
   /// Generates request headers matching prod-alphaquark's pattern:
   ///   Content-Type: application/json
@@ -153,6 +166,52 @@ class AqApiService {
   }
 
   // ---------------------------------------------------------------------------
+  // CCXT Rebalance APIs
+  // ---------------------------------------------------------------------------
+
+  /// Server-side rebalance calculation (same as rgx_app POST /rebalance/calculate).
+  /// Returns { buy: [{symbol, quantity, exchange, price}], sell: [...] }.
+  /// Passes broker credentials so CCXT can fetch live holdings from broker.
+  ///
+  /// Uses [buildBrokerPayloadFields] (matching web's rebalanceHelpers.js)
+  /// to map broker-specific credential field names.
+  Future<http.Response> rebalanceCalculate({
+    required String userEmail,
+    required String modelName,
+    required String advisor,
+    required String modelId,
+    String userBroker = 'DummyBroker',
+    String userFund = '0',
+    int flag = 0,
+    BrokerConnection? brokerCredentials,
+  }) async {
+    final body = <String, dynamic>{
+      'userEmail': userEmail,
+      'userBroker': userBroker,
+      'modelName': modelName,
+      'advisor': advisor,
+      'model_id': modelId,
+      'userFund': userFund,
+      'flag': flag,
+    };
+
+    // Pass broker-specific credentials using the same mapping as
+    // web's buildBrokerPayloadFields() in rebalanceHelpers.js.
+    if (brokerCredentials != null) {
+      body.addAll(buildBrokerPayloadFields(
+        broker: userBroker,
+        credentials: brokerCredentials,
+      ));
+    }
+
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/calculate'),
+      headers: _headers(),
+      body: jsonEncode(body),
+    ).timeout(const Duration(seconds: 30));
+  }
+
+  // ---------------------------------------------------------------------------
   // CCXT Performance APIs
   // ---------------------------------------------------------------------------
 
@@ -165,7 +224,7 @@ class AqApiService {
       key: 'aq/ccxt/performance:$advisor:$modelName',
       fetcher: () => http.post(
         Uri.parse('${ccxtUrl}rebalance/v2/get-portfolio-performance'),
-        headers: {'Content-Type': 'application/json'},
+        headers: _headers(),
         body: jsonEncode({'advisor': advisor, 'modelName': modelName}),
       ).timeout(const Duration(seconds: 10)),
     );
@@ -186,7 +245,7 @@ class AqApiService {
     );
     return CacheService.instance.cachedGet(
       key: 'aq/ccxt/index-data:$symbol:$startDate:$endDate',
-      fetcher: () => http.get(uri, headers: {'Content-Type': 'application/json'})
+      fetcher: () => http.get(uri, headers: _headers())
           .timeout(const Duration(seconds: 10)),
     );
   }
@@ -194,6 +253,36 @@ class AqApiService {
   // ---------------------------------------------------------------------------
   // Broker APIs
   // ---------------------------------------------------------------------------
+
+  /// Register a nonce with the centralized OAuth callback server.
+  /// Matching web's brokerAuth.js registerCallback() — used for brokers
+  /// that don't pass state back in OAuth redirect (Angel One, AliceBlue).
+  Future<String?> registerBrokerCallback({
+    required String broker,
+    required String nonce,
+    String returnPath = '/stock-recommendation',
+  }) async {
+    try {
+      final resp = await http.post(
+        Uri.parse('https://alphaquark.in/api/deploy/broker/register'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'origin': 'https://$advisorSubdomain.alphaquark.in',
+          'broker': broker,
+          'returnPath': returnPath,
+          'nonce': nonce,
+        }),
+      ).timeout(const Duration(seconds: 5));
+
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        return data['nonce']?.toString() ?? nonce;
+      }
+    } catch (e) {
+      debugPrint('[AqApi] registerBrokerCallback failed: $e');
+    }
+    return null;
+  }
 
   /// Get available brokers for a user + model combo
   Future<http.Response> getAvailableBrokers({
@@ -217,8 +306,58 @@ class AqApiService {
     );
   }
 
-  /// Connect a broker (send API key / credentials)
-  Future<http.Response> connectBroker({
+  // ── User lookup ─────────────────────────────────────────────────────
+  String? _cachedObjectId;
+  Map<String, dynamic>? _cachedUserDetails;
+
+  /// Get the user's AQ MongoDB ObjectId from their email.
+  /// Required by broker-specific endpoints (update-key, connect-broker).
+  Future<String?> getUserObjectId(String email) async {
+    if (_cachedObjectId != null) return _cachedObjectId;
+    final details = await getUserDetails(email);
+    return details?['_id'] as String?;
+  }
+
+  /// Get full user details from AQ backend.
+  /// Matches RGX getUserDeatils(): GET api/user/getUser/{email}.
+  /// Returns user object with fields like _id, ddpi_status, apiKey, secretKey, etc.
+  Future<Map<String, dynamic>?> getUserDetails(String email) async {
+    if (_cachedUserDetails != null) return _cachedUserDetails;
+    try {
+      final encodedEmail = Uri.encodeComponent(email);
+      final resp = await http.get(
+        Uri.parse('${baseUrl}api/user/getUser/$encodedEmail'),
+        headers: _headers(),
+      ).timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        // Backend may return { User: {...} } or the user object directly
+        final user = data is Map && data.containsKey('User')
+            ? Map<String, dynamic>.from(data['User'])
+            : (data is Map ? Map<String, dynamic>.from(data) : null);
+        if (user != null) {
+          _cachedUserDetails = user;
+          _cachedObjectId = user['_id'] as String?;
+          debugPrint('[AqApiService] getUserDetails: id=$_cachedObjectId');
+          return user;
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApiService] getUserDetails error: $e');
+    }
+    return null;
+  }
+
+  /// Clear cached user details (call after broker reconnect).
+  void invalidateUserCache() {
+    _cachedUserDetails = null;
+    _cachedObjectId = null;
+  }
+
+  // ── Multi-broker connect (email-based fallback) ───────────────────
+  /// Fallback: connect via multi-broker endpoint using email.
+  /// This stores credentials without server-side validation.
+  Future<http.Response> connectBrokerByEmail({
     required String email,
     required String broker,
     required Map<String, dynamic> brokerData,
@@ -230,7 +369,322 @@ class AqApiService {
     );
   }
 
-  /// Send broker API key to get OAuth login URL (Zerodha example)
+  // ── Credential broker connect (uid-based, validates via CCXT) ─────
+  /// PUT api/user/connect-broker — validates credentials via CCXT.
+  /// Used by: Dhan, AliceBlue, Groww, Angel One callback.
+  Future<http.Response> connectCredentialBroker({
+    required String uid,
+    required String userBroker,
+    required Map<String, dynamic> credentials,
+  }) async {
+    return http.put(
+      Uri.parse('${baseUrl}api/user/connect-broker'),
+      headers: _headers(),
+      body: jsonEncode({'uid': uid, 'user_broker': userBroker, ...credentials}),
+    );
+  }
+
+  // ── Zerodha (Publisher Login / OAuth) ─────────────────────────────
+  /// POST ccxt/zerodha/login-url — gets Kite login URL using company API key.
+  /// Matches RGX: sends { apiKey, site } to CCXT.
+  Future<http.Response> getZerodhaLoginUrl() async {
+    final zerodhaApiKey = dotenv.env['ZERODHA_API_KEY'] ?? '';
+    return http.post(
+      Uri.parse('${ccxtUrl}zerodha/login-url'),
+      headers: _headers(),
+      body: jsonEncode({
+        'apiKey': zerodhaApiKey,
+        'site': advisorSubdomain,
+      }),
+    );
+  }
+
+  /// POST ccxt/zerodha/gen-access-token — exchanges request_token for access_token.
+  /// Matches RGX: sends { apiKey, requestToken } to CCXT.
+  Future<http.Response> exchangeZerodhaToken({
+    required String requestToken,
+  }) async {
+    final zerodhaApiKey = dotenv.env['ZERODHA_API_KEY'] ?? '';
+    return http.post(
+      Uri.parse('${ccxtUrl}zerodha/gen-access-token'),
+      headers: _headers(),
+      body: jsonEncode({
+        'apiKey': zerodhaApiKey,
+        'requestToken': requestToken,
+      }),
+    );
+  }
+
+  /// PUT api/zerodha/update-key — sends encrypted credentials, returns OAuth URL.
+  /// (Used for non-publisher/personal API key flow.)
+  Future<http.Response> connectZerodha({
+    required String uid,
+    required String apiKey,
+    required String secretKey,
+    required String redirectUrl,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    return http.put(
+      Uri.parse('${baseUrl}api/zerodha/update-key'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'apiKey': crypto.encryptCredential(apiKey),
+        'secretKey': crypto.encryptCredential(secretKey),
+        'user_broker': 'Zerodha',
+        'redirect_url': redirectUrl,
+      }),
+    );
+  }
+
+  // ── Upstox ────────────────────────────────────────────────────────
+  /// POST api/upstox/update-key — sends encrypted credentials, returns OAuth URL.
+  Future<http.Response> connectUpstox({
+    required String uid,
+    required String apiKey,
+    required String secretKey,
+    required String redirectUri,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    return http.post(
+      Uri.parse('${baseUrl}api/upstox/update-key'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'apiKey': crypto.encryptCredential(apiKey),
+        'secretKey': crypto.encryptCredential(secretKey),
+        'redirect_uri': redirectUri,
+      }),
+    );
+  }
+
+  /// POST ccxt/upstox/gen-access-token — exchanges OAuth code for access_token.
+  /// Matches RGX upstoxModal.js connectUpstox() flow.
+  Future<http.Response> exchangeUpstoxToken({
+    required String apiKey,
+    required String apiSecret,
+    required String code,
+    required String redirectUri,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}upstox/gen-access-token'),
+      headers: _headers(),
+      body: jsonEncode({
+        'apiKey': apiKey,
+        'apiSecret': apiSecret,
+        'code': code,
+        'redirectUri': redirectUri,
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ── Fyers ─────────────────────────────────────────────────────────
+  /// POST api/fyers/update-key — sends credentials, returns OAuth URL.
+  Future<http.Response> connectFyers({
+    required String uid,
+    required String clientCode,
+    required String secretKey,
+    required String redirectUrl,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    return http.post(
+      Uri.parse('${baseUrl}api/fyers/update-key'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'redirect_url': redirectUrl,
+        'clientCode': clientCode,
+        'secretKey': crypto.encryptCredential(secretKey),
+      }),
+    );
+  }
+
+  /// POST ccxt/fyers/gen-access-token — exchanges auth_code for access_token.
+  /// Matches RGX FyersConnect.js connectFyers() flow.
+  Future<http.Response> exchangeFyersToken({
+    required String clientId,
+    required String clientSecret,
+    required String authCode,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}fyers/gen-access-token'),
+      headers: _headers(),
+      body: jsonEncode({
+        'clientId': clientId,
+        'clientSecret': clientSecret,
+        'authCode': authCode,
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ── HDFC Securities ───────────────────────────────────────────────
+  /// POST api/hdfc/update-key — sends encrypted credentials, returns OAuth URL.
+  Future<http.Response> connectHdfc({
+    required String uid,
+    required String apiKey,
+    required String secretKey,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    return http.post(
+      Uri.parse('${baseUrl}api/hdfc/update-key'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'apiKey': crypto.encryptCredential(apiKey),
+        'secretKey': crypto.encryptCredential(secretKey),
+      }),
+    );
+  }
+
+  /// POST ccxt/hdfc/access-token — exchanges requestToken for accessToken.
+  /// Matches RGX HDFCconnectModal.js connectHdfc() flow.
+  Future<http.Response> exchangeHdfcToken({
+    required String apiKey,
+    required String apiSecret,
+    required String requestToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}hdfc/access-token'),
+      headers: _headers(),
+      body: jsonEncode({
+        'apiKey': apiKey,
+        'apiSecret': apiSecret,
+        'requestToken': requestToken,
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ── ICICI Direct ──────────────────────────────────────────────────
+  /// PUT api/icici/update-key — sends encrypted credentials.
+  /// After success, redirects to ICICI login page.
+  /// Matches RGX icicimodal.js initiateAuth(): no user_broker in payload.
+  Future<http.Response> connectIcici({
+    required String uid,
+    required String apiKey,
+    required String secretKey,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    return http.put(
+      Uri.parse('${baseUrl}api/icici/update-key'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'apiKey': crypto.encryptCredential(apiKey),
+        'secretKey': crypto.encryptCredential(secretKey),
+      }),
+    );
+  }
+
+  /// POST ccxt/icici/customer-details — exchanges apisession for session_token.
+  /// Matches RGX icicimodal.js customer-details flow.
+  Future<http.Response> exchangeIciciToken({
+    required String apiKey,
+    required String accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}icici/customer-details'),
+      headers: _headers(),
+      body: jsonEncode({
+        'apiKey': apiKey,
+        'accessToken': accessToken,
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ── Motilal Oswal ─────────────────────────────────────────────────
+  /// PUT api/motilal-oswal/update-key — sends encrypted credentials, returns OAuth URL.
+  /// Matches RGX MotilalModal.js initiateAuth(): no user_broker, redirect_url without https://.
+  Future<http.Response> connectMotilal({
+    required String uid,
+    required String apiKey,
+    required String clientCode,
+    required String redirectUrl,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    // RGX strips 'https://' from redirect_url before sending
+    final strippedUrl = redirectUrl.replaceFirst('https://', '');
+    return http.put(
+      Uri.parse('${baseUrl}api/motilal-oswal/update-key'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'apiKey': crypto.encryptCredential(apiKey),
+        'clientCode': clientCode,
+        'redirect_url': strippedUrl,
+      }),
+    );
+  }
+
+  // ── Kotak ─────────────────────────────────────────────────────────
+  /// PUT api/kotak/connect-broker — full credential auth with TOTP.
+  Future<http.Response> connectKotak({
+    required String uid,
+    required String apiKey,
+    required String secretKey,
+    required String mobileNumber,
+    required String mpin,
+    required String ucc,
+    required String totp,
+  }) async {
+    final crypto = BrokerCryptoService.instance;
+    return http.put(
+      Uri.parse('${baseUrl}api/kotak/connect-broker'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'apiKey': crypto.encryptCredential(apiKey),
+        'secretKey': crypto.encryptCredential(secretKey),
+        'mobileNumber': mobileNumber,
+        'mpin': mpin,
+        'ucc': ucc,
+        'totp': totp,
+      }),
+    );
+  }
+
+  // ── Axis Securities (SSO OAuth) ─────────────────────────────────
+  /// POST ccxt/axis/login-url — gets SSO redirect URL.
+  /// Matches prod AxisConnection.js.
+  Future<http.Response> axisGetLoginUrl({required String redirectUrl}) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}axis/login-url'),
+      headers: _headers(),
+      body: jsonEncode({'redirectUrl': redirectUrl}),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// POST ccxt/axis/callback — exchanges ssoId for auth tokens.
+  /// Matches prod connectBroker.js Axis SSO callback.
+  Future<http.Response> axisCallback({required String ssoId}) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}axis/callback'),
+      headers: _headers(),
+      body: jsonEncode({'ssoId': ssoId}),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ── Groww OAuth ───────────────────────────────────────────────────
+  /// GET ccxt/groww/login/oauth — returns OAuth redirect URL.
+  /// Matches RGX: uses brokerRedirectUrl with https:// stripped.
+  Future<http.Response> getGrowwOAuthUrl() async {
+    final redirectUri = brokerRedirectUrl.replaceFirst('https://', '');
+    return http.get(
+      Uri.parse('${ccxtUrl}groww/login/oauth?redirectUri=$redirectUri'),
+      headers: _headers(),
+    );
+  }
+
+  /// Generic connectBroker kept for backward compat (delegates to email fallback)
+  Future<http.Response> connectBroker({
+    required String email,
+    required String broker,
+    required Map<String, dynamic> brokerData,
+  }) async {
+    return connectBrokerByEmail(
+        email: email, broker: broker, brokerData: brokerData);
+  }
+
+  /// Generic getBrokerLoginUrl kept for backward compat
   Future<http.Response> getBrokerLoginUrl({
     required String broker,
     required String uid,
@@ -273,35 +727,409 @@ class AqApiService {
     return http.get(uri, headers: _headers());
   }
 
+  /// Disconnect a specific broker.
+  /// Fires multiple API calls in parallel (with timeouts) for speed.
+  Future<http.Response> disconnectBroker({
+    required String email,
+    required String broker,
+  }) async {
+    const timeout = Duration(seconds: 8);
+
+    // Fire all disconnect calls in parallel — don't wait for each sequentially
+    await Future.wait([
+      // Remove from multi-broker store
+      http.post(
+        Uri.parse('${baseUrl}api/user/brokers/disconnect'),
+        headers: _headers(),
+        body: jsonEncode({'email': email, 'broker': broker}),
+      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+
+      // Mark status as disconnected via connect endpoint
+      http.post(
+        Uri.parse('${baseUrl}api/user/brokers/connect'),
+        headers: _headers(),
+        body: jsonEncode({
+          'email': email,
+          'broker': broker,
+          'status': 'disconnected',
+        }),
+      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+
+      // Mark user as not needing a broker
+      http.put(
+        Uri.parse('${ccxtUrl}comms/no-broker-required/save'),
+        headers: _headers(),
+        body: jsonEncode({
+          'userEmail': email,
+          'noBrokerRequired': true,
+        }),
+      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+
+      // Update user document to DummyBroker
+      _disconnectUserBroker(email).catchError((_) => http.Response('', 500)),
+    ]);
+
+    // Switch model portfolios to DummyBroker
+    return changeBrokerModelPortfolio(email: email, broker: 'DummyBroker');
+  }
+
+  /// Helper: update user document broker to DummyBroker via uid-based endpoint.
+  Future<http.Response> _disconnectUserBroker(String email) async {
+    final uid = await getUserObjectId(email);
+    if (uid == null) return http.Response('', 404);
+    return http.put(
+      Uri.parse('${baseUrl}api/user/connect-broker'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'user_broker': 'DummyBroker',
+        'connect_broker_status': 'Disconnected',
+      }),
+    ).timeout(const Duration(seconds: 8));
+  }
+
+  // ── Local broker preference (client-side gate) ──────────────────────
+  // The backend disconnect APIs may not update connect_broker_status reliably,
+  // so we persist a local "no broker" flag to gate rebalance on the client.
+
+  static const _noBrokerKey = 'no_broker_required';
+
+  /// Save local "no broker" preference.
+  Future<void> setNoBrokerPreference(bool noBroker) async {
+    const storage = FlutterSecureStorage();
+    await storage.write(key: _noBrokerKey, value: noBroker ? 'true' : 'false');
+  }
+
+  /// Check local "no broker" preference.
+  Future<bool> getNoBrokerPreference() async {
+    const storage = FlutterSecureStorage();
+    final val = await storage.read(key: _noBrokerKey);
+    return val == 'true';
+  }
+
+  /// PUT comms/no-broker-required/save — marks user as not needing a broker.
+  /// Matching prod connectBroker.js handleContinueWithoutBroker.
+  Future<http.Response> saveNoBrokerRequired(String email) async {
+    return http.put(
+      Uri.parse('${ccxtUrl}comms/no-broker-required/save'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': email,
+        'noBrokerRequired': true,
+      }),
+    );
+  }
+
+  /// Switch the primary (active) broker via CCXT change_broker_model_pf.
+  Future<http.Response> switchPrimaryBroker({
+    required String email,
+    required String broker,
+  }) async {
+    return changeBrokerModelPortfolio(email: email, broker: broker);
+  }
+
+  /// Change broker for model portfolio — CCXT rebalance/change_broker_model_pf.
+  Future<http.Response> changeBrokerModelPortfolio({
+    required String email,
+    required String broker,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/change_broker_model_pf'),
+      headers: _headers(),
+      body: jsonEncode({'user_email': email, 'user_broker': broker}),
+    );
+  }
+
+  // ── EDIS / DDPI / TPIN Sell Authorization ───────────────────────
+
+  /// Zerodha: POST ccxt/zerodha/save-ddpi-status — refreshes DDPI/TPIN status
+  /// from Zerodha API and saves the result to the DB.
+  /// Returns updated { is_authorized_for_sell, ddpi_status } on success.
+  Future<http.Response> zerodhaSaveDdpiStatus({
+    required String email,
+    required String apiKey,
+    required String secretKey,
+    required String accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}zerodha/save-ddpi-status'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': email,
+        'apiKey': apiKey,
+        'secretKey': secretKey,
+        'accessToken': accessToken,
+      }),
+    );
+  }
+
+  /// Zerodha: POST ccxt/zerodha/auth-sell — initiates DDPI/TPIN sell authorization.
+  /// Returns { status: 0, auth_url: "https://..." } on success.
+  /// Matches prod DdpiModal.js: sends decrypted apiKey, secretKey, and accessToken.
+  Future<http.Response> zerodhaAuthSell({
+    required String accessToken,
+    String? apiKey,
+    String? secretKey,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}zerodha/auth-sell'),
+      headers: _headers(),
+      body: jsonEncode({
+        if (apiKey != null) 'apiKey': apiKey,
+        if (secretKey != null) 'secretKey': secretKey,
+        'accessToken': accessToken,
+      }),
+    );
+  }
+
+  /// Dhan: POST ccxt/dhan/generate-tpin — generates TPIN for CDSL authorization.
+  Future<http.Response> dhanGenerateTpin({
+    required String clientId,
+    required String accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}dhan/generate-tpin'),
+      headers: _headers(),
+      body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
+    );
+  }
+
+  /// Dhan: POST ccxt/dhan/enter-tpin — submits TPIN and gets EDIS HTML form.
+  /// Returns { status: 0, data: { edisFormHtml: "..." } }
+  Future<http.Response> dhanEnterTpin({
+    required String clientId,
+    required String accessToken,
+    required String isin,
+    required String symbol,
+    required String exchange,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}dhan/enter-tpin'),
+      headers: _headers(),
+      body: jsonEncode({
+        'clientId': clientId,
+        'accessToken': accessToken,
+        'isin': isin,
+        'symbol': symbol,
+        'exchange': exchange,
+      }),
+    );
+  }
+
+  /// Fyers: POST ccxt/fyers/tpin — generates TPIN for CDSL authorization.
+  Future<http.Response> fyersGenerateTpin({
+    required String clientId,
+    required String accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}fyers/tpin'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
+    );
+  }
+
+  /// Fyers: POST ccxt/fyers/submit-holdings — submits holdings for CDSL authorization.
+  /// Returns { status: 0, data: "<html>...</html>" }
+  Future<http.Response> fyersSubmitHoldings({
+    required String clientId,
+    required String accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}fyers/submit-holdings'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
+    );
+  }
+
+  /// Angel One: POST ccxt/angelone/verify-dis — checks EDIS status and gets CDSL form data.
+  /// Returns { status: 0, edis: true/false, data: { DPId, ReqId, TransDtls } }
+  Future<http.Response> angelOneVerifyDis({
+    required String clientId,
+    required String jwtToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}angelone/verify-dis'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'clientId': clientId, 'jwtToken': jwtToken}),
+    );
+  }
+
+  /// PUT /api/update-edis-status — persist is_authorized_for_sell after DDPI/TPIN auth.
+  /// Matching prod UpdateRebalanceModal.js / DdpiModal.js handleProceed().
+  Future<http.Response> updateEdisStatus({
+    required String uid,
+    required bool isAuthorizedForSell,
+    required String userBroker,
+  }) async {
+    return http.put(
+      Uri.parse('${baseUrl}api/update-edis-status'),
+      headers: _headers(),
+      body: jsonEncode({
+        'uid': uid,
+        'is_authorized_for_sell': isAuthorizedForSell,
+        'user_broker': userBroker,
+      }),
+    );
+  }
+
+  /// GET Dhan EDIS status — live check whether holdings are authorized for sell.
+  /// Matching prod UpdateRebalanceModal.js dhanEdisStatus check.
+  Future<http.Response> getDhanEdisStatus({
+    required String clientId,
+    required String accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}dhan/edis-status'),
+      headers: _headers(),
+      body: jsonEncode({
+        'clientId': clientId,
+        'accessToken': accessToken,
+      }),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Order APIs
   // ---------------------------------------------------------------------------
 
-  /// Place orders via the unified order placement endpoint
-  Future<http.Response> placeOrders({
-    required String userBroker,
-    required String apiKey,
-    required String jwtToken,
+  /// Convert Angel One / generic symbols to Zerodha format via CCXT.
+  /// Matching web's brokerPublisher.js convertSymbolsToZerodha().
+  /// Returns a map of { originalSymbol: { zerodha_symbol, exchange, lot_size } }.
+  Future<Map<String, Map<String, dynamic>>> convertSymbolsToZerodha(
+      List<String> symbols) async {
+    try {
+      final resp = await http.post(
+        Uri.parse('${ccxtUrl}zerodha/convert-symbol'),
+        headers: _headers(),
+        body: jsonEncode({'symbols': symbols}),
+      ).timeout(const Duration(seconds: 10));
+
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        if (data is Map) {
+          return data.map((k, v) => MapEntry(
+              k.toString(), Map<String, dynamic>.from(v as Map)));
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApi] convertSymbolsToZerodha failed: $e');
+    }
+    return {};
+  }
+
+  /// Process trades via CCXT rebalance/process-trade — the correct endpoint
+  /// used by the RGX web app for ALL broker order execution.
+  Future<http.Response> processTrade({
+    required String email,
+    required String broker,
+    required String modelName,
+    required String modelId,
+    required String advisor,
+    required String uniqueId,
     required List<Map<String, dynamic>> trades,
+    // Matching prod ProcessTrades.js: send both clientCode and accessToken.
     String? clientCode,
-    String? secretKey,
-    String? viewToken,
-    String? sid,
-    String? serverId,
+    String? accessToken,
+    // Corporate action pending info (matching prod UpdateRebalanceModal.js)
+    List<Map<String, dynamic>>? caPendingInfo,
   }) async {
     return http.post(
-      Uri.parse('${baseUrl}api/process-trades/order-place'),
+      Uri.parse('${ccxtUrl}rebalance/process-trade'),
       headers: _headers(),
       body: jsonEncode({
-        'user_broker': userBroker,
-        'apiKey': apiKey,
-        'jwtToken': jwtToken,
+        'user_broker': broker,
+        'user_email': email,
         'trades': trades,
+        'model_id': modelId,
+        'modelName': modelName,
+        'advisor': advisor,
+        'unique_id': uniqueId,
         if (clientCode != null) 'clientCode': clientCode,
-        if (secretKey != null) 'secretKey': secretKey,
-        if (viewToken != null) 'viewToken': viewToken,
-        if (sid != null) 'sid': sid,
-        if (serverId != null) 'serverId': serverId,
+        if (accessToken != null) 'accessToken': accessToken,
+        'caPendingInfo': caPendingInfo ?? [],
+      }),
+    ).timeout(const Duration(seconds: 120));
+  }
+
+  /// Zerodha publisher: update DB before WebView basket redirect.
+  /// POST api/zerodha/model-portfolio/update-reco-with-zerodha-model-pf
+  Future<http.Response> updateZerodhaRecoBeforeBasket({
+    required List<Map<String, dynamic>> stockDetails,
+    required String email,
+    required String advisor,
+  }) async {
+    return http.post(
+      Uri.parse('${baseUrl}api/zerodha/model-portfolio/update-reco-with-zerodha-model-pf'),
+      headers: _headers(),
+      body: jsonEncode({
+        'stockDetails': stockDetails,
+        'leaving_datetime': DateTime.now().toIso8601String(),
+        'email': email,
+        'trade_given_by': advisor,
+      }),
+    );
+  }
+
+  /// Zerodha publisher: record order results after basket redirect success.
+  /// POST api/zerodha/publisher/record-orders
+  Future<http.Response> recordZerodhaOrders({
+    required List<Map<String, dynamic>> stockDetails,
+    required String email,
+    required String modelId,
+    required String modelName,
+    required String advisor,
+    required String uniqueId,
+  }) async {
+    return http.post(
+      Uri.parse('${baseUrl}api/zerodha/publisher/record-orders'),
+      headers: _headers(),
+      body: jsonEncode({
+        'stockDetails': stockDetails,
+        'publisherResults': [{'status': 'success', 'batchIndex': 0}],
+        'userEmail': email,
+        'broker': 'Zerodha',
+        'model_id': modelId,
+        'modelName': modelName,
+        'advisor': advisor,
+        'unique_id': uniqueId,
+      }),
+    );
+  }
+
+  /// Sync Zerodha user portfolio after basket execution.
+  /// POST ccxt/zerodha/user-portfolio
+  Future<http.Response> syncZerodhaUserPortfolio({
+    required String email,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}zerodha/user-portfolio'),
+      headers: _headers(),
+      body: jsonEncode({'user_email': email}),
+    );
+  }
+
+  /// Record publisher execution results (for all brokers).
+  /// POST ccxt/rebalance/record-publisher-results
+  Future<http.Response> recordPublisherResults({
+    required String modelName,
+    required String modelId,
+    required String uniqueId,
+    required String advisor,
+    required List<Map<String, dynamic>> orderResults,
+    required String email,
+    required String broker,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/record-publisher-results'),
+      headers: _headers(),
+      body: jsonEncode({
+        'modelName': modelName,
+        'model_id': modelId,
+        'unique_id': uniqueId,
+        'advisor': advisor,
+        'order_results': orderResults,
+        'user_email': email,
+        'user_broker': broker,
       }),
     );
   }
@@ -369,6 +1197,34 @@ class AqApiService {
         'newBroker': newBroker,
         'migrations': migrations,
       }),
+    );
+  }
+
+  /// Migrate broker records — matching prod ReviewBrokerRecordsModal.js
+  /// POST api/model-portfolio-db-update/migrate-broker-records
+  Future<http.Response> migrateBrokerRecords({
+    required String userEmail,
+    required String newBroker,
+    required List<String> recordIds,
+  }) async {
+    return http.post(
+      Uri.parse('${baseUrl}api/model-portfolio-db-update/migrate-broker-records'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': userEmail,
+        'newBroker': newBroker,
+        'recordIds': recordIds,
+      }),
+    );
+  }
+
+  /// Clean up duplicate subscription records in model_portfolio_user.
+  /// POST ccxt/rebalance/cleanup-duplicate-subscriptions
+  Future<http.Response> cleanupDuplicateSubscriptions(String email) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/cleanup-duplicate-subscriptions'),
+      headers: _headers(),
+      body: jsonEncode({'email': email}),
     );
   }
 
@@ -448,58 +1304,870 @@ class AqApiService {
     required String advisor,
     required List<Map<String, dynamic>> trades,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/process-trade'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'user_email': email,
-        'user_broker': 'DummyBroker',
-        'model_id': modelId,
-        'modelName': modelName,
-        'advisor': advisor,
-        'trades': trades,
-      }),
+    return processTrade(
+      email: email,
+      broker: 'DummyBroker',
+      modelName: modelName,
+      modelId: modelId,
+      advisor: advisor,
+      uniqueId: '${modelId}_${DateTime.now().millisecondsSinceEpoch}_$email',
+      trades: trades,
     );
   }
 
-  /// Update subscriber execution status after DummyBroker confirmation.
+  /// Update subscriber execution status (generic — works for all brokers).
   Future<http.Response> updateSubscriberExecution({
     required String email,
     required String modelName,
     required String advisor,
+    required String broker,
+    String executionStatus = 'executed',
   }) async {
     return http.put(
       Uri.parse('${ccxtUrl}rebalance/update/subscriber-execution'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(),
       body: jsonEncode({
-        'user_email': email,
-        'user_broker': 'DummyBroker',
+        'userEmail': email,
+        'user_broker': broker,
         'modelName': modelName,
         'advisor': advisor,
-        'executionStatus': 'executed',
+        'executionStatus': executionStatus,
       }),
     );
   }
 
-  /// Add user to status-check queue for DummyBroker.
+  /// Cancel a specific order via CCXT.
+  Future<http.Response> cancelOrder({
+    required String email,
+    required String orderId,
+    required String broker,
+    String? apiKey,
+    String? secretKey,
+    String? jwtToken,
+    String? clientCode,
+    String? accessToken,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}order/cancel'),
+      headers: _headers(),
+      body: jsonEncode({
+        'user_email': email,
+        'order_id': orderId,
+        'user_broker': broker,
+        if (apiKey != null) 'apiKey': apiKey,
+        if (secretKey != null) 'secretKey': secretKey,
+        if (jwtToken != null) 'jwtToken': jwtToken,
+        if (clientCode != null) 'clientId': clientCode,
+        if (accessToken != null) 'accessToken': accessToken,
+      }),
+    );
+  }
+
+  /// Fetch latest user portfolio for a model (order statuses).
+  Future<http.Response> getLatestUserPortfolio({
+    required String email,
+    required String modelName,
+    String? broker,
+  }) async {
+    final encodedEmail = Uri.encodeComponent(email);
+    final encodedModel = Uri.encodeComponent(modelName);
+    final uri = Uri.parse('${ccxtUrl}rebalance/user-portfolio/latest/$encodedEmail/$encodedModel')
+        .replace(queryParameters: broker != null ? {'broker': broker} : null);
+    return http.get(uri, headers: _headers());
+  }
+
+  /// Reset execution status to 'toExecute' for retry flow.
+  Future<http.Response> resetExecutionToExecute({
+    required String email,
+    required String modelName,
+    required String advisor,
+    required String broker,
+  }) async {
+    return updateSubscriberExecution(
+      email: email,
+      modelName: modelName,
+      advisor: advisor,
+      broker: broker,
+      executionStatus: 'toExecute',
+    );
+  }
+
+  /// Add user to status-check queue (generic — works for all brokers).
   Future<http.Response> addToStatusCheckQueue({
     required String email,
     required String modelName,
     required String advisor,
+    required String broker,
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}rebalance/add-user/status-check-queue'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(),
       body: jsonEncode({
-        'user_email': email,
-        'broker': 'DummyBroker',
+        'userEmail': email,
         'modelName': modelName,
         'advisor': advisor,
+        'broker': broker,
       }),
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Order book polling (matching prod brokerPublisher.js + UpdateRebalanceModal)
+  // ---------------------------------------------------------------------------
+
+  /// Returns the CCXT order book endpoint for a given broker.
+  /// Matching prod getOrderBookEndpoint() in brokerPublisher.js.
+  String? getOrderBookEndpoint(String broker) {
+    final slug = {
+      'Zerodha': 'zerodha',
+      'Fyers': 'fyers',
+    }[broker];
+    if (slug != null) return '${ccxtUrl}$slug/order-book';
+    return null;
+  }
+
+  /// Fetch broker order book for order-polling fallback.
+  /// POST {ccxtBaseUrl}{broker}/order-book with userEmail.
+  /// Returns list of orders (each with orderId, tradingsymbol, etc.).
+  Future<List<Map<String, dynamic>>> fetchOrderBook(String broker, String email) async {
+    final endpoint = getOrderBookEndpoint(broker);
+    if (endpoint == null) return [];
+    try {
+      final response = await http.post(
+        Uri.parse(endpoint),
+        headers: _headers(),
+        body: jsonEncode({'userEmail': email}),
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final orderBook = data['orderBook'];
+        if (orderBook is List) {
+          return orderBook.cast<Map<String, dynamic>>();
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApi] fetchOrderBook error: $e');
+    }
+    return [];
+  }
+
+  // ---------------------------------------------------------------------------
+  // MPStatusModal helpers (matching prod MPStatusModal.js)
+  // ---------------------------------------------------------------------------
+
+  /// Update user portfolio latest holdings (edit mode save).
+  /// Matches prod MPStatusModal.js updatePortfolio().
+  Future<http.Response> updateUserPortfolioLatest({
+    required String portfolioDocId,
+    required String modelName,
+    required String email,
+    required List<Map<String, dynamic>> orderResults,
+    required String userBroker,
+  }) async {
+    return http.put(
+      Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest'),
+      headers: _headers(),
+      body: jsonEncode({
+        'data': {
+          '_id': {'\$oid': portfolioDocId},
+          'model_name': modelName,
+          'user_email': email,
+          'user_net_pf_model': {
+            'order_results': orderResults,
+            'user_broker': userBroker,
+          },
+        },
+      }),
+    );
+  }
+
+  /// Confirm manually placed orders after failed executions.
+  /// Matches prod MPStatusModal.js confirmManualOrders().
+  Future<http.Response> confirmManualOrders({
+    required String email,
+    required String portfolioDocId,
+    required List<Map<String, dynamic>> updatedPortfolio,
+    required String advisor,
+    required String modelName,
+    required String userBroker,
+    bool allOrdersComplete = false,
+  }) async {
+    return http.put(
+      Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest/keys'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': email,
+        'modelObjectId': portfolioDocId,
+        'modelUserObjectId': portfolioDocId,
+        'updatedPortfolio': updatedPortfolio,
+        'advisor': advisor,
+        'modelName': modelName,
+        'userBroker': userBroker,
+        if (allOrdersComplete) 'allOrdersComplete': true,
+      }),
+    );
+  }
+
+  /// Search for stock symbols (autocomplete for add-stock in edit mode).
+  /// Matches prod MPStatusModal.js symbol search.
+  Future<http.Response> searchSymbol(String query) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}angelone/get-symbol-name-exchange'),
+      headers: _headers(),
+      body: jsonEncode({'symbol': query}),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Angel One Surveillance Check (matching RGX ReviewTradeModal.js)
+  // ---------------------------------------------------------------------------
+
+  /// Check Angel One surveillance status for a list of stocks.
+  /// Returns data with `surveillance` array containing { symbol, found, surveillance }.
+  /// Stocks with surveillance != 'N' and found == true may be rejected via API.
+  Future<http.Response> checkAngelOneSurveillance(
+      List<Map<String, String>> symbols) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}angelone/equity/surveillance'),
+      headers: _headers(),
+      body: jsonEncode(symbols),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Broker Holdings & Corporate Action APIs (matching alphab2b)
+  // ---------------------------------------------------------------------------
+
+  /// Check broker holdings for CA (Corporate Action) pending repair.
+  /// Verifies if shares have been credited at broker after splits/bonus.
+  /// POST /rebalance/check-broker-holdings
+  Future<http.Response> checkBrokerHoldings({
+    required String userEmail,
+    required String userBroker,
+    required List<Map<String, String>> symbols,
+    String? apiKey,
+    String? secretKey,
+    String? accessToken,
+    String? clientCode,
+  }) async {
+    final body = <String, dynamic>{
+      'userEmail': userEmail,
+      'userBroker': userBroker,
+      'symbols': symbols,
+    };
+    if (apiKey != null) body['apiKey'] = apiKey;
+    if (secretKey != null) body['secretKey'] = secretKey;
+    if (accessToken != null) body['accessToken'] = accessToken;
+    if (clientCode != null) body['clientCode'] = clientCode;
+
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/check-broker-holdings'),
+      headers: _headers(),
+      body: jsonEncode(body),
+    ).timeout(const Duration(seconds: 20));
+  }
+
+  /// Fetch LTP (last traded price) for a list of symbols via REST fallback.
+  /// Matching prod marketDataLTP.js: POST /market-data/ltp
+  /// Uses the websocket server's REST endpoint (https://websocket.alphaquark.in).
+  Future<Map<String, double>> fetchMarketDataLtp(
+      List<Map<String, String>> orders) async {
+    final result = <String, double>{};
+    if (orders.isEmpty) return result;
+
+    try {
+      // The WS URL is wss://websocket.alphaquark.in/ltp
+      // The REST equivalent is https://websocket.alphaquark.in/market-data/ltp
+      final wsUrl = dotenv.env['AQ_CCXT_WS_URL'] ?? '';
+      if (wsUrl.isEmpty) return result;
+
+      // Convert wss:// to https:// and strip the /ltp path
+      final baseUrl = wsUrl
+          .replaceFirst('wss://', 'https://')
+          .replaceFirst('ws://', 'http://')
+          .replaceAll(RegExp(r'/ltp$'), '');
+
+      final response = await http.post(
+        Uri.parse('$baseUrl/market-data/ltp'),
+        headers: _headers(),
+        body: jsonEncode({
+          'Orders': orders.map((o) => {
+            'exchange': o['exchange'] ?? 'NSE',
+            'tradingSymbol': o['symbol'] ?? '',
+          }).toList(),
+        }),
+      ).timeout(const Duration(seconds: 12));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final fetched = data['data']?['fetched'];
+        if (fetched is List) {
+          for (final item in fetched) {
+            if (item is Map) {
+              final symbol = (item['tradingSymbol'] ?? '').toString();
+              final ltp = item['ltp'];
+              if (symbol.isNotEmpty && ltp is num && ltp > 0) {
+                result[symbol] = ltp.toDouble();
+              }
+            }
+          }
+        }
+      }
+      debugPrint('[AqApi] fetchMarketDataLtp: ${result.length} prices fetched');
+    } catch (e) {
+      debugPrint('[AqApi] fetchMarketDataLtp error: $e');
+    }
+    return result;
+  }
+
+  /// Fetch index quote from tidistock-node backend.
+  /// GET API_URL/index/quote/:symbol — returns cmp, prev_close, change, change_percent.
+  /// This is the primary reliable source for index data (30s server cache, NSE API + Yahoo fallback).
+  Future<Map<String, double>> fetchIndexQuote(String symbol) async {
+    final result = <String, double>{};
+    try {
+      final apiUrl = dotenv.env['API_URL'] ?? '';
+      if (apiUrl.isEmpty) return result;
+
+      final response = await http.get(
+        Uri.parse('${apiUrl}index/quote/${Uri.encodeComponent(symbol)}'),
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        final data = body['data'] ?? body;
+        if (data is Map) {
+          final cmp = data['cmp'] ?? data['current_value'];
+          final prevClose = data['prev_close'] ?? data['previous_close'];
+          final change = data['change'];
+          final changePct = data['change_percent'];
+          if (cmp is num && cmp > 0) result['cmp'] = cmp.toDouble();
+          if (prevClose is num && prevClose > 0) result['prev_close'] = prevClose.toDouble();
+          if (change is num) result['change'] = change.toDouble();
+          if (changePct is num) result['change_percent'] = changePct.toDouble();
+        }
+      }
+    } catch (e) {
+      debugPrint('[AqApi] fetchIndexQuote($symbol) error: $e');
+    }
+    return result;
+  }
+
+  /// Fetch all major index quotes in parallel from tidistock-node.
+  /// Returns map of {displayKey: {cmp, prev_close, change, change_percent}}.
+  Future<Map<String, Map<String, double>>> fetchAllIndicesQuotes() async {
+    final indices = {
+      'nifty50': '^NSEI',
+      'sensex': '^BSESN',
+      'bankNifty': '^NSEBANK',
+    };
+
+    final results = <String, Map<String, double>>{};
+    final futures = indices.entries.map((entry) async {
+      final quote = await fetchIndexQuote(entry.value);
+      if (quote.isNotEmpty) results[entry.key] = quote;
+    });
+    await Future.wait(futures);
+    return results;
+  }
+
+  /// Fetch previous close prices for market indices.
+  /// POST ccxt/misc/indices-previous-close — matching rgx_app MarketIndices.js.
+  Future<Map<String, double>> getIndicesPreviousClose(
+      List<Map<String, String>> symbols) async {
+    final result = <String, double>{};
+    try {
+      final response = await http.post(
+        Uri.parse('${ccxtUrl}misc/indices-previous-close'),
+        headers: _headers(),
+        body: jsonEncode({'symbols': symbols}),
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        if (body['success'] == true && body['data'] is Map) {
+          final data = body['data'] as Map<String, dynamic>;
+          for (final entry in data.entries) {
+            final val = entry.value;
+            if (val is num && val > 0) {
+              result[entry.key] = val.toDouble();
+            }
+          }
+        }
+      }
+      debugPrint('[AqApi] getIndicesPreviousClose: ${result.length} prices');
+    } catch (e) {
+      debugPrint('[AqApi] getIndicesPreviousClose error: $e');
+    }
+    return result;
+  }
+
+  /// Get the WebSocket base URL (https) for subscribe-array calls.
+  String get websocketBaseUrl {
+    final wsUrl = dotenv.env['AQ_CCXT_WS_URL'] ?? '';
+    return wsUrl
+        .replaceFirst('wss://', 'https://')
+        .replaceFirst('ws://', 'http://')
+        .replaceAll(RegExp(r'/ltp$'), '');
+  }
+
+  /// Subscribe symbols for LTP updates via websocket server.
+  /// POST websocket.alphaquark.in/subscribe-array — matching rgx_app WebSocketManager.js.
+  Future<void> subscribeArrayForLtp(
+      List<Map<String, String>> symbolExchange) async {
+    try {
+      final base = websocketBaseUrl;
+      if (base.isEmpty) return;
+      await http.post(
+        Uri.parse('$base/subscribe-array'),
+        headers: _headers(),
+        body: jsonEncode({
+          'symbolExchange': symbolExchange,
+          'dbName': advisorSubdomain,
+        }),
+      ).timeout(const Duration(seconds: 10));
+    } catch (e) {
+      debugPrint('[AqApi] subscribeArrayForLtp error: $e');
+    }
+  }
+
+  /// Check for upcoming corporate actions (splits, dividends) within N days.
+  /// POST /rebalance/corporate-actions/upcoming
+  Future<http.Response> getUpcomingCorporateActions({
+    required List<String> symbols,
+    int days = 7,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/corporate-actions/upcoming'),
+      headers: _headers(),
+      body: jsonEncode({
+        'symbols': symbols,
+        'days': days,
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// Update user portfolio order results after manual edit.
+  /// PUT /rebalance/update/user-portfolio/latest
+  Future<http.Response> updateLatestUserPortfolio({
+    required String documentId,
+    required String modelName,
+    required String userEmail,
+    required List<Map<String, dynamic>> orderResults,
+    required String userBroker,
+  }) async {
+    return http.put(
+      Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest'),
+      headers: _headers(),
+      body: jsonEncode({
+        'data': {
+          '_id': {'\$oid': documentId},
+          'model_name': modelName,
+          'user_email': userEmail,
+          'user_net_pf_model': {
+            'order_results': orderResults,
+            'user_broker': userBroker,
+          },
+        },
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// Confirm manually-handled failed orders.
+  /// PUT /rebalance/update/user-portfolio/latest/keys
+  Future<http.Response> confirmFailedOrders({
+    required String userEmail,
+    required String modelObjectId,
+    required List<Map<String, dynamic>> updatedPortfolio,
+    required String advisor,
+    required String modelName,
+    required String userBroker,
+    required bool allOrdersComplete,
+  }) async {
+    return http.put(
+      Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest/keys'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': userEmail,
+        'modelObjectId': modelObjectId,
+        'modelUserObjectId': modelObjectId,
+        'updatedPortfolio': updatedPortfolio,
+        'advisor': advisor,
+        'modelName': modelName,
+        'userBroker': userBroker,
+        'allOrdersComplete': allOrdersComplete,
+      }),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// Fetch broker funds/balance.
+  /// GET /ccxt/{broker}/funds or POST /ccxt/fetch-funds
+  Future<http.Response> fetchFunds({
+    required String email,
+    required String broker,
+    String? apiKey,
+    String? secretKey,
+    String? jwtToken,
+    String? clientCode,
+    String? sid,
+    String? serverId,
+  }) async {
+    final body = <String, dynamic>{
+      'userEmail': email,
+      'user_broker': broker,
+    };
+    if (apiKey != null) body['apiKey'] = apiKey;
+    if (secretKey != null) body['secretKey'] = secretKey;
+    if (jwtToken != null) body['accessToken'] = jwtToken;
+    if (clientCode != null) body['clientCode'] = clientCode;
+    if (sid != null) body['sid'] = sid;
+    if (serverId != null) body['serverId'] = serverId;
+
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/fetch-funds'),
+      headers: _headers(),
+      body: jsonEncode(body),
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  /// Fetch live broker holdings via broker-specific CCXT endpoint.
+  /// Matches prod AllHoldings.js fetchAllHoldings() — calls POST {broker}/all-holdings.
+  Future<http.Response> fetchAllHoldings({
+    required String broker,
+    required String userEmail,
+    String? jwtToken,
+    String? clientCode,
+    String? sid,
+    String? serverId,
+  }) async {
+    if (jwtToken == null || jwtToken.isEmpty) {
+      return http.Response('{"error":"no jwtToken"}', 401);
+    }
+
+    String? url;
+    Map<String, dynamic> body = {'accessToken': jwtToken, 'userEmail': userEmail};
+
+    switch (broker) {
+      case 'Axis Securities':
+        url = '${ccxtUrl}axis/all-holdings';
+        break;
+      case 'ICICI Direct':
+        url = '${ccxtUrl}icici/all-holdings';
+        body['exchange'] = 'NSE';
+        break;
+      case 'Upstox':
+        url = '${ccxtUrl}upstox/all-holdings';
+        break;
+      case 'Angel One':
+        url = '${ccxtUrl}angelone/all-holdings';
+        break;
+      case 'Motilal Oswal':
+        url = '${ccxtUrl}motilal-oswal/all-holdings';
+        if (clientCode != null) body['clientCode'] = clientCode;
+        break;
+      case 'Zerodha':
+        url = '${ccxtUrl}zerodha/all-holdings';
+        break;
+      case 'Hdfc Securities':
+        url = '${ccxtUrl}hdfc/all-holdings';
+        break;
+      case 'Kotak':
+        url = '${ccxtUrl}kotak/all-holdings';
+        if (sid != null) body['sid'] = sid;
+        body['serverId'] = serverId ?? '';
+        break;
+      case 'Dhan':
+        url = '${ccxtUrl}dhan/all-holdings';
+        if (clientCode != null) body['clientId'] = clientCode;
+        break;
+      case 'Groww':
+        url = '${ccxtUrl}groww/all-holdings';
+        break;
+      case 'AliceBlue':
+        url = '${ccxtUrl}aliceblue/all-holdings';
+        if (clientCode != null) body['clientId'] = clientCode;
+        break;
+      case 'Fyers':
+        url = '${ccxtUrl}fyers/all-holdings';
+        if (clientCode != null) body['clientId'] = clientCode;
+        break;
+      default:
+        return http.Response('{"error":"unsupported broker"}', 400);
+    }
+
+    return http.post(
+      Uri.parse(url),
+      headers: _headers(),
+      body: jsonEncode(body),
+    ).timeout(const Duration(seconds: 20));
+  }
+
+  /// Fetch repair trades for model portfolios.
+  /// GET /rebalance/repair-trades/{email}
+  Future<http.Response> getRepairTrades(String email) async {
+    final encodedEmail = Uri.encodeComponent(email);
+    return http.get(
+      Uri.parse('${ccxtUrl}rebalance/repair-trades/$encodedEmail'),
+      headers: _headers(),
+    ).timeout(const Duration(seconds: 10));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Notification APIs
+  // ---------------------------------------------------------------------------
+
+  /// Fetch all notifications for a user
+  Future<http.Response> getUserNotifications(String email) async {
+    final encodedEmail = Uri.encodeComponent(email);
+    final uri = Uri.parse('${baseUrl}api/sendnotification/get-user-notifications/$encodedEmail');
+    return http.get(uri, headers: _headers());
+  }
+
+  /// Fetch rebalance notifications only
+  Future<http.Response> getRebalanceNotifications(String email) async {
+    final response = await getUserNotifications(email);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      try {
+        final List<dynamic> allNotifications = json.decode(response.body);
+        final rebalanceNotifications = allNotifications
+            .where((n) => n is Map && (n['type'] == 'rebalance' || n['modelName'] != null))
+            .toList();
+        return http.Response(json.encode(rebalanceNotifications), 200);
+      } catch (e) {
+        return http.Response(json.encode({'error': 'Failed to parse notifications'}), 500);
+      }
+    }
+    return response;
+  }
+
+  /// Mark notification as read
+  Future<http.Response> markNotificationRead(String notificationId) async {
+    // This endpoint may need to be implemented on the backend
+    // For now, return a success response
+    return http.Response('{"status": "success"}', 200);
+  }
+
+  // ---------------------------------------------------------------------------
+  // User Registration & Email Management APIs
+  // ---------------------------------------------------------------------------
+
+  /// Register or update a user on AQ backend (upserts into users + clientlistdatas)
+  Future<http.Response> registerOrUpdateUser({
+    required String email,
+    String? phone,
+    String? name,
+  }) async {
+    return http.put(
+      Uri.parse('${baseUrl}api/user/update/user-details'),
+      headers: _headers(),
+      body: jsonEncode({
+        'email': email,
+        'phoneNumber': phone,
+        'userName': name ?? email.split('@')[0],
+        'advisorName': advisorName,
+      }),
+    ).timeout(const Duration(seconds: 10));
+  }
+
+  /// Create a model_portfolio_user document on ccxt-india
+  /// (replicates what rgx_app does via POST /rebalance/insert-user-doc)
+  Future<http.Response> insertUserDoc({
+    required String email,
+    required String model,
+    required String advisor,
+    required String broker,
+    String? modelId,
+    List<Map<String, dynamic>>? subscriptionAmountRaw,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/insert-user-doc'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': email,
+        'model': model,
+        'advisor': advisor,
+        'userBroker': broker,
+        if (modelId != null) 'model_id': modelId,
+        'subscriptionAmountRaw': subscriptionAmountRaw ?? [],
+      }),
+    );
+  }
+
+  /// Admin email migration — updates all 6 collections without OTP
+  Future<http.Response> adminUpdateEmail({
+    required String oldEmail,
+    required String newEmail,
+  }) async {
+    return http.post(
+      Uri.parse('${baseUrl}api/user/admin-update-email'),
+      headers: _headers(),
+      body: jsonEncode({'oldEmail': oldEmail, 'newEmail': newEmail}),
+    );
+  }
+
+  /// Look up existing user email by phone number on AQ backend
+  Future<String?> findEmailByPhone(String phone) async {
+    try {
+      final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
+      final resp = await http.get(
+        Uri.parse('${baseUrl}api/user/find-by-phone/$cleanPhone'),
+        headers: _headers(),
+      ).timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        return data['email'] as String?;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Email resolution helper
+  // ---------------------------------------------------------------------------
+
+  /// Resolve the user email from secure storage, generating a synthetic email
+  /// from the stored phone number if necessary.  Returns `null` only when
+  /// neither email nor phone is stored (should not happen after login).
+  static Future<String?> resolveUserEmail() async {
+    const storage = FlutterSecureStorage();
+    String? email = await storage.read(key: 'user_email');
+    if (email != null && email.isNotEmpty) return email;
+
+    final phone = await storage.read(key: 'phone_number');
+    if (phone != null && phone.isNotEmpty) {
+      email = UserIdentityService.generateSyntheticEmail(phone);
+      await storage.write(key: 'user_email', value: email);
+      debugPrint('[AqApiService] resolveUserEmail: generated synthetic $email');
+      return email;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Deferred AQ registration (called after HomeScreen loads)
+  // ---------------------------------------------------------------------------
+
+  static Future<void>? _aqRegistrationFuture;
+
+  /// Ensures the user exists on AQ backend. If the stored email is synthetic,
+  /// first checks if a real AQ email exists for this phone. If not, registers
+  /// the synthetic user on AQ. Safe to call multiple times — concurrent callers
+  /// await the same Future.
+  static Future<void> ensureAqRegistration() {
+    _aqRegistrationFuture ??= _doAqRegistration();
+    return _aqRegistrationFuture!;
+  }
+
+  static Future<void> _doAqRegistration() async {
+    try {
+      const storage = FlutterSecureStorage();
+      final email = await storage.read(key: 'user_email');
+      final phone = await storage.read(key: 'phone_number');
+
+      if (email == null || phone == null || phone.isEmpty) return;
+
+      // If user already has a real email, nothing to do
+      if (!UserIdentityService.isSyntheticEmail(email)) {
+        debugPrint('[AQ] Real email present, skipping AQ registration');
+        return;
+      }
+
+      // First check if Tidi backend has a real email (e.g. set by admin)
+      final tidiEmail = await _fetchTidiUserEmail(storage);
+      if (tidiEmail != null &&
+          tidiEmail.isNotEmpty &&
+          !UserIdentityService.isSyntheticEmail(tidiEmail)) {
+        await storage.write(key: 'user_email', value: tidiEmail);
+        debugPrint('[AQ] Found real email from Tidi backend: $tidiEmail');
+        return;
+      }
+
+      // Try to find an existing AQ user by phone
+      final existingEmail = await instance.findEmailByPhone(phone);
+      if (existingEmail != null && existingEmail.isNotEmpty) {
+        await storage.write(key: 'user_email', value: existingEmail);
+        debugPrint('[AQ] Found real AQ email by phone: $existingEmail');
+        return;
+      }
+
+      // Register synthetic user on AQ so subscriptions/lookups work
+      final firstName = await storage.read(key: 'first_name') ?? '';
+      final lastName = await storage.read(key: 'last_name') ?? '';
+      final userName = '$firstName $lastName'.trim();
+      await instance.registerOrUpdateUser(
+        email: email,
+        phone: phone,
+        name: userName.isNotEmpty ? userName : null,
+      ).timeout(const Duration(seconds: 10));
+      debugPrint('[AQ] Registered synthetic user on AQ');
+    } catch (e) {
+      debugPrint('[AQ] ensureAqRegistration failed (non-blocking): $e');
+    }
+  }
+
+  /// Fetch the user's email from the Tidi backend (GET /api/user).
+  /// Returns the email if set by admin or user, or null.
+  static Future<String?> _fetchTidiUserEmail(FlutterSecureStorage storage) async {
+    try {
+      final token = await storage.read(key: 'token');
+      if (token == null || token.isEmpty) return null;
+
+      final apiUrl = dotenv.env['API_URL'] ?? '';
+      if (apiUrl.isEmpty) return null;
+
+      final resp = await http.get(
+        Uri.parse('${apiUrl}api/user'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 8));
+
+      if (resp.statusCode == 200) {
+        final body = jsonDecode(resp.body);
+        final data = body['data'];
+        if (data != null) {
+          final email = data['email'] as String?;
+          if (email != null && email.isNotEmpty) return email;
+        }
+      }
+    } catch (e) {
+      debugPrint('[AQ] _fetchTidiUserEmail failed: $e');
+    }
+    return null;
+  }
+
+  /// Reset the registration flag (call on logout).
+  static void resetAqRegistration() {
+    _aqRegistrationFuture = null;
+  }
+
   /// Convert pricing tier name to duration in days
+  // ---------------------------------------------------------------------------
+  // Coupon Validation
+  // ---------------------------------------------------------------------------
+
+  /// Validate a coupon code against the AQ backend.
+  /// Returns the decoded JSON response body (includes discountType, discountValue,
+  /// discountedAmount on success, or message on error).
+  Future<Map<String, dynamic>> validateCoupon({
+    required String couponCode,
+    required String planId,
+    required int amount,
+  }) async {
+    final uri = Uri.parse('${baseUrl}api/offers/coupon-check').replace(
+      queryParameters: {
+        'couponCode': couponCode,
+        'planId': planId,
+        'amount': amount.toString(),
+      },
+    );
+    final response = await http
+        .get(uri, headers: _headers())
+        .timeout(const Duration(seconds: 10));
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   static int _tierToDays(String tier) {
     switch (tier.toLowerCase()) {
       case 'monthly':

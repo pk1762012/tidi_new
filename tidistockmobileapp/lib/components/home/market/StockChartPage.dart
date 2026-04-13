@@ -4,7 +4,8 @@ import '../../../widgets/customScaffold.dart';
 
 class StockChartPage extends StatelessWidget {
   final String symbol;
-  const StockChartPage({super.key, required this.symbol});
+  final String exchange;
+  const StockChartPage({super.key, required this.symbol, this.exchange = 'NSE'});
 
   @override
   Widget build(BuildContext context) {
@@ -17,7 +18,7 @@ class StockChartPage extends StatelessWidget {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SizedBox.expand(   // fills all remaining space
-          child: TradingViewUrlChart(symbol: symbol),
+          child: TradingViewUrlChart(symbol: symbol, exchange: exchange),
         ),
       )
     );

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'portfolio_stock.dart';
@@ -69,9 +70,11 @@ class PerformanceData {
       totalReturn:    _toDouble(returns['total']       ?? json['total_return'] ?? json['totalReturn']),
       ytdReturn:      _toDouble(returns['ytd']         ?? json['ytd_return']   ?? json['ytdReturn']),
       oneYearReturn:  _toDouble(returns['1y']          ?? returns['1yrReturn'] ?? json['one_year_return'] ?? json['oneYearReturn']),
-      volatility:     _toDoublePct(risk['volatility']    ?? json['volatility']),
-      valueAtRisk:    _toDoublePct(risk['var']           ?? json['value_at_risk'] ?? json['valueAtRisk']),
-      cvar:           _toDoublePct(risk['cvar']          ?? json['cvar']),
+      // Backend (cagr_quantstats.py run_all_dict) already multiplies by 100
+      // so these are already in percentage — don't double-multiply
+      volatility:     _toDouble(risk['volatility']    ?? risk['volatilityAnnual'] ?? json['volatility']),
+      valueAtRisk:    _toDouble(risk['var']           ?? json['value_at_risk'] ?? json['valueAtRisk']),
+      cvar:           _toDouble(risk['cvar']          ?? json['cvar']),
       ulcerIndex:     _toDouble(risk['ulcer_index']    ?? json['ulcer_index']  ?? json['ulcerIndex']),
       maxDrawdown:    _toDouble(json['drawdown']       ?? json['max_drawdown'] ?? json['maxDrawdown']),
       avgDrawdown:    _toDouble(json['avg_drawdown']   ?? json['avgDrawdown']),
@@ -253,8 +256,31 @@ class ModelPortfolio {
     // Handle lastUpdated: Plans API uses 'updated_at', model_portfolio uses 'last_updated'
     final lastUpdatedRaw = json['last_updated'] ?? json['updated_at'];
 
-    // Parse pricing tiers from Plans API
-    final pricing = _parsePricing(json['pricing']);
+    // Parse pricing tiers from Plans API - try multiple field names.
+    // For planType "recurring"/"combined": pricing is in the `pricing` map.
+    // For planType "onetime": pricing is in the `onetimeOptions` array.
+    var pricing = _parsePricing(json['pricing']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['price']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['cost']);
+    if (pricing.isEmpty) pricing = _parsePricing(json['subscriptionCost']);
+
+    // Onetime plans: parse from onetimeOptions array
+    // Structure: [{ "amount": 3000, "duration": 180, "label": "HalfYearly", "gst": true }, ...]
+    if (pricing.isEmpty) {
+      final onetimeOptions = json['onetimeOptions'];
+      if (onetimeOptions is List && onetimeOptions.isNotEmpty) {
+        for (final opt in onetimeOptions) {
+          if (opt is Map) {
+            final amount = opt['amount'];
+            final label = (opt['label'] ?? opt['duration']?.toString() ?? 'onetime').toString().toLowerCase();
+            final parsed = amount is num ? amount.toInt() : int.tryParse(amount?.toString() ?? '');
+            if (parsed != null && parsed > 0) {
+              pricing[label] = parsed;
+            }
+          }
+        }
+      }
+    }
 
     // Parse performance data if available
     final perfRaw = json['performance_data'] ?? json['performanceData'];
@@ -314,7 +340,10 @@ class ModelPortfolio {
       'monthly': '/mo',
       'quarterly': '/qtr',
       'half_yearly': '/6mo',
+      'half-yearly': '/6mo',
+      'halfyearly': '/6mo',
       'yearly': '/yr',
+      'onetime': '',
     };
     final sorted = pricing.entries.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
@@ -366,19 +395,58 @@ class ModelPortfolio {
   }
 
   /// Parse pricing tiers from Plans API response.
+  /// Handles multiple formats:
+  ///   Map   → {"monthly": 999, "quarterly": 2499}
+  ///   num   → 999  (treated as one-time)
+  ///   String → "999" (treated as one-time)
+  ///   List  → [{"tier": "monthly", "amount": 999}, ...]
   static Map<String, int> _parsePricing(dynamic raw) {
-    if (raw == null || raw is! Map) return {};
-    final result = <String, int>{};
-    for (final e in raw.entries) {
-      if (e.value == null) continue;
-      final parsed = e.value is num
-          ? e.value.toInt()
-          : int.tryParse(e.value.toString());
-      if (parsed != null && parsed != 0) {
-        result[e.key.toString()] = parsed;
-      }
+    if (raw == null) return {};
+
+    // Plain number → single "onetime" tier
+    if (raw is num) {
+      final val = raw.toInt();
+      return val > 0 ? {'onetime': val} : {};
     }
-    return result;
+
+    // Numeric string → single "onetime" tier
+    if (raw is String) {
+      final val = int.tryParse(raw);
+      return (val != null && val > 0) ? {'onetime': val} : {};
+    }
+
+    // List of tier objects → [{"tier": "monthly", "amount": 999}]
+    if (raw is List) {
+      final result = <String, int>{};
+      for (final item in raw) {
+        if (item is Map) {
+          final tier = (item['tier'] ?? item['name'] ?? item['duration'] ?? 'onetime').toString();
+          final amount = item['amount'] ?? item['price'] ?? item['cost'];
+          final parsed = amount is num ? amount.toInt() : int.tryParse(amount.toString());
+          if (parsed != null && parsed > 0) {
+            result[tier] = parsed;
+          }
+        }
+      }
+      return result;
+    }
+
+    // Map → standard format {"monthly": 999}
+    if (raw is Map) {
+      final result = <String, int>{};
+      for (final e in raw.entries) {
+        if (e.value == null) continue;
+        final parsed = e.value is num
+            ? e.value.toInt()
+            : int.tryParse(e.value.toString());
+        if (parsed != null && parsed != 0) {
+          result[e.key.toString()] = parsed;
+        }
+      }
+      return result;
+    }
+
+    return {};
   }
 
   /// Safely parse a dynamic value (num or String) to int.

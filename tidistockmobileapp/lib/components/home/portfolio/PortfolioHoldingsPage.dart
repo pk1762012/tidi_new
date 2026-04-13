@@ -3,9 +3,11 @@ import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_holding.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/DataRepository.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
+import 'RebalanceHistoryPage.dart';
 import 'RebalanceReviewPage.dart';
 
 class PortfolioHoldingsPage extends StatefulWidget {
@@ -57,12 +59,16 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
         }
       }
 
-      // Fetch subscription data
+      // Fetch subscription data — invalidate cache first for fresh data
+      final broker = selectedBroker == 'ALL' ? null : selectedBroker;
+      CacheService.instance.invalidateByPrefix('aq/subscription-raw:${widget.email}:${widget.portfolio.modelName}');
       final response = await AqApiService.instance.getSubscriptionRawAmount(
         email: widget.email,
         modelName: widget.portfolio.modelName,
-        userBroker: selectedBroker == 'ALL' ? null : selectedBroker,
+        userBroker: broker,
       );
+
+      debugPrint('[Holdings] getSubscriptionRawAmount status=${response.statusCode} body=${response.body.length > 200 ? response.body.substring(0, 200) : response.body}');
 
       if (response.statusCode == 200 && mounted) {
         final data = await DataRepository.parseJsonMap(response.body);
@@ -70,17 +76,28 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
 
         if (subData != null) {
           _parseHoldings(subData);
+        } else {
+          debugPrint('[Holdings] subData is null');
         }
       }
       if (mounted) setState(() => loading = false);
-    } catch (_) {
+      // Fetch live LTP for P&L after holdings are loaded
+      await _fetchLiveLtp();
+    } catch (e) {
+      debugPrint('[Holdings] _fetchHoldings error: $e');
       if (mounted) setState(() => loading = false);
     }
   }
 
   void _parseHoldings(Map<String, dynamic> subData) {
-    final userNetPf = subData['user_net_pf_model'] ?? [];
     final List<PortfolioHolding> parsed = [];
+
+    // Support multiple possible response shapes from the backend
+    final userNetPf = subData['user_net_pf_model'] ??
+        subData['net_pf_model'] ??
+        subData['holdings'] ??
+        subData['stocks'] ??
+        [];
 
     if (userNetPf is List && userNetPf.isNotEmpty) {
       // The latest entry contains current holdings
@@ -90,7 +107,11 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       if (latest is List) {
         stockList = latest;
       } else if (latest is Map) {
-        stockList = latest['stocks'] ?? latest['holdings'] ?? [];
+        stockList = latest['stocks'] ??
+            latest['holdings'] ??
+            latest['stock_list'] ??
+            latest['order_results'] ??
+            [];
       }
 
       for (final stock in stockList) {
@@ -98,20 +119,21 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
           parsed.add(PortfolioHolding.fromJson(stock));
         }
       }
-    }
-
-    // Calculate totals
-    double invested = 0;
-    double current = 0;
-    for (final h in parsed) {
-      invested += h.investedValue;
-      current += h.currentValue;
+    } else if (userNetPf is Map) {
+      // Some backends return a map with a list inside
+      final list = userNetPf['stocks'] ?? userNetPf['holdings'] ?? [];
+      if (list is List) {
+        for (final stock in list) {
+          if (stock is Map<String, dynamic>) {
+            parsed.add(PortfolioHolding.fromJson(stock));
+          }
+        }
+      }
     }
 
     setState(() {
       holdings = parsed;
-      totalInvested = invested;
-      totalCurrent = current;
+      _recalcTotals();
     });
   }
 
@@ -121,6 +143,68 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       setState(() {
         hasPendingRebalance = latest.hasPendingExecution(widget.email);
       });
+    }
+  }
+
+  void _recalcTotals() {
+    double inv = 0, cur = 0;
+    for (final h in holdings) {
+      inv += h.investedValue;
+      cur += h.currentValue;
+    }
+    totalInvested = inv;
+    totalCurrent = cur;
+  }
+
+  /// Fetch live LTP for all holdings to compute real P&L.
+  Future<void> _fetchLiveLtp() async {
+    if (holdings.isEmpty) return;
+    try {
+      // fetchMarketDataLtp expects 'symbol' key (mapped to tradingSymbol internally)
+      final orders = holdings
+          .where((h) => h.symbol.isNotEmpty && !h.symbol.contains('CASH'))
+          .map((h) => {
+                'symbol': h.symbol,
+                'exchange': h.exchange ?? 'NSE',
+              })
+          .toList();
+      if (orders.isEmpty) return;
+
+      debugPrint('[Holdings] Fetching LTP for ${orders.length} symbols');
+      final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
+      debugPrint('[Holdings] LTP fetched: ${ltpMap.length} prices (${ltpMap.entries.take(3).map((e) => '${e.key}=${e.value}').join(', ')})');
+      if (ltpMap.isEmpty || !mounted) return;
+
+      // Update holdings with live LTP
+      // Result map is keyed by tradingSymbol (e.g. "MOTHERSON-EQ")
+      final updated = <PortfolioHolding>[];
+      for (final h in holdings) {
+        final ltp = ltpMap[h.symbol];
+        if (ltp != null && ltp > 0) {
+          final pnl = (ltp - h.avgPrice) * h.quantity;
+          final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+          updated.add(PortfolioHolding(
+            symbol: h.symbol,
+            quantity: h.quantity,
+            avgPrice: h.avgPrice,
+            ltp: ltp,
+            pnl: pnl,
+            pnlPercent: pnlPct,
+            allocationPercent: h.allocationPercent,
+            exchange: h.exchange,
+          ));
+        } else {
+          updated.add(h);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          holdings = updated;
+          _recalcTotals();
+        });
+      }
+    } catch (e) {
+      debugPrint('[Holdings] _fetchLiveLtp error: $e');
     }
   }
 
@@ -148,6 +232,10 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
                   _headerCard(),
                   const SizedBox(height: 12),
 
+                  // Last rebalance summary
+                  if (widget.portfolio.rebalanceHistory.isNotEmpty)
+                    _lastRebalanceSummary(),
+
                   // Rebalance notification
                   if (hasPendingRebalance) _rebalanceBanner(),
 
@@ -170,6 +258,94 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _lastRebalanceSummary() {
+    final history = widget.portfolio.rebalanceHistory;
+    if (history.isEmpty) return const SizedBox.shrink();
+
+    final latest = history.last;
+    final dateStr = latest.rebalanceDate != null
+        ? DateFormat("dd MMM yyyy").format(latest.rebalanceDate!)
+        : "—";
+    final stockCount = latest.adviceEntries.length;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          initiallyExpanded: false,
+          title: Row(
+            children: [
+              Icon(Icons.history_rounded, size: 18, color: Colors.grey.shade600),
+              const SizedBox(width: 8),
+              Text("Last Rebalance — $dateStr",
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ],
+          ),
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _rebalStat("Date", dateStr),
+                _rebalStat("Stocks", "$stockCount"),
+                _rebalStat("History", "${history.length} total"),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => RebalanceHistoryPage(
+                        portfolio: widget.portfolio,
+                        email: widget.email,
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.timeline_rounded, size: 16),
+                label: const Text("View Full History"),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1565C0),
+                  side: const BorderSide(color: Color(0xFF1565C0)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _rebalStat(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      ],
     );
   }
 

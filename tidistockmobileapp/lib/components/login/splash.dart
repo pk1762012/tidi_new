@@ -1,11 +1,17 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../screens/homeScreen.dart';
 import '../../screens/welcomeScreen.dart';
 import '../../service/ApiService.dart';
+import '../../service/AqApiService.dart';
 import '../../service/CacheService.dart';
+import '../../service/UpdateCheckService.dart';
+import '../../service/UserIdentityService.dart';
+import '../../widgets/update_prompt_sheet.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -24,11 +30,40 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   void preloadNextScreen() async {
-    String? accessToken = await storage.read(key: 'access_token');
+    // Global safety net: never stay on splash longer than 18 seconds
+    Future.delayed(const Duration(seconds: 18), () {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        debugPrint('[Splash] Safety timeout — forcing navigation');
+        _navigateTo(WelcomeScreen());
+      }
+    });
+
+    String? accessToken;
+    try {
+      accessToken = await storage.read(key: 'access_token')
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint('[Splash] Secure storage read timed out: $e');
+    }
+
+    // Fire update check concurrently with splash delay (runs in parallel)
+    final updateCheck = UpdateCheckService.checkForUpdate();
 
     if (accessToken == null || accessToken.isEmpty) {
       await Future.delayed(const Duration(seconds: 2));
       if (!mounted) return;
+
+      // Show update prompt if available — timeout so we never hang
+      try {
+        final updateResult = await updateCheck.timeout(const Duration(seconds: 6));
+        if (updateResult.updateAvailable && mounted) {
+          await UpdatePromptSheet.showIfNeeded(context, updateResult);
+        }
+      } catch (_) {
+        debugPrint('[Splash] Update check timed out (no token path)');
+      }
+      if (!mounted) return;
+
       _navigateTo(WelcomeScreen());
       return;
     }
@@ -39,6 +74,17 @@ class _SplashScreenState extends State<SplashScreen> {
 
     // Wait for minimum splash duration (no-op if already elapsed)
     await splashDelay;
+    if (!mounted) return;
+
+    // Show update prompt if available — timeout so we never hang
+    try {
+      final updateResult = await updateCheck.timeout(const Duration(seconds: 6));
+      if (updateResult.updateAvailable && mounted) {
+        await UpdatePromptSheet.showIfNeeded(context, updateResult);
+      }
+    } catch (_) {
+      debugPrint('[Splash] Update check timed out');
+    }
     if (!mounted) return;
 
     if (result == _FetchResult.unauthorized) {
@@ -69,7 +115,8 @@ class _SplashScreenState extends State<SplashScreen> {
   Future<dynamic> fetchUserData() async {
     try {
       ApiService apiService = ApiService();
-      final response = await apiService.getUserDetails();
+      final response = await apiService.getUserDetails()
+          .timeout(const Duration(seconds: 12));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body)['data'];
@@ -85,6 +132,27 @@ class _SplashScreenState extends State<SplashScreen> {
         await storage.write(key: 'pan', value: data['pan']?.toString());
         await storage.write(key: 'is_stock_analysis_trial_active', value: data['isStockAnalysisTrialActive'].toString());
 
+        // Store user email for model portfolio API calls.
+        // Only use data already in the response — no network calls here.
+        // AQ registration happens in the background after HomeScreen loads.
+        final email = data['email'] ?? data['Email'] ?? data['userEmail'] ?? data['emailAddress'];
+        if (email != null && email.toString().isNotEmpty) {
+          await storage.write(key: 'user_email', value: email.toString());
+          AqApiService.instance.userEmail = email.toString();
+          debugPrint('[Splash] Stored user_email: ${email.toString()}');
+        } else {
+          // No email from TIDI API — generate synthetic locally (instant)
+          final phone = data['username'] ?? await storage.read(key: 'phone_number');
+          if (phone != null && phone.toString().isNotEmpty) {
+            final syntheticEmail = UserIdentityService.generateSyntheticEmail(phone.toString());
+            await storage.write(key: 'user_email', value: syntheticEmail);
+            AqApiService.instance.userEmail = syntheticEmail;
+            debugPrint('[Splash] Generated synthetic email: $syntheticEmail');
+          } else {
+            debugPrint('[Splash] WARNING: user_email not available and no phone for fallback');
+          }
+        }
+
         final List configs = data['config'] ?? [];
 
         for (final item in configs) {
@@ -96,6 +164,11 @@ class _SplashScreenState extends State<SplashScreen> {
 
         return data;
       } else if (response.statusCode == 401) {
+        // Sign out Firebase/Google to prevent stale session loop
+        // (e.g. deleted account whose token is invalid)
+        try { await GoogleSignIn().signOut(); } catch (_) {}
+        try { await FirebaseAuth.instance.signOut(); } catch (_) {}
+        ApiService.invalidateTokenCache();
         await CacheService.instance.clearAll();
         final FlutterSecureStorage secureStorage = FlutterSecureStorage();
         await secureStorage.deleteAll();
@@ -113,14 +186,16 @@ class _SplashScreenState extends State<SplashScreen> {
     return PopScope(
       canPop: false,
       child: Scaffold(
-        backgroundColor: Colors.white, // or any theme color
-        body: SizedBox.expand(
-          child: Image.asset(
-            'assets/images/tidi_intro_static.png',
-            fit: BoxFit.fill,
+        backgroundColor: Colors.white,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 48),
+            child: Image.asset(
+              'assets/images/tidi_one_1024.png',
+              fit: BoxFit.contain,
+            ),
           ),
         ),
-
       ),
     );
   }

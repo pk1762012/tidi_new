@@ -1,7 +1,10 @@
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:tidistockmobileapp/screens/welcomeScreen.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
+import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -14,10 +17,13 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 
 import '../../../main.dart';
+import '../../../service/SubscriptionService.dart';
 import '../../../theme/theme.dart';
 import '../../../widgets/customScaffold.dart';
 import '../../login/splash.dart';
+import '../academy/WorkshopPage.dart';
 import '../portfolio/BrokerSelectionPage.dart';
+import '../portfolio/ManageBrokersPage.dart';
 import 'SubscriptionPlanScreen.dart';
 import 'SubscriptionTransactionsScreen.dart';
 
@@ -38,7 +44,9 @@ class ProfilePageState extends State<ProfilePage>
   String? firstName;
   String? phoneNumber;
   String? lastName;
+  String? email;
   bool? isSubscribed;
+  bool isTrial = false;
   String? subscriptionEndDate;
   bool isLoading = true;
 
@@ -80,6 +88,7 @@ class ProfilePageState extends State<ProfilePage>
           if (data == null) {
             showErrorSnackBar("No user data found");
             setState(() => isLoading = false);
+            _controller.forward();
             return;
           }
 
@@ -87,7 +96,7 @@ class ProfilePageState extends State<ProfilePage>
           firstName = data['firstName'] ?? '';
           phoneNumber = data['username'] ?? '';
           lastName = data['lastName'] ?? '';
-          isSubscribed = data['isSubscribed'] ?? false;
+          email = (data['email'] ?? '').toString();
           subscriptionEndDate = data['subscriptionEndDate']?.toString() ?? '';
 
           await secureStorage.write(key: 'user_id', value: data['id']?.toString());
@@ -95,6 +104,7 @@ class ProfilePageState extends State<ProfilePage>
           await secureStorage.write(key: 'phone_number', value: data['username']);
           await secureStorage.write(key: 'first_name', value: firstName ?? '');
           await secureStorage.write(key: 'last_name', value: lastName ?? '');
+          await secureStorage.write(key: 'user_email', value: email ?? '');
           await secureStorage.write(key: 'is_subscribed', value: data['isSubscribed'].toString());
           await secureStorage.write(key: 'is_paid', value: data['isPaid'].toString());
           await secureStorage.write(key: 'subscription_end_date', value: data['subscriptionEndDate']?.toString());
@@ -110,8 +120,15 @@ class ProfilePageState extends State<ProfilePage>
             );
           }
 
+          // Check subscription via centralized service (covers paid + trial)
+          final subStatus = await SubscriptionService.getStatus();
+
           if (mounted) {
-            setState(() => isLoading = false);
+            setState(() {
+              isSubscribed = subStatus.hasAccess;
+              isTrial = subStatus.isTrial;
+              isLoading = false;
+            });
             _controller.forward();
           }
         },
@@ -120,6 +137,71 @@ class ProfilePageState extends State<ProfilePage>
       if (!mounted) return;
       showErrorSnackBar("Something went wrong");
       setState(() => isLoading = false);
+      _controller.forward();
+    }
+  }
+
+  /// Result of attempting to change email. When [ok] is false the sheet
+  /// should stay open and [errorMessage] should be shown inline so the
+  /// user can read a full explanation and fix or retry.
+  /// [alreadyLinked] is set when the backend rejected the change because
+  /// another account already owns the email — callers can use it to show
+  /// merge/sign-in guidance in addition to the plain error message.
+  Future<({bool ok, String? errorMessage, bool alreadyLinked})> saveEmailChange(
+      String newEmail) async {
+    try {
+      final response = await ApiService().updateEmail(newEmail);
+      Map<String, dynamic> body = {};
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) body = decoded;
+      } catch (_) {}
+
+      if (response.statusCode == 200 && body['status'] == true) {
+        final data = (body['data'] is Map) ? body['data'] as Map : const {};
+        final aqSyncStatus = data['aqSyncStatus']?.toString() ?? 'skipped';
+        CacheService.instance.invalidate('api/user');
+        if (aqSyncStatus == 'failed') {
+          final aqError = data['aqError']?.toString() ?? 'sync error';
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  "Email updated, but portfolio sync failed ($aqError). "
+                  "Your model portfolio subscriptions may be stale until retry.",
+                ),
+                backgroundColor: Colors.orange.shade700,
+                duration: const Duration(seconds: 6),
+              ),
+            );
+          }
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: const Text("Email updated successfully"),
+                backgroundColor: Colors.green.shade700,
+              ),
+            );
+          }
+        }
+        return (ok: true, errorMessage: null, alreadyLinked: false);
+      }
+
+      // Error path — surface server message inline in the sheet.
+      final alreadyLinked = response.statusCode == 409;
+      final msg = body['message']?.toString() ??
+          (alreadyLinked
+              ? 'This email is already linked to another account.'
+              : 'Failed to update email. Please try again.');
+      return (ok: false, errorMessage: msg, alreadyLinked: alreadyLinked);
+    } catch (e) {
+      debugPrint('[ProfilePage] saveEmailChange error: $e');
+      return (
+        ok: false,
+        errorMessage: 'Could not reach the server. Check your connection and try again.',
+        alreadyLinked: false,
+      );
     }
   }
 
@@ -151,6 +233,12 @@ class ProfilePageState extends State<ProfilePage>
   void showEditProfileSheet() {
     final firstNameController = TextEditingController(text: firstName ?? '');
     final lastNameController = TextEditingController(text: lastName ?? '');
+    final emailController = TextEditingController(text: email ?? '');
+    final originalEmail = (email ?? '').trim().toLowerCase();
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    bool isSaving = false;
+    String? sheetError; // inline error banner state (cleared on edit)
+    bool sheetErrorIsConflict = false; // 409: email owned by another account
 
     final _formKey = GlobalKey<FormState>();
 
@@ -207,7 +295,7 @@ class ProfilePageState extends State<ProfilePage>
 
                         // Title
                         const Text(
-                          "Edit Name",
+                          "Edit Profile",
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 26,
@@ -252,19 +340,198 @@ class ProfilePageState extends State<ProfilePage>
                           },
                         ),
 
-                        const SizedBox(height: 30),
+                        const SizedBox(height: 18),
+
+                        // EMAIL FIELD + HINT + ERROR BANNER + SAVE BUTTON
+                        // Wrapped in a StatefulBuilder so the error banner
+                        // and save spinner can rebuild without rebuilding
+                        // the whole sheet.
+                        StatefulBuilder(builder: (ctx, setSheetState) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        _modernTextField(
+                          controller: emailController,
+                          label: "Email",
+                          icon: Icons.email_outlined,
+                          keyboardType: TextInputType.emailAddress,
+                          onChanged: (_) {
+                            if (sheetError != null) {
+                              setSheetState(() {
+                                sheetError = null;
+                                sheetErrorIsConflict = false;
+                              });
+                            }
+                          },
+                          validator: (value) {
+                            final v = (value ?? '').trim();
+                            if (v.isEmpty) {
+                              return 'Please enter email';
+                            }
+                            if (v.length > 254) {
+                              return 'Email is too long';
+                            }
+                            if (!emailRegex.hasMatch(v)) {
+                              return 'Invalid email format';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        // Linkage explanation — shown as a soft info card
+                        // so the text is legible (previously grey-11 on
+                        // white was barely visible).
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.blue.shade100),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.info_outline, size: 16, color: Colors.blue.shade700),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  "Changing your email updates your model portfolio "
+                                  "and subscription records across the platform.",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.blue.shade900,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Inline error banner — shown when the backend
+                        // rejects the change (bad format, 409 conflict,
+                        // server error). Kept visible until the user edits
+                        // the email field so the message isn't hidden by
+                        // a snackbar that dismisses itself.
+                        if (sheetError != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.red.shade200),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.error_outline,
+                                        size: 18, color: Colors.red.shade700),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        sheetError!,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.red.shade900,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                // For the "already linked" case, give the user
+                                // actionable guidance — they likely have two
+                                // accounts (phone-signup + email-signup) for
+                                // the same human, and this edit flow can't
+                                // merge them. Account merge is a follow-up.
+                                if (sheetErrorIsConflict) ...[
+                                  const SizedBox(height: 8),
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 26),
+                                    child: Text(
+                                      "If this is your other account, sign out "
+                                      "and log in with that email instead. To "
+                                      "merge two accounts, contact support.",
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.red.shade800,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        const SizedBox(height: 22),
 
                         // Save Button
                         SizedBox(
                           height: 55,
                           child: ElevatedButton(
-                            onPressed: () {
-                              if (_formKey.currentState!.validate()) {
-                                saveProfileChanges(
-                                  firstNameController.text.trim(),
-                                  lastNameController.text.trim(),
-                                );
+                            onPressed: isSaving
+                                ? null
+                                : () async {
+                              if (!_formKey.currentState!.validate()) return;
+                              setSheetState(() {
+                                isSaving = true;
+                                sheetError = null;
+                                sheetErrorIsConflict = false;
+                              });
+
+                              final newFirstName = firstNameController.text.trim();
+                              final newLastName = lastNameController.text.trim();
+                              final newEmail = emailController.text.trim().toLowerCase();
+
+                              final nameChanged = newFirstName != (firstName ?? '').trim() ||
+                                  newLastName != (lastName ?? '').trim();
+                              final emailChanged = newEmail != originalEmail;
+
+                              // Save name first (fast, local-only), then email
+                              // (cross-DB propagation). Order matters: if email
+                              // save fails, the user still gets the name update.
+                              if (nameChanged) {
+                                await saveProfileChanges(newFirstName, newLastName);
+                              }
+
+                              bool emailOk = true;
+                              if (emailChanged) {
+                                final result = await saveEmailChange(newEmail);
+                                emailOk = result.ok;
+                                if (!emailOk) {
+                                  setSheetState(() {
+                                    sheetError = result.errorMessage;
+                                    sheetErrorIsConflict = result.alreadyLinked;
+                                  });
+                                }
+                              }
+
+                              if (!mounted) return;
+                              setSheetState(() => isSaving = false);
+
+                              // Close the sheet only if email change succeeded
+                              // (or wasn't attempted). On email failure, keep
+                              // the sheet open so the user can fix + retry
+                              // without re-typing.
+                              if (emailOk && mounted) {
                                 Navigator.pop(context);
+                                // Refresh to pick up new email if email changed
+                                // and name didn't (saveProfileChanges already
+                                // refreshes in the name-change branch).
+                                if (emailChanged && !nameChanged) {
+                                  setState(() {
+                                    isLoading = true;
+                                    _controller.reset();
+                                  });
+                                  await updateUserDetails();
+                                }
                               }
                             },
                             style: ElevatedButton.styleFrom(
@@ -280,27 +547,39 @@ class ProfilePageState extends State<ProfilePage>
                                 borderRadius: BorderRadius.circular(14),
                                 gradient: LinearGradient(
                                   colors: [
-                                    lightColorScheme.primary.withOpacity(0.95),
-                                    lightColorScheme.secondary.withOpacity(0.85),
+                                    lightColorScheme.primary.withOpacity(isSaving ? 0.6 : 0.95),
+                                    lightColorScheme.secondary.withOpacity(isSaving ? 0.55 : 0.85),
                                   ],
                                   begin: Alignment.centerLeft,
                                   end: Alignment.centerRight,
                                 ),
                               ),
-                              child: const Center(
-                                child: Text(
-                                  "Save Changes",
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
+                              child: Center(
+                                child: isSaving
+                                    ? const SizedBox(
+                                        height: 22,
+                                        width: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.4,
+                                          valueColor: AlwaysStoppedAnimation(Colors.white),
+                                        ),
+                                      )
+                                    : const Text(
+                                        "Save Changes",
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
                               ),
                             ),
                           ),
                         ),
+                          ], // end Column children
+                        );
+                        }),
 
                         const SizedBox(height: 24),
                       ],
@@ -321,6 +600,8 @@ class ProfilePageState extends State<ProfilePage>
     required String label,
     required IconData icon,
     String? Function(String?)? validator,
+    TextInputType? keyboardType,
+    void Function(String)? onChanged,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -350,6 +631,8 @@ class ProfilePageState extends State<ProfilePage>
           child: TextFormField(
             controller: controller,
             validator: validator,
+            keyboardType: keyboardType,
+            onChanged: onChanged,
             decoration: InputDecoration(
               prefixIcon: Icon(icon, color: Colors.grey.shade700),
               border: InputBorder.none,
@@ -396,6 +679,7 @@ class ProfilePageState extends State<ProfilePage>
 
   Future<void> logout() async {
     ApiService.invalidateTokenCache();
+    AqApiService.resetAqRegistration();
     await CacheService.instance.clearAll();
     await secureStorage.deleteAll();
     if (!mounted) return;
@@ -407,28 +691,26 @@ class ProfilePageState extends State<ProfilePage>
 
   Future<void> pickImage(ImageSource source) async {
     try {
-      final pickedFile = await picker.pickImage(source: source);
+      final pickedFile = await picker.pickImage(
+        source: source,
+        maxWidth: 800,
+        imageQuality: 60,
+      );
       if (pickedFile == null) return;
 
       final response = await ApiService().uploadProfilePicture(pickedFile);
       if (response.statusCode == 200) {
         CacheService.instance.invalidate('api/user');
-        updateUserDetails();
+        await updateUserDetails();
+        if (mounted) setState(() {});
         showErrorSnackBar("Profile picture updated.");
-        Navigator.of(navigatorKey.currentContext!, rootNavigator: true)
-            .pushAndRemoveUntil(
-          PageRouteBuilder(
-            pageBuilder: (_, __, ___) => const SplashScreen(),
-            transitionDuration: Duration.zero, // No animation
-            reverseTransitionDuration: Duration.zero,
-          ),
-              (route) => false,
-        );
       } else {
-        showErrorSnackBar("Upload failed.");
+        debugPrint('[ProfilePage] Upload failed: ${response.statusCode}');
+        showErrorSnackBar("Upload failed. Please try again.");
       }
     } catch (e) {
-      showErrorSnackBar("Image selection failed.");
+      debugPrint('[ProfilePage] pickImage error: $e');
+      showErrorSnackBar("Image selection failed. Please try again.");
     }
   }
 
@@ -688,57 +970,161 @@ class ProfilePageState extends State<ProfilePage>
                               ),
                             ),
                             const SizedBox(height: 10),
+                            InkWell(
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => CustomScaffold(
+                                      allowBackNavigation: true,
+                                      displayActions: false,
+                                      imageUrl: null,
+                                      menu: "My Workshop Tickets",
+                                      child: const WorkshopPage(),
+                                    ),
+                                  ),
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 20),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [lightColorScheme.primary, lightColorScheme.secondary],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.teal.withOpacity(0.3),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.confirmation_number, color: Colors.blue, size: 20),
+                                    const SizedBox(width: 8),
+                                    const Text(
+                                      "My Workshop Tickets",
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
                             FutureBuilder<String?>(
                               future: secureStorage.read(key: 'user_email'),
-                              builder: (context, snapshot) {
-                                final email = snapshot.data;
+                              builder: (context, emailSnap) {
+                                final email = emailSnap.data;
                                 if (email == null || email.isEmpty) return const SizedBox.shrink();
-                                return InkWell(
-                                  onTap: () {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => BrokerSelectionPage(
-                                          email: email,
+                                return FutureBuilder(
+                                  future: AqApiService.instance.getConnectedBrokers(email),
+                                  builder: (context, brokerSnap) {
+                                    int brokerCount = 0;
+                                    String activeBroker = '';
+                                    if (brokerSnap.hasData && brokerSnap.data!.statusCode == 200) {
+                                      try {
+                                        final data = json.decode(brokerSnap.data!.body);
+                                        final rawData = data['data'];
+                                        final List<dynamic> brokerList;
+                                        if (rawData is List) {
+                                          brokerList = rawData;
+                                        } else if (rawData is Map) {
+                                          brokerList = rawData['connected_brokers'] ?? [];
+                                        } else {
+                                          brokerList = data['connected_brokers'] ?? [];
+                                        }
+                                        brokerCount = brokerList.length;
+                                        for (final b in brokerList) {
+                                          if (b['is_primary'] == true || b['isPrimary'] == true) {
+                                            activeBroker = b['broker'] ?? '';
+                                            break;
+                                          }
+                                        }
+                                        if (activeBroker.isEmpty && brokerList.isNotEmpty) {
+                                          activeBroker = brokerList.first['broker'] ?? '';
+                                        }
+                                      } catch (_) {}
+                                    }
+
+                                    final hasBrokers = brokerCount > 0;
+                                    return InkWell(
+                                      onTap: () {
+                                        if (hasBrokers) {
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => ManageBrokersPage(email: email),
+                                            ),
+                                          ).then((_) => setState(() {}));
+                                        } else {
+                                          BrokerSelectionPage.show(context, email: email)
+                                              .then((_) => setState(() {}));
+                                        }
+                                      },
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [lightColorScheme.primary, lightColorScheme.secondary],
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
+                                          ),
+                                          borderRadius: BorderRadius.circular(12),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: lightColorScheme.primary.withOpacity(0.3),
+                                              blurRadius: 8,
+                                              offset: const Offset(0, 4),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.account_balance, color: Colors.white, size: 20),
+                                            const SizedBox(width: 10),
+                                            Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  hasBrokers
+                                                      ? "$activeBroker${brokerCount > 1 ? ' +${brokerCount - 1}' : ''}"
+                                                      : "No broker connected",
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  hasBrokers ? "Manage connections" : "Tap to connect",
+                                                  style: TextStyle(
+                                                    color: Colors.white.withOpacity(0.7),
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Icon(Icons.chevron_right,
+                                                color: Colors.white.withOpacity(0.7), size: 20),
+                                          ],
                                         ),
                                       ),
                                     );
                                   },
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 20),
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [lightColorScheme.primary, lightColorScheme.secondary],
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                      ),
-                                      borderRadius: BorderRadius.circular(12),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: lightColorScheme.primary.withOpacity(0.3),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: const [
-                                        Icon(Icons.account_balance, color: Colors.blue, size: 20),
-                                        SizedBox(width: 8),
-                                        Text(
-                                          "Connected Brokers",
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
                                 );
                               },
                             ),
@@ -841,6 +1227,9 @@ class ProfilePageState extends State<ProfilePage>
     if (isSubscribed != true) return SizedBox();
 
     final daysLeft = getDaysLeft();
+    final title = isTrial ? "Free Trial Active" : "TIDI Wealth Membership Active";
+    final icon = isTrial ? Icons.access_time : Icons.verified;
+    final iconColor = isTrial ? Colors.orange : Colors.greenAccent.shade700;
 
     return Container(
       margin: const EdgeInsets.only(top: 12),
@@ -848,18 +1237,18 @@ class ProfilePageState extends State<ProfilePage>
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         color: scheme.surface,
-        border: Border.all(color: scheme.primary.withOpacity(0.4), width: 1),
+        border: Border.all(color: isTrial ? Colors.orange.withOpacity(0.4) : scheme.primary.withOpacity(0.4), width: 1),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-            Icon(Icons.verified, color: Colors.greenAccent.shade700, size: 20),
+            Icon(icon, color: iconColor, size: 20),
           const SizedBox(width: 10),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                "TIDI Wealth Membership Active",
+                title,
                 style: TextStyle(
                   color: Colors.black,
                   fontSize: 14,
@@ -1362,7 +1751,31 @@ class ProfilePageState extends State<ProfilePage>
       },
     );
 
-    if (confirmed == true) logout();
+    if (confirmed == true) {
+      try {
+        // Delete account on backend (also deletes Firebase auth user)
+        final response = await ApiService().deleteAccount();
+        if (response.statusCode != 200) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text("Failed to delete account. Please try again.")),
+            );
+          }
+          return;
+        }
+        // Disconnect Google sign-in to prevent re-login
+        try { await GoogleSignIn().disconnect(); } catch (_) {}
+        try { await FirebaseAuth.instance.signOut(); } catch (_) {}
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Error: $e")),
+          );
+        }
+        return;
+      }
+      logout();
+    }
   }
 
 

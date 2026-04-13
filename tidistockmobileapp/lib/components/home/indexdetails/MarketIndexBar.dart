@@ -8,6 +8,8 @@ class MarketIndexBar extends StatefulWidget {
   final double niftyChange;
   final double bankNifty;
   final double bankNiftyChange;
+  final double sensex;
+  final double sensexChange;
   final Map<String, Map<String, double>> otherIndices;
   final bool isLoading;
   final bool hasError;
@@ -19,6 +21,8 @@ class MarketIndexBar extends StatefulWidget {
     required this.niftyChange,
     required this.bankNifty,
     required this.bankNiftyChange,
+    this.sensex = 0,
+    this.sensexChange = 0,
     required this.otherIndices,
     this.isLoading = false,
     this.hasError = false,
@@ -48,7 +52,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
   @override
   void didUpdateWidget(covariant MarketIndexBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.nifty != widget.nifty || oldWidget.bankNifty != widget.bankNifty) {
+    if (oldWidget.nifty != widget.nifty || oldWidget.bankNifty != widget.bankNifty || oldWidget.sensex != widget.sensex) {
       if (!_controller.isAnimating) {
         _controller.forward().then((_) {
           if (mounted) _controller.reverse();
@@ -69,12 +73,12 @@ class _MarketIndexBarState extends State<MarketIndexBar>
     return Colors.grey;
   }
 
-  void _openTradingView(String symbol) {
+  void _openTradingView(String symbol, {String exchange = 'NSE'}) {
     HapticFeedback.selectionClick();
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => StockChartPage(symbol: symbol),
+        builder: (_) => StockChartPage(symbol: symbol, exchange: exchange),
       ),
     );
   }
@@ -307,13 +311,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.isLoading) {
-      return _buildLoadingState();
-    }
-
-    if (widget.hasError) {
-      return _buildErrorState();
-    }
+    final bool showData = !widget.isLoading && !widget.hasError;
 
     return Column(
       children: [
@@ -321,7 +319,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: Colors.white,//lightColorScheme.secondary.withValues(alpha: 0.1),
+            color: Colors.white,
             borderRadius: BorderRadius.circular(22),
             boxShadow: [
               BoxShadow(
@@ -335,11 +333,12 @@ class _MarketIndexBarState extends State<MarketIndexBar>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               InkWell(
-                onTap: () => _openTradingView("NIFTY"),
+                onTap: showData ? () => _openTradingView("NIFTY") : null,
                 child: _buildIndexCard(
                   title: "NIFTY 50",
                   value: widget.nifty,
                   change: widget.niftyChange,
+                  loading: !showData && widget.nifty == 0,
                 ),
               ),
               FadeTransition(
@@ -354,18 +353,19 @@ class _MarketIndexBarState extends State<MarketIndexBar>
                 ),
               ),
               InkWell(
-                onTap: () => _openTradingView("BANKNIFTY"),
+                onTap: showData ? () => _openTradingView("BANKNIFTY") : null,
                 child: _buildIndexCard(
                   title: "BANK NIFTY",
                   value: widget.bankNifty,
                   change: widget.bankNiftyChange,
+                  loading: !showData && widget.bankNifty == 0,
                 ),
               ),
             ],
           ),
         ),
 
-        SizedBox(height: 10),
+        const SizedBox(height: 10),
         // ================= Other Indices Trigger =================
         if (widget.otherIndices.isNotEmpty)
           GestureDetector(
@@ -412,6 +412,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
     required String title,
     required double value,
     required double change,
+    bool loading = false,
   }) {
     final percentageChange =
     (value - change != 0) ? (change / (value - change)) * 100 : 0;
@@ -429,30 +430,44 @@ class _MarketIndexBarState extends State<MarketIndexBar>
           ),
         ),
         const SizedBox(height: 6),
-        Text(
-          value.toStringAsFixed(2),
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
+        // Show "Loading..." when data hasn't arrived (matching rgx_app)
+        loading
+            ? Text(
+                'Loading...',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.grey.shade400,
+                ),
+              )
+            : Text(
+                value.toStringAsFixed(2),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
         const SizedBox(height: 5),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: changeColor.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)} '
-                '(${percentageChange.toStringAsFixed(2)}%)',
-            style: TextStyle(
-              color: changeColor,
-              fontWeight: FontWeight.w700,
-              fontSize: 12,
+        // Hide change row while loading (matching rgx_app)
+        if (!loading)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: changeColor.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '${change >= 0 ? '+' : ''}${change.toStringAsFixed(2)} '
+                  '(${percentageChange.toStringAsFixed(2)}%)',
+              style: TextStyle(
+                color: changeColor,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
             ),
           ),
-        ),
+        if (loading)
+          const SizedBox(height: 20), // reserve space for change row
       ],
     );
   }
@@ -474,7 +489,8 @@ class _MarketIndexBarState extends State<MarketIndexBar>
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () => _openTradingView(symbol),
+        onTap: () => _openTradingView(symbol,
+            exchange: symbol.toUpperCase().contains('SENSEX') ? 'BSE' : 'NSE'),
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

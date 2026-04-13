@@ -178,10 +178,12 @@ class CacheService {
     'api/market/holiday':          const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(days: 30)),
     'api/branch':                  const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(days: 30)),
     'api/course':                  const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(days: 30)),
+    'api/ipo/gmp':                 const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 6)),
     'api/ipo':                     const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 5),  diskTtl: Duration(hours: 6)),
     'api/fii':                     const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
     'stock_analysis':              const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
     'nifty_50_stock_analysis':     const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
+    'fno_stock_analysis':          const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 12)),
     'rss_news':                    const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 5),  diskTtl: Duration(hours: 1)),
     'option-chain':                const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 2), diskTtl: Duration(hours: 1)),
 
@@ -633,6 +635,16 @@ class CacheService {
     for (final key in keysToDelete) {
       _diskCache.delete(key);
     }
+  }
+
+  /// Invalidate all portfolio-related caches for a specific user and model.
+  ///
+  /// Call this after successful order execution so the next portfolio view
+  /// shows fresh data.
+  void invalidatePortfolioData(String email, String modelName) {
+    invalidateByPrefix('aq/subscription-raw:$email:$modelName');
+    invalidate('aq/model-portfolio/subscribed:$email');
+    invalidate('aq/admin/plan/portfolios');
   }
 
   /// Clear all cached data (memory + disk + offline queue).

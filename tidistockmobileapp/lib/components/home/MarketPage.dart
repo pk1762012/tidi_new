@@ -11,9 +11,13 @@ import 'market/IpoListingPage.dart';
 import 'market/PreMarketDialog.dart';
 import 'market/StockAnalysisScreen.dart';
 import 'market/calculators/FinancialCalculatorsPage.dart';
-import 'market/OptionPulsePage.dart';
+import 'market/BestEtfPage.dart';
 import 'market/StockScanner.dart';
 import 'news/NewsScreen.dart';
+import '../../widgets/PortfolioSummaryCard.dart';
+import '../../service/SubscriptionService.dart';
+import '../../widgets/SubscriptionPromptDialog.dart';
+import '../../config/app_config.dart';
 
 
 class MarketPage extends StatefulWidget {
@@ -46,6 +50,8 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
 
   final FlutterSecureStorage secureStorage = const FlutterSecureStorage();
   List<dynamic> stockData = [];
+  bool _stockDataLoading = true;
+  bool _stockDataFailed = false;
 
   // Subscription
   bool isSubscribed = false;
@@ -122,8 +128,8 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
   }
 
   Future<void> loadSubscriptionStatus() async {
-    String? value = await secureStorage.read(key: 'is_subscribed');
-    isSubscribed = value == 'true';
+    final hasAccess = await SubscriptionService.hasAccess();
+    isSubscribed = hasAccess;
   }
 
   Future<void> verifyDeviceFcmIfNeeded(BuildContext context) async {
@@ -215,14 +221,36 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
   }
 
   Future<void> preloadStockData() async {
+    if (mounted) setState(() { _stockDataLoading = true; _stockDataFailed = false; });
     try {
-      await ApiService().getCachedNifty50StockAnalysis(
+      await ApiService().getCachedFNOStockAnalysis(
         onData: (data, {required fromCache}) {
           if (!mounted) return;
-          stockData = data is List ? data : [];
+          setState(() {
+            stockData = data is List ? data : [];
+            _stockDataLoading = false;
+            _stockDataFailed = stockData.isEmpty;
+          });
         },
       );
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[MarketPage] FNO stock load failed: $e — trying Nifty50 fallback');
+      try {
+        await ApiService().getCachedNifty50StockAnalysis(
+          onData: (data, {required fromCache}) {
+            if (!mounted) return;
+            setState(() {
+              stockData = data is List ? data : [];
+              _stockDataLoading = false;
+              _stockDataFailed = stockData.isEmpty;
+            });
+          },
+        );
+      } catch (e2) {
+        debugPrint('[MarketPage] Nifty50 fallback also failed: $e2');
+        if (mounted) setState(() { _stockDataLoading = false; _stockDataFailed = true; });
+      }
+    }
   }
 
   void _showHolidayDialog() async {
@@ -495,7 +523,9 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
                               child: const MarketDataWidget(),
                             ),
                           ),
-                          //const SizedBox(height: 2),
+                          // Portfolio summary card (hidden when smallcase mode is active)
+                          if (AppConfig.advisoryMode == AdvisoryPortfolioMode.modelPortfolio)
+                            const PortfolioSummaryCard(),
                           GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -510,14 +540,24 @@ class MarketPageState extends State<MarketPage> with TickerProviderStateMixin, W
                             itemBuilder: (context, index) {
                               final items = [
                                 {'title': 'Pre-Market', 'icon': Icons.settings_input_antenna, 'color': Colors.blue, 'onTap': () => PreMarketDialog.show(context)},
-                                {'title': 'Stock Analysis', 'icon': Icons.stacked_bar_chart, 'color': Colors.lime, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => StockAnalysisScreen(preloadedStocks: stockData)))},
+                                {'title': 'Stock Analysis', 'icon': Icons.stacked_bar_chart, 'color': Colors.lime, 'onTap': () async {
+                                    if (stockData.isEmpty && !_stockDataLoading) {
+                                      await preloadStockData();
+                                    }
+                                    if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => StockAnalysisScreen(preloadedStocks: stockData)));
+                                }},
                                 {'title': 'Latest News', 'icon': Icons.live_tv, 'color': Colors.deepPurple, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => NewsScreen()))},
                                 {'title': 'Market Holidays', 'icon': Icons.calendar_month_outlined, 'color': Colors.orange, 'onTap': _showHolidayDialog},
                                 {'title': 'Calculators', 'icon': Icons.calculate_outlined, 'color': Colors.teal, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FinancialCalculatorsPage()))},
                                 {'title': 'IPO', 'icon': Icons.new_label_outlined, 'color': Colors.pinkAccent, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const IpoListingPage()))},
                                 {'title': 'FII DII', 'icon': Icons.cast_for_education, 'color': Colors.greenAccent, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FiiDiiDataPage()))},
-                                {'title': 'Option Pulse', 'icon': Icons.monitor_heart_outlined, 'color': Colors.redAccent, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OptionPulsePage()))},
-                                {'title': 'Stock Scanner', 'icon': Icons.radar, 'color': Colors.indigo, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => StockScanner(preloadedStocks: stockData)))},
+                                {'title': 'Best ETFs', 'icon': Icons.pie_chart_outline, 'color': Colors.teal.shade700, 'onTap': () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BestEtfPage()))},
+                                {'title': 'Stock Scanner', 'icon': Icons.radar, 'color': Colors.indigo, 'onTap': () async {
+                                    if (stockData.isEmpty && !_stockDataLoading) {
+                                      await preloadStockData();
+                                    }
+                                    if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => StockScanner(preloadedStocks: stockData)));
+                                }},
                               ];
 
                               final item = items[index];

@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:image/image.dart' as img;
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
@@ -60,7 +58,8 @@ class ApiService {
 
     _tokenCompleter = Completer<String?>();
     try {
-      _cachedToken = await secureStorage.read(key: 'access_token');
+      _cachedToken = await secureStorage.read(key: 'access_token')
+          .timeout(const Duration(seconds: 5));
       _tokenCompleter!.complete(_cachedToken);
     } catch (e) {
       _tokenCompleter!.completeError(e);
@@ -90,7 +89,7 @@ class ApiService {
   }
 
   Future<http.Response> createUser(String fName, String lName, String phoneNumber) async {
-    return http.post(
+    return _resilientHttp(() => http.post(
       Uri.parse(apiUrl + 'api/user/create'),
       headers: {
         'Content-Type': 'application/json',
@@ -100,34 +99,34 @@ class ApiService {
       "lastName": lName,
       "phone_number": phoneNumber
     })
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(const Duration(seconds: 15)));
   }
 
   Future<http.Response> loginUser(String phoneNumber) async {
-    return http.get(
+    return _resilientHttp(() => http.get(
         Uri.parse(apiUrl + 'api/user/login/$phoneNumber'),
         headers: {
           'Content-Type': 'application/json',
         }
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(const Duration(seconds: 15)));
   }
 
   Future<http.Response> verifyOtp(String phoneNumber, String otp) async {
-    return http.get(
+    return _resilientHttp(() => http.get(
         Uri.parse(apiUrl + 'api/user/verify/$phoneNumber/$otp'),
         headers: {
           'Content-Type': 'application/json',
         }
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(const Duration(seconds: 15)));
   }
 
   Future<http.Response> validateUser(String phoneNumber) async {
-    return http.get(
+    return _resilientHttp(() => http.get(
         Uri.parse(apiUrl + 'api/user/validate/$phoneNumber'),
         headers: {
           'Content-Type': 'application/json',
         }
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(const Duration(seconds: 15)));
   }
 
   Future<bool> isAuthenticated() async {
@@ -163,6 +162,18 @@ class ApiService {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  Future<http.Response> redeemPromoCode(String code) async {
+    String? token = await _getToken();
+    return http.post(
+      Uri.parse(apiUrl + 'api/user/redeem-promo'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({"code": code}),
     ).timeout(const Duration(seconds: 15));
   }
 
@@ -271,15 +282,101 @@ class ApiService {
     );
   }
 
+  // ── IPO Alerts API (ipoalerts.in) ────────────────────────────
+
+  static const String _ipoAlertsBaseUrl = 'https://api.ipoalerts.in';
+  static const String _ipoAlertsApiKey =
+      'db3da0321450e5f12bfb1421a433d31a88c0e55f0edae9c8e7736fb300ecedf2';
+
+  /// Fetch all IPOs for a given [status] with pagination from ipoalerts.in.
+  /// For closed/listed, limits to recent 60 days to avoid fetching thousands.
+  Future<List<dynamic>> _fetchIpoAlertsStatus(String status) async {
+    final List<dynamic> allIpos = [];
+    int page = 1;
+    int totalPages = 1;
+    const int pageSize = 1; // API enforces max limit=1
+    // Cap pages: open/upcoming are small; closed/listed use date filter
+    final int maxPages = (status == 'closed') ? 30 : 15;
+
+    // Build date filter for closed/listed to avoid paginating through years of data
+    String dateFilter = '';
+    if (status == 'closed' || status == 'listed') {
+      final now = DateTime.now();
+      final from = now.subtract(const Duration(days: 30));
+      final fmt = (DateTime d) =>
+          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      dateFilter = '&startDate=${fmt(from)}&endDate=${fmt(now)}';
+    }
+
+    do {
+      final uri = Uri.parse(
+        '$_ipoAlertsBaseUrl/ipos?status=$status&limit=$pageSize&page=$page$dateFilter',
+      );
+      debugPrint('[IPO] Fetching: $uri');
+      try {
+        final response = await http.get(uri, headers: {
+          'x-api-key': _ipoAlertsApiKey,
+        }).timeout(const Duration(seconds: 20));
+
+        debugPrint('[IPO] $status page $page -> ${response.statusCode} (${response.body.length} bytes)');
+
+        if (response.statusCode != 200) {
+          debugPrint('[IPO] $status error (${response.statusCode}): ${response.body.length > 300 ? response.body.substring(0, 300) : response.body}');
+          break;
+        }
+
+        final decoded = jsonDecode(response.body);
+        final List ipos = decoded['ipos'] ?? [];
+        allIpos.addAll(ipos);
+
+        totalPages = decoded['meta']?['totalPages'] ?? 1;
+        debugPrint('[IPO] $status page $page: got ${ipos.length} ipos, totalPages=$totalPages');
+        page++;
+      } catch (e) {
+        debugPrint('[IPO] $status page $page exception: $e');
+        break;
+      }
+    } while (page <= totalPages && page <= maxPages);
+
+    return allIpos;
+  }
+
+  /// Fetch IPOs from ipoalerts.in for all relevant statuses and return a
+  /// synthetic [http.Response] containing the combined list.
   Future<http.Response> getIPO() async {
-    String? token = await _getToken();
-    return http.get(
-      Uri.parse(apiUrl + 'api/ipo'),
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
+    debugPrint('[IPO] Fetching from ipoalerts.in...');
+
+    final results = await Future.wait([
+      _fetchIpoAlertsStatus('open'),
+      _fetchIpoAlertsStatus('upcoming'),
+      _fetchIpoAlertsStatus('listed'),
+      _fetchIpoAlertsStatus('closed'),
+    ]);
+
+    final combined = <dynamic>[
+      ...results[0],
+      ...results[1],
+      ...results[2],
+      ...results[3],
+    ];
+
+    // Normalise type: "EQ" → "Mainboard", "SME" stays as-is
+    for (final ipo in combined) {
+      if (ipo is Map) {
+        final t = (ipo['type'] ?? '').toString().toUpperCase();
+        ipo['type'] = (t == 'EQ') ? 'Mainboard' : ipo['type'];
+      }
+    }
+
+    debugPrint('[IPO] ipoalerts total: open=${results[0].length}, '
+        'upcoming=${results[1].length}, listed=${results[2].length}, '
+        'closed=${results[3].length} => ${combined.length}');
+
+    final jsonBody = jsonEncode(combined);
+    return http.Response.bytes(
+      utf8.encode(jsonBody),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8'},
     );
   }
 
@@ -318,18 +415,30 @@ class ApiService {
     );
   }
 
-  Future<http.Response> registerToWorkshop(String date, String branchId) async {
+  Future<http.Response> registerToWorkshop(
+    String date,
+    String branchId, {
+    String? participantName,
+    String? participantPhone,
+    bool? hasStockExperience,
+    bool? hasDematAccount,
+  }) async {
     String? token = await _getToken();
+    final body = <String, dynamic>{
+      "date": date,
+      "branchId": branchId,
+    };
+    if (participantName != null) body["participantName"] = participantName;
+    if (participantPhone != null) body["participantPhone"] = participantPhone;
+    if (hasStockExperience != null) body["hasStockExperience"] = hasStockExperience;
+    if (hasDematAccount != null) body["hasDematAccount"] = hasDematAccount;
     return http.post(
       Uri.parse(apiUrl + 'api/workshop/register'),
       headers: {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({
-        "date": date,
-        "branchId": branchId,
-      }),
+      body: jsonEncode(body),
     );
   }
 
@@ -380,6 +489,30 @@ class ApiService {
     );
   }
 
+  /// POST /api/user/update-email — propagates a user's email change across
+  /// Postgres (users.email, model_portfolio_subscriptions.aqEmail) AND the
+  /// AQ MongoDB backend (6 collections via /api/user/admin-update-email).
+  ///
+  /// Response (200):
+  ///   { status: true, data: { email, aqSyncStatus: 'synced'|'skipped'|'failed',
+  ///                           aqError?: string } }
+  ///
+  /// Callers should check aqSyncStatus — if 'failed', Postgres was updated
+  /// but the AQ MongoDB side still has the old email and the user will not
+  /// see their existing model portfolio subscriptions correctly until a
+  /// retry succeeds.
+  Future<http.Response> updateEmail(String newEmail) async {
+    String? token = await _getToken();
+    return http.post(
+      Uri.parse(apiUrl + 'api/user/update-email'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'newEmail': newEmail}),
+    );
+  }
+
   Future<void> updateDeviceDetails() async {
     try {
       String? token = await _getToken();
@@ -407,32 +540,20 @@ class ApiService {
     }
   }
 
+  Future<http.Response> deleteAccount() async {
+    String? token = await _getToken();
+    return http.delete(
+      Uri.parse(apiUrl + "api/user"),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+  }
+
   Future<http.StreamedResponse> uploadProfilePicture(imageFile) async {
-    File? compressedImage = await compressImage(File(imageFile.path));
     String? token = await _getToken();
     var request = http.MultipartRequest('PATCH', Uri.parse(apiUrl + "api/user/update_profile_picture"));
     request.headers['Authorization'] = 'Bearer $token';
-    request.files.add(await http.MultipartFile.fromPath('file', compressedImage.path));
+    request.files.add(await http.MultipartFile.fromPath('file', imageFile.path));
     return request.send();
-  }
-
-  Future<File> compressImage(File imageFile) async {
-    final image = img.decodeImage(await imageFile.readAsBytes());
-
-    // Resize the image before compressing
-    final resizedImage = img.copyResize(image!, width: 800); // Resize to a width of 800 pixels
-
-    // Compress the resized image
-    final compressedImage = img.encodeJpg(resizedImage, quality: 60); // Adjust the quality
-
-    final String fileName = imageFile.uri.pathSegments.last;
-    final String directory = imageFile.parent.path;
-    final compressedImagePath = '$directory/compressed_$fileName';
-
-    final compressedImageFile = File(compressedImagePath);
-    await compressedImageFile.writeAsBytes(compressedImage);
-
-    return compressedImageFile;
   }
 
 
@@ -487,18 +608,23 @@ class ApiService {
   Future<http.Response> subscribeFreeModelPortfolio({
     required String planId,
     required String strategyId,
+    String? email,
   }) async {
     String? token = await _getToken();
+    final body = <String, dynamic>{
+      'planId': planId,
+      'strategyId': strategyId,
+    };
+    if (email != null && email.isNotEmpty) {
+      body['email'] = email;
+    }
     return http.post(
       Uri.parse(apiUrl + 'api/user/model-portfolio/subscribe-free'),
       headers: {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({
-        'planId': planId,
-        'strategyId': strategyId,
-      }),
+      body: jsonEncode(body),
     ).timeout(const Duration(seconds: 15));
   }
 
@@ -511,6 +637,118 @@ class ApiService {
         'Content-Type': 'application/json',
       },
     ).timeout(const Duration(seconds: 15));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Model Portfolio - Master Email Gateway (resolves email internally)
+  // These endpoints use user_id from JWT to resolve email from tidi_Front_back DB
+  // ensuring subscriptions work even if user has different email in AlphaQuark
+  // ---------------------------------------------------------------------------
+
+  /// Get all model portfolio subscriptions for the logged-in user
+  /// Uses master email from tidi_Front_back database to fetch from AlphaQuark
+  Future<http.Response> getUserModelPortfolioSubscriptions() async {
+    String? token = await _getToken();
+    return http.get(
+      Uri.parse(apiUrl + 'api/user/model-portfolio/subscriptions'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    ).timeout(const Duration(seconds: 30));
+  }
+
+  /// Subscribe to a model portfolio using master email from tidi_Front_back
+  /// Email is resolved internally from user_id in JWT - no need to pass email
+  Future<http.Response> subscribeToModelPortfolio({
+    required String strategyId,
+    required String planId,
+  }) async {
+    String? token = await _getToken();
+    debugPrint('[ApiService] subscribeToModelPortfolio - token exists: ${token != null && token.isNotEmpty}');
+    debugPrint('[ApiService] subscribeToModelPortfolio - strategyId: $strategyId, planId: $planId');
+
+    final response = await http.post(
+      Uri.parse(apiUrl + 'api/user/model-portfolio/subscribe'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'strategyId': strategyId,
+        'planId': planId,
+      }),
+    ).timeout(const Duration(seconds: 30));
+
+    debugPrint('[ApiService] subscribeToModelPortfolio response: ${response.statusCode} ${response.body}');
+    return response;
+  }
+
+  /// Subscribe or unsubscribe from a strategy using master email
+  Future<http.Response> subscribeStrategy({
+    required String strategyId,
+    required String action, // 'subscribe' or 'unsubscribe'
+  }) async {
+    String? token = await _getToken();
+    return http.put(
+      Uri.parse(apiUrl + 'api/user/model-portfolio/subscribe-strategy/$strategyId'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'action': action}),
+    ).timeout(const Duration(seconds: 30));
+  }
+
+  /// Check subscription status for a specific strategy using master email
+  Future<http.Response> getStrategySubscriptionStatus(String strategyId) async {
+    String? token = await _getToken();
+    return http.get(
+      Uri.parse(apiUrl + 'api/user/model-portfolio/strategy-status/$strategyId'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Social Auth APIs (Google / Apple Sign-In)
+  // ---------------------------------------------------------------------------
+
+  /// Check if a Firebase account is already linked to a user.
+  /// Returns 202 + token if linked, 200 + social_info if not linked.
+  /// Works for Google, Apple, and Email/Password — all go through Firebase.
+  Future<http.Response> firebaseLookup(String firebaseIdToken) async {
+    return _resilientHttp(() => http.post(
+      Uri.parse(apiUrl + 'api/auth/social/lookup'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'id_token': firebaseIdToken}),
+    ).timeout(const Duration(seconds: 15)));
+  }
+
+  /// Complete Firebase login: link Firebase account to existing/new user.
+  /// Returns 202 + token on success, 200 + otp_required if OTP needed.
+  Future<http.Response> firebaseComplete({
+    required String firebaseIdToken,
+    required String phoneNumber,
+    String? otp,
+    String? firstName,
+    String? lastName,
+  }) async {
+    final body = <String, dynamic>{
+      'id_token': firebaseIdToken,
+      'phone_number': phoneNumber,
+    };
+    if (otp != null) body['otp'] = otp;
+    if (firstName != null) body['first_name'] = firstName;
+    if (lastName != null) body['last_name'] = lastName;
+
+    return _resilientHttp(() => http.post(
+      Uri.parse(apiUrl + 'api/auth/social/complete'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(body),
+    ).timeout(const Duration(seconds: 15)));
   }
 
   Future<http.Response> createSubscriptionOrder(String duration) async {
@@ -607,12 +845,21 @@ class ApiService {
   }
 
   Future<http.Response> getNifty50StockAnalysis() async {
-    return http.get(
+    return _resilientHttp(() => http.get(
         Uri.parse(marketDataUrl + 'nifty_50_stock_analysis'),
         headers: {
           'Authorization': 'Bearer $marketDataPassword',
           'Content-Type': 'application/json',
-        });
+        }).timeout(const Duration(seconds: 15)));
+  }
+
+  Future<http.Response> getFNOStockAnalysis() async {
+    return _resilientHttp(() => http.get(
+        Uri.parse(marketDataUrl + 'fno_stock_analysis'),
+        headers: {
+          'Authorization': 'Bearer $marketDataPassword',
+          'Content-Type': 'application/json',
+        }).timeout(const Duration(seconds: 15)));
   }
 
 
@@ -687,7 +934,7 @@ class ApiService {
     );
   }
 
-  /// Cached IPO list.
+  /// Cached IPO list (from ipoalerts.in).
   Future<void> getCachedIPO({
     required void Function(dynamic data, {required bool fromCache}) onData,
   }) {
@@ -696,27 +943,12 @@ class ApiService {
       fetcher: () => getIPO(),
       onData: onData,
       parseResponse: (r) {
-        debugPrint('[IPO] RAW status=${r.statusCode} bodyLen=${r.body.length}');
-        debugPrint('[IPO] RAW body (first 500): ${r.body.length > 500 ? r.body.substring(0, 500) : r.body}');
         final decoded = jsonDecode(r.body);
-        debugPrint('[IPO] Decoded type: ${decoded.runtimeType}');
-        // Handle flat list [...] from Grails respond
         if (decoded is List) return decoded;
-        // Handle wrapped response {"data": [...]} or similar
         if (decoded is Map) {
-          debugPrint('[IPO] Map keys: ${decoded.keys.toList()}');
-          if (decoded['data'] is List) return decoded['data'];
           if (decoded['ipos'] is List) return decoded['ipos'];
-          if (decoded['result'] is List) return decoded['result'];
-          if (decoded['results'] is List) return decoded['results'];
-          if (decoded['items'] is List) return decoded['items'];
-          // Grails might wrap as numbered/keyed map — extract values
-          debugPrint('[IPO] WARN: Unknown Map wrapper, keys=${decoded.keys.toList()}');
-          final extracted = decoded.values.whereType<Map>().toList();
-          debugPrint('[IPO] Extracted ${extracted.length} items from Map values');
-          return extracted;
+          if (decoded['data'] is List) return decoded['data'];
         }
-        debugPrint('[IPO] Unexpected response type: ${decoded.runtimeType} body=${r.body.length > 300 ? r.body.substring(0, 300) : r.body}');
         return [];
       },
     );
@@ -741,7 +973,19 @@ class ApiService {
   }) {
     return CacheService.instance.fetchWithCache(
       key: 'nifty_50_stock_analysis',
-      fetcher: () => getNifty50StockAnalysis(),
+      fetcher: () => getNifty50StockAnalysis().timeout(const Duration(seconds: 15)),
+      onData: onData,
+      parseResponse: (r) => jsonDecode(r.body)['data'],
+    );
+  }
+
+  /// Cached FNO stock analysis (~208 stocks, 12-hour TTL).
+  Future<void> getCachedFNOStockAnalysis({
+    required void Function(dynamic data, {required bool fromCache}) onData,
+  }) {
+    return CacheService.instance.fetchWithCache(
+      key: 'fno_stock_analysis',
+      fetcher: () => getFNOStockAnalysis().timeout(const Duration(seconds: 15)),
       onData: onData,
       parseResponse: (r) => jsonDecode(r.body)['data'],
     );
@@ -756,6 +1000,7 @@ class ApiService {
       key: 'stock_analysis:$symbol',
       fetcher: () => getStockAnalysis(symbol),
       onData: onData,
+      parseResponse: (r) => jsonDecode(r.body)['data'],
     );
   }
 

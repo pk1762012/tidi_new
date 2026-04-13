@@ -4,12 +4,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
+import '../../../service/SubscriptionService.dart';
 import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../../../widgets/customScaffold.dart';
 import 'StockChartPage.dart';
 
 enum TrendSignal { Bullish, Bearish, Neutral }
-enum Verdict { Bullish, Bearish, Neutral, SlightlyBullish, SlightlyBearish, HighPE }
+enum Verdict { Bullish, Bearish, Neutral, SlightlyBullish, SlightlyBearish, BearishOversold, SlightlyBearishOversold, HighPE }
 
 class StockDetailScreen extends StatefulWidget {
   final String symbol;
@@ -26,7 +27,8 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
   bool _loading = true;
   String? _errorMessage;
   final FlutterSecureStorage secureStorage = FlutterSecureStorage();
-  bool isSubscribed = false;
+  bool _hasAccess = false;      // trial + paid → gates stock detail sections
+  bool _hasPaidAccess = false;  // paid only → gates analyst recommendations
 
   late AnimationController _controller;
   late Animation<double> _fade;
@@ -37,21 +39,19 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
     _fade = CurvedAnimation(parent: _controller, curve: Curves.easeInOut);
     _fetchStockAnalysis();
-    loadSubscriptionStatus();
+    _loadAccess();
+  }
+
+  Future<void> _loadAccess() async {
+    final access = await SubscriptionService.hasAccess();
+    final paid = await SubscriptionService.hasPaidAccess();
+    if (mounted) setState(() { _hasAccess = access; _hasPaidAccess = paid; });
   }
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
-  }
-
-  Future<void> loadSubscriptionStatus() async {
-    String? subscribed = await secureStorage.read(key: 'is_subscribed');
-    String? isPaid = await secureStorage.read(key: 'is_paid');
-    setState(() {
-      isSubscribed = ((subscribed == 'true') && (isPaid == 'true'));
-    });
   }
 
   Future<void> _fetchStockAnalysis() async {
@@ -100,6 +100,8 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
       case 'bearish': return Verdict.Bearish;
       case 'slightly bullish': return Verdict.SlightlyBullish;
       case 'slightly bearish': return Verdict.SlightlyBearish;
+      case 'bearish (oversold)': return Verdict.BearishOversold;
+      case 'slightly bearish (oversold)': return Verdict.SlightlyBearishOversold;
       case 'caution: high p/e': return Verdict.HighPE;
       default: return Verdict.Neutral;
     }
@@ -113,12 +115,27 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
     }
   }
 
+  String verdictLabel(Verdict verdict) {
+    switch (verdict) {
+      case Verdict.Bullish: return 'Bullish';
+      case Verdict.Bearish: return 'Bearish';
+      case Verdict.Neutral: return 'Neutral';
+      case Verdict.SlightlyBullish: return 'Slightly Bullish';
+      case Verdict.SlightlyBearish: return 'Slightly Bearish';
+      case Verdict.BearishOversold: return 'Bearish (Oversold)';
+      case Verdict.SlightlyBearishOversold: return 'Bearish (Oversold)';
+      case Verdict.HighPE: return 'Caution: High P/E';
+    }
+  }
+
   Color verdictColor(Verdict verdict) {
     switch (verdict) {
       case Verdict.Bullish:
       case Verdict.SlightlyBullish: return Colors.green;
       case Verdict.Bearish:
       case Verdict.SlightlyBearish: return Colors.red;
+      case Verdict.BearishOversold:
+      case Verdict.SlightlyBearishOversold: return Colors.deepOrange;
       case Verdict.HighPE: return Colors.orange;
       case Verdict.Neutral: return Colors.grey;
     }
@@ -158,6 +175,13 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
   }
 
   Widget _glassCard(String title, Map<String, dynamic> metrics) {
+    // Filter out null/N/A values — only show fields that have data
+    final visible = Map.fromEntries(
+      metrics.entries.where((e) => e.value != null && e.value != 'N/A'),
+    );
+    // Hide entire card if all values are null
+    if (visible.isEmpty) return const SizedBox.shrink();
+
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -174,7 +198,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
           Text(title,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87)),
           const SizedBox(height: 12),
-          ...metrics.entries.map((e) => Padding(
+          ...visible.entries.map((e) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1115,7 +1139,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                           _badge(
                             'TIDI Verdict',
                             verdictColor(verdict),
-                            verdict.name,
+                            verdictLabel(verdict),
                           ),
                         ],
                       ),
@@ -1128,14 +1152,24 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
 
                 _priceInfoCard(),
 
+                // Analyst Recommendations — paid subscribers only (no trial)
                 _lockedSection(
-                  isLocked: !isSubscribed,
+                  isLocked: !_hasPaidAccess,
                   onTap: () => SubscriptionPromptDialog.show(context),
                   child: Column(
                     children: [
                       _analystSection(),
                       _analystBreakdownSection(),
+                    ],
+                  ),
+                ),
 
+                // Stock detail sections — open during trial + paid
+                _lockedSection(
+                  isLocked: !_hasAccess,
+                  onTap: () => SubscriptionPromptDialog.show(context),
+                  child: Column(
+                    children: [
                       _glassCard('Valuation & Dividends', {
                         'PE Ratio': _fundamentalData?['PE_ratio'],
                         'Forward PE': _fundamentalData?['forward_PE'],
@@ -1159,7 +1193,6 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                         'Return on Assets (%)': _fundamentalData?['return_on_assets'],
                         'Book Value': _fundamentalData?['book_value'],
                         'Price to Book': _fundamentalData?['price_to_book'],
-                        'PEG Ratio': _fundamentalData?['peg_ratio'],
                       }),
                       _glassCard('Margins & Growth', {
                         'Profit Margin (%)': _fundamentalData?['profit_margins'],
@@ -1179,17 +1212,11 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                         'Current Ratio': _fundamentalData?['current_ratio'],
                         'Quick Ratio': _fundamentalData?['quick_ratio'],
                       }),
-                      _glassCard('Ownership & Risk', {
+                      _glassCard('Ownership', {
                         'Promoter Holding (%)':
                         _fundamentalData?['held_percent_insiders'],
                         'Institutional Holding (%)':
                         _fundamentalData?['held_percent_institutions'],
-                        'Overall Risk': _fundamentalData?['overall_risk'],
-                        'Audit Risk': _fundamentalData?['audit_risk'],
-                        'Board Risk': _fundamentalData?['board_risk'],
-                        'Compensation Risk': _fundamentalData?['compensation_risk'],
-                        'Shareholder Rights Risk':
-                        _fundamentalData?['shareholder_rights_risk'],
                       }),
                       _glassCard('Advanced Technical Levels', {
                         'SMA 100': _technicalData?['SMA_100'],
@@ -1211,34 +1238,10 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                       }),
                       _glassCard('Volume Analytics', {
                         'Average Volume': _fundamentalData?['avg_volume'],
-                        '10D Avg Volume': _fundamentalData?['avg_volume_10d'],
                         'Volume Today': _technicalData?['volume'],
                       }),
-                      _glassCard('News Sentiment', {
-                        'Overall Sentiment': _stockSummary?['news_sentiment'],
-                      }),
-
                       const SizedBox(height: 16),
                       _buildPatternSection(),
-
-                      const SizedBox(height: 20),
-                      const Text('News Headlines', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey.shade300)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: List<String>.from(_stockSummary?['news_headlines'] ?? []).map((headline) =>
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: Text("• $headline", style: const TextStyle(color: Colors.black87, fontSize: 14)),
-                              )).toList(),
-                        ),
-                      ),
                     ],
                   ),
                 ),

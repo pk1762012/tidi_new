@@ -127,7 +127,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 1),
             child: Text(
-              "Data Date: $_cachedLatestDate",
+              "As on: $_cachedLatestDate",
               style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -235,6 +235,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
     int macdBullish = 0, macdBearish = 0;
     int smaAbove = 0, smaBelow = 0;
     int rule180Bull = 0, rule180Bear = 0;
+    int daily180Bull = 0, daily180Bear = 0;
     int openLow = 0, openHigh = 0;
     int weeklyHigh = 0, weeklyLow = 0;
 
@@ -254,6 +255,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
       if (sma20 > sma50) smaAbove++;
       if (sma20 < sma50) smaBelow++;
 
+      // 180 Rule from Technical_Scans
       final technicalScans = s['Technical_Scans'] as Map<String, dynamic>?;
       final rule180 = technicalScans?['180_Rule']?.toString().toLowerCase();
       if (rule180 != null) {
@@ -263,6 +265,9 @@ class _StockScannerSectionState extends State<StockScannerSection>
 
       if (s['Open_Low'] != null && s['Open_Low'] != 'None') openLow++;
       if (s['Open_High'] != null && s['Open_High'] != 'None') openHigh++;
+
+      if (s['Daily_180_Bullish'] != null && s['Daily_180_Bullish'] != 'None') daily180Bull++;
+      if (s['Daily_180_Bearish'] != null && s['Daily_180_Bearish'] != 'None') daily180Bear++;
 
       // -------- WEEKLY / LONG TERM --------
       double rsiW = (s['Weekly_RSI_14'] ?? 50).toDouble();
@@ -280,21 +285,25 @@ class _StockScannerSectionState extends State<StockScannerSection>
 
     return [
       // ---------- SHORT TERM ----------
-      UnifiedScan(title: "180 Bullish", count: rule180Bull, color: Colors.green, isLongTerm: false),
-      UnifiedScan(title: "180 Bearish", count: rule180Bear, color: Colors.redAccent, isLongTerm: false),
+      // "180 Rule" (price vs SMA180 + RSI) — primary signal.
+      // "Daily 180" (breakout vs yesterday high/low) merged into same count:
+      // show the higher of the two to avoid duplicate-looking rows.
+      UnifiedScan(title: "180 Bullish", count: rule180Bull > daily180Bull ? rule180Bull : daily180Bull, color: Colors.green, isLongTerm: false),
+      UnifiedScan(title: "180 Bearish", count: rule180Bear > daily180Bear ? rule180Bear : daily180Bear, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Overbought", count: rsiOver, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "RSI Oversold", count: rsiUnder, color: Colors.green, isLongTerm: false),
+      UnifiedScan(title: "Open = High", count: openHigh, color: Colors.redAccent, isLongTerm: false),
+      UnifiedScan(title: "Open = Low", count: openLow, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "SMA 20 Above 50", count: smaAbove, color: Colors.green, isLongTerm: false),
       UnifiedScan(title: "SMA 20 Below 50", count: smaBelow, color: Colors.redAccent, isLongTerm: false),
       UnifiedScan(title: "MACD Bullish", count: macdBullish, color: Colors.blue, isLongTerm: false),
       UnifiedScan(title: "MACD Bearish", count: macdBearish, color: Colors.orange, isLongTerm: false),
 
-
       // ---------- LONG TERM ----------
+      UnifiedScan(title: "Weekly High Breakout", count: weeklyHigh, color: Colors.green, isLongTerm: true),
+      UnifiedScan(title: "Weekly Low Breakdown", count: weeklyLow, color: Colors.redAccent, isLongTerm: true),
       UnifiedScan(title: "RSI Overbought Weekly", count: rsiOverWeekly, color: Colors.red, isLongTerm: true),
       UnifiedScan(title: "RSI Oversold Weekly", count: rsiUnderWeekly, color: Colors.green, isLongTerm: true),
-      UnifiedScan(title: "Weekly High Breakouts", count: weeklyHigh, color: Colors.green, isLongTerm: true),
-      UnifiedScan(title: "Weekly Low Breakdowns", count: weeklyLow, color: Colors.redAccent, isLongTerm: true),
     ];
   }
 
@@ -554,17 +563,39 @@ class _StockScannerSectionState extends State<StockScannerSection>
   void _showScanStocksDialog(String scanName) {
     final List<Map<String, dynamic>> filtered = [];
 
+    if (stockData.isNotEmpty) {
+      final first = stockData.first as Map<String, dynamic>? ?? {};
+      debugPrint('[ScanDialog] scanName=$scanName, totalStocks=${stockData.length}');
+      debugPrint('[ScanDialog] first stock keys: ${first.keys.take(10)}');
+      debugPrint('[ScanDialog] first.Weekly=${first['Weekly']} (type=${first['Weekly'].runtimeType})');
+      debugPrint('[ScanDialog] first.Daily_180_Bullish=${first['Daily_180_Bullish']}');
+      // Count how many stocks have non-null Weekly values
+      int wkBull = 0, wkBear = 0, d180b = 0, d180br = 0;
+      for (var raw in stockData) {
+        final s = raw as Map<String, dynamic>? ?? {};
+        final w = s['Weekly'];
+        if (w is Map) {
+          if (w['Weekly_High_Breakout'] != null) wkBull++;
+          if (w['Weekly_Low_Breakdown'] != null) wkBear++;
+        }
+        if (s['Daily_180_Bullish'] != null) d180b++;
+        if (s['Daily_180_Bearish'] != null) d180br++;
+      }
+      debugPrint('[ScanDialog] RAW COUNTS: wkBull=$wkBull, wkBear=$wkBear, d180Bull=$d180b, d180Bear=$d180br');
+    }
+
     for (var raw in stockData) {
       final s = raw as Map<String, dynamic>? ?? {};
 
-      // helper to get value with fallbacks
+      // helper to get value with fallbacks — check containsKey to avoid
+      // short-circuiting on maps that exist but don't have the nested key
       dynamic getScan(String topKey, [String? nestedKey]) {
         if (s.containsKey(topKey)) return s[topKey];
-        if (nestedKey != null && s.containsKey('Technical_Scans') && s['Technical_Scans'] != null) {
-          return s['Technical_Scans'][nestedKey];
-        }
-        if (nestedKey != null && s.containsKey('Weekly') && s['Weekly'] != null) {
-          return s['Weekly'][nestedKey];
+        if (nestedKey != null) {
+          final ts = s['Technical_Scans'];
+          if (ts is Map && ts.containsKey(nestedKey)) return ts[nestedKey];
+          final wk = s['Weekly'];
+          if (wk is Map && wk.containsKey(nestedKey)) return wk[nestedKey];
         }
         return null;
       }
@@ -611,21 +642,36 @@ class _StockScannerSectionState extends State<StockScannerSection>
           if ((s['SMA_20'] ?? 0) < (s['SMA_50'] ?? 0)) matches = true;
           break;
 
-      // ---------- 180 RULE ----------
+      // ---------- 180 RULE (merged: positional + daily breakout) ----------
         case '180 Bullish':
           if (val180 != null && val180.contains('bull')) matches = true;
+          final d180b = s['Daily_180_Bullish']?.toString().toLowerCase();
+          if (d180b != null && d180b != 'none') matches = true;
           break;
 
         case '180 Bearish':
           if (val180 != null && val180.contains('bear')) matches = true;
+          final d180bear = s['Daily_180_Bearish']?.toString().toLowerCase();
+          if (d180bear != null && d180bear != 'none') matches = true;
+          break;
+
+      // ---------- OPEN = HIGH / LOW ----------
+        case 'Open = High':
+          final oh = s['Open_High']?.toString().toLowerCase();
+          if (oh != null && oh != 'none') matches = true;
+          break;
+
+        case 'Open = Low':
+          final ol = s['Open_Low']?.toString().toLowerCase();
+          if (ol != null && ol != 'none') matches = true;
           break;
 
       // ---------- WEEKLY ----------
-        case 'Weekly High Breakouts':
+        case 'Weekly High Breakout':
           if (weeklyHigh != null && weeklyHigh != 'none') matches = true;
           break;
 
-        case 'Weekly Low Breakdowns':
+        case 'Weekly Low Breakdown':
           if (weeklyLow != null && weeklyLow != 'none') matches = true;
           break;
       }

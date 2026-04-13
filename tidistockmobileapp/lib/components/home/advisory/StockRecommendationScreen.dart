@@ -2,10 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:tidistockmobileapp/theme/theme.dart';
-import 'StockPortfolioPage.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../config/app_config.dart';
+import '../../../service/SubscriptionService.dart';
 import 'StockRecommendationPage.dart';
-import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../portfolio/ModelPortfolioListPage.dart';
 
 class StockRecommendationScreen extends StatefulWidget {
@@ -50,10 +50,9 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
   }
 
   Future<void> loadSubscriptionStatus() async {
-    String? subscribed = await secureStorage.read(key: 'is_subscribed');
-    String? isPaid = await secureStorage.read(key: 'is_paid');
+    final access = await SubscriptionService.hasPaidAccess();
     setState(() {
-      isSubscribed = ((subscribed == 'true') && (isPaid == 'true'));
+      isSubscribed = access;
     });
   }
 
@@ -87,50 +86,47 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                         Color(0xFFBBDEFB),
                       ],
 
-                      onTap: () {Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const StockRecommendationsPage()),
-                  );}
-                  ),
-
-                  _menuCard(
-                    icon: Icons.pie_chart_rounded,
-                    title: "TIDI Wealth Portfolio",
-                    subtitle: "Track & manage your investments",
-                    gradient: const [
-                      Color(0xFFE8F5E9), // light green
-                      Color(0xFFC8E6C9),
-                    ],
-
-                    onTap: () async {
-                      await loadSubscriptionStatus();
-                      if (!isSubscribed) {
-                        SubscriptionPromptDialog.show(context);
-                      } else {
+                      onTap: () {
                         Navigator.push(
                           context,
-                          MaterialPageRoute(builder: (_) => const StockPortfolioPage()),
+                          MaterialPageRoute(builder: (_) => const StockRecommendationsPage()),
                         );
-                      }
-                    },
+                      },
                   ),
 
-                  _menuCard(
-                    icon: Icons.account_balance_rounded,
-                    title: "Model Portfolios",
-                    subtitle: "Expert-managed investment strategies",
-                    gradient: const [
-                      Color(0xFFF3E5F5),
-                      Color(0xFFE1BEE7),
-                    ],
+                  if (AppConfig.advisoryMode == AdvisoryPortfolioMode.modelPortfolio)
+                    _menuCard(
+                      icon: Icons.account_balance_rounded,
+                      title: "TIDI Model Portfolios",
+                      subtitle: "Expert-managed investment strategies",
+                      gradient: const [
+                        Color(0xFFF3E5F5),
+                        Color(0xFFE1BEE7),
+                      ],
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const ModelPortfolioListPage()),
+                        );
+                      },
+                    ),
 
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const ModelPortfolioListPage()),
-                      );
-                    },
-                  ),
+                  if (AppConfig.advisoryMode == AdvisoryPortfolioMode.smallcase)
+                    _menuCard(
+                      icon: Icons.newspaper_rounded,
+                      title: "Smallcase",
+                      subtitle: "Thematic & smart portfolios",
+                      gradient: const [
+                        Color(0xFFF3E5F5),
+                        Color(0xFFE1BEE7),
+                      ],
+                      onTap: () async {
+                        final url = Uri.parse(AppConfig.smallcaseUrl);
+                        if (await canLaunchUrl(url)) {
+                          await launchUrl(url, mode: LaunchMode.externalApplication);
+                        }
+                      },
+                    ),
                 ],
               ),
             ),

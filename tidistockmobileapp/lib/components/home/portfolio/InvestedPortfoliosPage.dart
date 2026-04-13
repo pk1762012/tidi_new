@@ -3,12 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/DataRepository.dart';
+import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
+import 'package:tidistockmobileapp/service/LivePriceService.dart';
+
+import 'InvestmentModal.dart';
 import 'ModelPortfolioDetailPage.dart';
+import 'PendingOrdersPage.dart';
+import 'RebalanceReviewPage.dart';
 
 class InvestedPortfoliosPage extends StatefulWidget {
   final String email;
@@ -22,6 +28,8 @@ class InvestedPortfoliosPage extends StatefulWidget {
 class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
   List<ModelPortfolio> subscribedPortfolios = [];
   Map<String, _PortfolioSummary> summaries = {};
+  Map<String, PortfolioRebalanceStatus> _rebalanceStatuses = {};
+  String? _connectedBrokerName;
   bool loading = true;
   String? error;
   final _currencyFormat = NumberFormat('#,##,###');
@@ -53,10 +61,11 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
             loading = false;
             error = null;
           });
-          // Fetch summaries for all portfolios in parallel
-          Future.wait(
-            subscribedPortfolios.map((p) => _fetchPortfolioSummary(p.modelName)),
-          );
+          // Fetch summaries and rebalance statuses in parallel
+          Future.wait([
+            ...subscribedPortfolios.map((p) => _fetchPortfolioSummary(p.modelName)),
+            _fetchRebalanceStatuses(),
+          ]);
         },
       );
     } catch (e) {
@@ -67,6 +76,18 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
         });
       }
     }
+  }
+
+  /// Rejection statuses to filter out (same as PortfolioHoldingsPage)
+  static const _rejectedStatuses = {
+    'rejected', 'cancelled', 'failed', 'error', 'canceled',
+  };
+
+  double _safeDouble(dynamic value, [double fallback = 0.0]) {
+    if (value == null) return fallback;
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? fallback;
+    return fallback;
   }
 
   Future<void> _fetchPortfolioSummary(String modelName) async {
@@ -90,31 +111,76 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
 
           double invested = 0;
           double current = 0;
+          int holdingsCount = 0;
+          final List<Map<String, dynamic>> parsedHoldings = [];
 
-          // Parse from subscription_amount_raw (latest)
-          if (rawAmounts is List && rawAmounts.isNotEmpty) {
+          // Try to compute from user_net_pf_model order_results (most accurate)
+          bool computedFromHoldings = false;
+          if (userNetPf is List && userNetPf.isNotEmpty) {
+            final latestH = userNetPf.last;
+            List<dynamic> stockList = [];
+            if (latestH is List) {
+              stockList = latestH;
+            } else if (latestH is Map) {
+              stockList = latestH['stocks'] ?? latestH['holdings'] ?? latestH['order_results'] ?? [];
+            }
+
+            // Compute invested/current from individual holdings
+            double holdingsInvested = 0;
+            double holdingsCurrent = 0;
+            int validHoldings = 0;
+
+            for (final stock in stockList) {
+              if (stock is! Map<String, dynamic>) continue;
+
+              // Filter out rejected/failed orders
+              final orderStatus = (stock['status'] ?? stock['order_status'] ?? '').toString().toLowerCase();
+              if (_rejectedStatuses.contains(orderStatus)) continue;
+
+              final symbol = (stock['tradingSymbol'] ?? stock['symbol'] ?? '').toString();
+              final qty = _safeDouble(stock['quantity'] ?? stock['qty']);
+              final avgPrice = _safeDouble(stock['averagePrice'] ?? stock['avgPrice'] ?? stock['avg_price']);
+              final ltp = _safeDouble(stock['ltp'] ?? stock['lastPrice'] ?? stock['close'], avgPrice);
+
+              if (qty > 0 && avgPrice > 0) {
+                holdingsInvested += avgPrice * qty;
+                holdingsCurrent += ltp * qty;
+                validHoldings++;
+                parsedHoldings.add({
+                  'symbol': symbol,
+                  'qty': qty.toInt(),
+                  'avgPrice': avgPrice,
+                  'ltp': ltp,
+                  'pnl': (ltp - avgPrice) * qty,
+                });
+              }
+            }
+
+            holdingsCount = validHoldings;
+
+            if (holdingsInvested > 0) {
+              invested = holdingsInvested;
+              current = holdingsCurrent;
+              computedFromHoldings = true;
+            }
+          }
+
+          // Fallback: Parse from subscription_amount_raw (static snapshot)
+          if (!computedFromHoldings && rawAmounts is List && rawAmounts.isNotEmpty) {
             final latest = rawAmounts.last;
             if (latest is Map) {
-              invested = (latest['totalInvestment'] ?? latest['invested'] ?? 0).toDouble();
-              current = (latest['currentValue'] ?? latest['current'] ?? invested).toDouble();
+              invested = _safeDouble(latest['totalInvestment'] ?? latest['invested']);
+              current = _safeDouble(latest['currentValue'] ?? latest['current'], invested);
             }
           }
 
           // Fallback: try top-level fields in subData
           if (invested == 0 && subData.containsKey('totalInvestment')) {
-            invested = (subData['totalInvestment'] ?? 0).toDouble();
-            current = (subData['currentValue'] ?? subData['current'] ?? invested).toDouble();
+            invested = _safeDouble(subData['totalInvestment']);
+            current = _safeDouble(subData['currentValue'] ?? subData['current'], invested);
           }
 
-          // Parse from user_net_pf_model for holdings count
-          int holdingsCount = 0;
-          if (userNetPf is List && userNetPf.isNotEmpty) {
-            final latestH = userNetPf.last;
-            if (latestH is List) holdingsCount = latestH.length;
-            if (latestH is Map) holdingsCount = (latestH['stocks'] as List?)?.length ?? 0;
-          }
-
-          debugPrint('[InvestedPortfolios] $modelName parsed: invested=$invested, current=$current, holdingsCount=$holdingsCount');
+          debugPrint('[InvestedPortfolios] $modelName parsed: invested=$invested, current=$current, holdingsCount=$holdingsCount, fromHoldings=$computedFromHoldings');
 
           setState(() {
             summaries[modelName] = _PortfolioSummary(
@@ -123,12 +189,51 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               holdingsCount: holdingsCount,
               broker: subData['user_broker'] ?? '',
               hasFinancialData: invested > 0 || current > 0,
+              holdings: parsedHoldings,
             );
           });
+
+
+          // Fetch live prices if holdings lack LTP (all P&L = 0)
+          if (parsedHoldings.isNotEmpty &&
+              parsedHoldings.every((h) => (h['pnl'] as num?)?.abs() == 0)) {
+            final (liveInvested, liveCurrent) =
+                await LivePriceService.instance.updateHoldingsWithLivePrices(parsedHoldings);
+            if (mounted && liveInvested > 0) {
+              setState(() {
+                summaries[modelName] = _PortfolioSummary(
+                  investedValue: liveInvested,
+                  currentValue: liveCurrent,
+                  holdingsCount: holdingsCount,
+                  broker: subData['user_broker'] ?? '',
+                  hasFinancialData: true,
+                  holdings: parsedHoldings,
+                );
+              });
+            }
+          }
         }
       }
     } catch (e) {
       debugPrint('[InvestedPortfolios] Summary fetch failed for $modelName: $e');
+    }
+  }
+
+  Future<void> _fetchRebalanceStatuses() async {
+    try {
+      // Fetch connected broker fresh (mirrors rgx_app's refreshBrokerStatus)
+      _connectedBrokerName = await RebalanceStatusService.fetchConnectedBrokerName(widget.email);
+      debugPrint('[InvestedPortfolios] connectedBroker: $_connectedBrokerName');
+
+      final statuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
+        widget.email,
+        connectedBroker: _connectedBrokerName,
+      );
+      if (mounted && statuses.isNotEmpty) {
+        setState(() => _rebalanceStatuses = statuses);
+      }
+    } catch (e) {
+      debugPrint('[InvestedPortfolios] _fetchRebalanceStatuses error: $e');
     }
   }
 
@@ -294,18 +399,71 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
 
   Widget _portfolioCard(ModelPortfolio portfolio) {
     final summary = summaries[portfolio.modelName];
+    final rebalanceStatus = _rebalanceStatuses[portfolio.modelName];
     final pnl = summary != null ? summary.currentValue - summary.investedValue : 0.0;
     final isProfit = pnl >= 0;
+
+    // Card border color based on rebalance state
+    Color? borderColor;
+    if (rebalanceStatus != null) {
+      switch (rebalanceStatus.cardState) {
+        case RebalanceCardState.pending:
+          borderColor = Colors.blue.shade300;
+          break;
+        case RebalanceCardState.executed:
+          break; // no border
+        case RebalanceCardState.partiallyExecuted:
+          borderColor = Colors.orange.shade300;
+          break;
+        case RebalanceCardState.pendingVerification:
+          borderColor = Colors.amber.shade300;
+          break;
+        case RebalanceCardState.failed:
+          borderColor = Colors.red.shade300;
+          break;
+      }
+    }
 
     return GestureDetector(
       onTap: () {
         HapticFeedback.mediumImpact();
+        // Route based on rebalance card state
+        if (rebalanceStatus != null) {
+          switch (rebalanceStatus.cardState) {
+            case RebalanceCardState.pending:
+            case RebalanceCardState.partiallyExecuted:
+            case RebalanceCardState.failed:
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => RebalanceReviewPage(
+                    portfolio: portfolio,
+                    email: widget.email,
+                  ),
+                ),
+              ).then((_) => _fetchRebalanceStatuses());
+              return;
+            case RebalanceCardState.pendingVerification:
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PendingOrdersPage(
+                    portfolio: portfolio,
+                    email: widget.email,
+                    broker: rebalanceStatus.broker,
+                    advisor: rebalanceStatus.advisor,
+                  ),
+                ),
+              ).then((_) => _fetchRebalanceStatuses());
+              return;
+            case RebalanceCardState.executed:
+              break; // fall through to default
+          }
+        }
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ModelPortfolioDetailPage(
-              portfolio: portfolio,
-            ),
+            builder: (_) => ModelPortfolioDetailPage(portfolio: portfolio),
           ),
         );
       },
@@ -313,8 +471,11 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: rebalanceStatus?.cardState == RebalanceCardState.executed
+              ? Colors.grey.shade50.withOpacity(0.85)
+              : Colors.white,
           borderRadius: BorderRadius.circular(16),
+          border: borderColor != null ? Border.all(color: borderColor, width: 1.5) : null,
           boxShadow: [
             BoxShadow(
               color: Colors.black.withOpacity(0.05),
@@ -403,8 +564,164 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               Text("Loading...",
                 style: TextStyle(fontSize: 13, color: Colors.grey.shade400)),
             ],
+            // Stock holdings list (matching prod StrategyDetailsWithPortfolioData.js)
+            if (summary != null && summary.holdings.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  children: [
+                    // Header
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                      child: Row(
+                        children: [
+                          Text("Stock", style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w600)),
+                          const Spacer(),
+                          SizedBox(width: 40, child: Text("Qty", style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w600), textAlign: TextAlign.right)),
+                          SizedBox(width: 60, child: Text("P&L", style: TextStyle(fontSize: 10, color: Colors.grey.shade500, fontWeight: FontWeight.w600), textAlign: TextAlign.right)),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    // Stock rows
+                    ...summary.holdings.map((h) {
+                      final pnlVal = (h['pnl'] as num?)?.toDouble() ?? 0;
+                      final isUp = pnlVal >= 0;
+                      final symbol = (h['symbol'] as String? ?? '').replaceAll('-EQ', '');
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(symbol, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis),
+                            ),
+                            SizedBox(width: 40, child: Text("${h['qty']}", style: TextStyle(fontSize: 12, color: Colors.grey.shade700), textAlign: TextAlign.right)),
+                            SizedBox(
+                              width: 60,
+                              child: Text(
+                                "${isUp ? '+' : ''}\u20B9${_currencyFormat.format(pnlVal.abs().round())}",
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isUp ? Colors.green : Colors.red),
+                                textAlign: TextAlign.right,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 6),
+                  ],
+                ),
+              ),
+            ],
+            // Modify Investment button (matching prod ModifyInvestmentModal)
+            if (summary != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => InvestmentModal(
+                          portfolio: portfolio,
+                          email: widget.email,
+                          brokerName: summary.broker.isNotEmpty ? summary.broker : null,
+                        ),
+                      ),
+                    ).then((_) {
+                      CacheService.instance.invalidateByPrefix('aq/subscription-raw:${widget.email}:${portfolio.modelName}');
+                      _fetchPortfolioSummary(portfolio.modelName);
+                    });
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 14),
+                  label: const Text("Modify Investment", style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.blue.shade700,
+                    side: BorderSide(color: Colors.blue.shade200),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                  ),
+                ),
+              ),
+            ],
+            // Rebalance status banner
+            if (rebalanceStatus != null) ...[
+              const SizedBox(height: 10),
+              _rebalanceStatusBanner(rebalanceStatus),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _rebalanceStatusBanner(PortfolioRebalanceStatus status) {
+    Color bgColor;
+    Color textColor;
+    Color iconColor;
+    IconData icon;
+    String text;
+
+    switch (status.cardState) {
+      case RebalanceCardState.pending:
+        bgColor = Colors.blue.shade50;
+        textColor = Colors.blue.shade800;
+        iconColor = Colors.blue.shade700;
+        icon = Icons.sync;
+        text = "Rebalance Pending \u2014 Review";
+        break;
+      case RebalanceCardState.executed:
+        bgColor = Colors.grey.shade100;
+        textColor = Colors.grey.shade600;
+        iconColor = Colors.grey.shade500;
+        icon = Icons.check_circle_outline;
+        text = "No action due";
+        break;
+      case RebalanceCardState.partiallyExecuted:
+        bgColor = Colors.orange.shade50;
+        textColor = Colors.orange.shade800;
+        iconColor = Colors.orange.shade700;
+        icon = Icons.warning_rounded;
+        text = "Partially Executed \u2014 Retry";
+        break;
+      case RebalanceCardState.pendingVerification:
+        bgColor = Colors.amber.shade50;
+        textColor = Colors.amber.shade900;
+        iconColor = Colors.amber.shade700;
+        icon = Icons.hourglass_top;
+        text = "Verifying Order Status...";
+        break;
+      case RebalanceCardState.failed:
+        bgColor = Colors.red.shade50;
+        textColor = Colors.red.shade800;
+        iconColor = Colors.red.shade700;
+        icon = Icons.error_outline;
+        text = "Action Required";
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: iconColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(text,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textColor)),
+          ),
+          if (status.cardState != RebalanceCardState.executed)
+            Icon(Icons.arrow_forward_ios_rounded, size: 12, color: textColor.withOpacity(0.6)),
+        ],
       ),
     );
   }
@@ -428,6 +745,7 @@ class _PortfolioSummary {
   final int holdingsCount;
   final String broker;
   final bool hasFinancialData;
+  final List<Map<String, dynamic>> holdings;
 
   _PortfolioSummary({
     required this.investedValue,
@@ -435,5 +753,6 @@ class _PortfolioSummary {
     required this.holdingsCount,
     required this.broker,
     required this.hasFinancialData,
+    this.holdings = const [],
   });
 }

@@ -1,22 +1,45 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/order_result.dart';
+import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/models/broker_config.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/OrderExecutionService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
+import 'BrokerAuthPage.dart';
+import 'BrokerCredentialPage.dart';
 import 'BrokerSelectionPage.dart';
+import 'DdpiAuthPage.dart';
+import 'MPStatusModal.dart';
+import 'PendingOrdersPage.dart';
+import 'PortfolioHoldingsPage.dart';
 
 class ExecutionStatusPage extends StatefulWidget {
   final ModelPortfolio portfolio;
   final String email;
   final List<Map<String, dynamic>> orders;
+  final String? modelId;
+  final String? modelName;
+  final String? advisor;
+  final List<Map<String, dynamic>>? caPendingInfo;
 
   const ExecutionStatusPage({
     super.key,
     required this.portfolio,
     required this.email,
     required this.orders,
+    this.modelId,
+    this.modelName,
+    this.advisor,
+    this.caPendingInfo,
   });
 
   @override
@@ -26,28 +49,227 @@ class ExecutionStatusPage extends StatefulWidget {
 class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   List<OrderResult> results = [];
   int completedCount = 0;
-  bool executing = true;
+
+  // States: confirm, executing, zerodha_webview, recording, done, error
+  String _state = 'confirm';
+  bool get executing => _state == 'executing' || _state == 'recording';
   bool hasError = false;
   bool isBrokerError = false;
   String? errorMessage;
 
+  // Zerodha WebView state
+  WebViewController? _zerodhaWebController;
+  List<Map<String, dynamic>>? _zerodhaStockDetails;
+  List<List<Map<String, dynamic>>>? _zerodhaBatches;
+  List<List<Map<String, dynamic>>>? _zerodhaStockDetailsBatches;
+  int _currentBatchIndex = 0;
+
+  // Fyers WebView state
+  WebViewController? _fyersWebController;
+  List<Map<String, dynamic>>? _fyersStockDetails;
+  List<List<Map<String, dynamic>>>? _fyersBatches;
+  String? _zerodhaApiKey;
+
+  // Delayed status poll timer
+  Timer? _statusPollTimer;
+
+  // ── Order book polling fallback (matching prod UpdateRebalanceModal.js) ──
+  // When Kite basket redirect doesn't fire, we poll the broker order book
+  // to detect when new orders appear that match our stocks.
+  bool _publisherProcessed = false;
+  Timer? _orderPollingTimer;
+  Timer? _orderPollingTimeout;
+  Set<String> _baselineOrderIds = {};
+  static const _pollIntervalMs = 5000; // 5 seconds
+  static const _pollTimeoutMs = 240000; // 4 minutes
+
+  // Execution date recorded when orders are placed
+  final DateTime _executionDate = DateTime.now();
+
+  // Order error details (matching alphab2b UpdateRebalanceModal.js orderErrorData)
+  List<Map<String, dynamic>> _orderErrors = [];
+  double? _fundsRequired;
+
+  String get _modelName => widget.modelName ?? widget.portfolio.modelName;
+  String get _advisor => widget.advisor ?? widget.portfolio.advisor;
+  String get _modelId {
+    if (widget.modelId != null && widget.modelId!.isNotEmpty) return widget.modelId!;
+    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
+      return widget.portfolio.rebalanceHistory.last.modelId ?? widget.portfolio.id;
+    }
+    return widget.portfolio.id;
+  }
+
   @override
   void initState() {
     super.initState();
-    _executeOrders();
+    // Do NOT auto-execute — show 'confirm' state with "Place Order" button.
+    // Matching web master's manual "Place Order" trigger.
   }
 
+  @override
+  void dispose() {
+    _statusPollTimer?.cancel();
+    _stopOrderPolling();
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cautionary listing detection
+  // ---------------------------------------------------------------------------
+
+  List<OrderResult> get _cautionaryStocks => results.where((r) {
+        final msg = (r.message ?? '').toLowerCase();
+        return msg.contains('cautionary') && msg.contains('listing');
+      }).toList();
+
+  bool get _hasCautionaryListingFailures => _cautionaryStocks.isNotEmpty;
+
+  // ---------------------------------------------------------------------------
+  // Status poll
+  // ---------------------------------------------------------------------------
+
+  void _scheduleStatusPoll() {
+    _statusPollTimer?.cancel();
+    _statusPollTimer = Timer(const Duration(seconds: 5), () async {
+      if (!mounted) return;
+      try {
+        await AqApiService.instance.addToStatusCheckQueue(
+          email: widget.email,
+          modelName: _modelName,
+          advisor: _advisor,
+          broker: OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+              ? OrderExecutionService.instance.lastUsedBrokerName
+              : 'DummyBroker',
+        );
+        await Future.delayed(const Duration(seconds: 3));
+        if (!mounted) return;
+        final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+            ? OrderExecutionService.instance.lastUsedBrokerName
+            : null;
+        final response = await AqApiService.instance.getLatestUserPortfolio(
+          email: widget.email,
+          modelName: _modelName,
+          broker: brokerName,
+        );
+        debugPrint('[ExecutionStatus] _scheduleStatusPoll fetch status=${response.statusCode}');
+        if (response.statusCode == 200 && mounted) {
+          final data = jsonDecode(response.body);
+          _updateResultsFromPoll(data);
+        } else {
+          debugPrint('[ExecutionStatus] _scheduleStatusPoll fetch failed: ${response.statusCode} body=${response.body}');
+        }
+      } catch (e) {
+        debugPrint('[ExecutionStatus] _scheduleStatusPoll error: $e');
+      }
+    });
+  }
+
+  void _updateResultsFromPoll(dynamic data) {
+    List<dynamic> orderList = [];
+    if (data is Map) {
+      final innerData = data['data'];
+
+      // Direct top-level order_results
+      orderList = data['order_results'] ??
+          data['orderResults'] ??
+          [];
+
+      // Check inside data wrapper: data.data.order_results
+      if (orderList.isEmpty && innerData is Map) {
+        orderList = innerData['order_results'] ??
+            innerData['orderResults'] ??
+            [];
+
+        // Check data.data.user_net_pf_model.order_results (Map form — actual API shape)
+        if (orderList.isEmpty) {
+          final userNetPf = innerData['user_net_pf_model'];
+          if (userNetPf is Map) {
+            orderList = userNetPf['order_results'] ?? userNetPf['stocks'] ?? [];
+          } else if (userNetPf is List && userNetPf.isNotEmpty) {
+            final latest = userNetPf.last;
+            if (latest is List) orderList = latest;
+            if (latest is Map) orderList = latest['order_results'] ?? latest['stocks'] ?? [];
+          }
+        }
+      }
+
+      // Fallback: top-level user_net_pf_model
+      if (orderList.isEmpty) {
+        final userNetPf = data['user_net_pf_model'];
+        if (userNetPf is Map) {
+          orderList = userNetPf['order_results'] ?? userNetPf['stocks'] ?? [];
+        } else if (userNetPf is List && userNetPf.isNotEmpty) {
+          final latest = userNetPf.last;
+          if (latest is List) orderList = latest;
+          if (latest is Map) orderList = latest['order_results'] ?? latest['stocks'] ?? [];
+        }
+      }
+    }
+
+    debugPrint('[ExecutionStatus] _updateResultsFromPoll: found ${orderList.length} orders');
+
+    if (orderList.isEmpty) return;
+
+    // Rebuild results from poll data (matching rgx_app MPStatusModal approach).
+    // The poll data from user-portfolio/latest is the authoritative source.
+    final newResults = <OrderResult>[];
+    for (final order in orderList) {
+      if (order is! Map) continue;
+      final map = Map<String, dynamic>.from(order);
+      newResults.add(OrderResult.fromJson(map));
+    }
+
+    if (newResults.isNotEmpty) {
+      debugPrint('[ExecutionStatus] rebuilt ${newResults.length} results from poll '
+          '(success=${newResults.where((r) => r.isSuccess).length}, '
+          'failed=${newResults.where((r) => r.isFailed).length}, '
+          'pending=${newResults.where((r) => !r.isSuccess && !r.isFailed).length})');
+
+      // Guard: don't overwrite current execution results with stale poll data.
+      // If current results are ALL failed (e.g. "Market Closed"), but the poll
+      // returns old successful results from a previous execution, skip the update.
+      final currentAllFailed = results.isNotEmpty && results.every((r) => r.isFailed);
+      final pollAllSuccess = newResults.every((r) => r.isSuccess);
+      if (currentAllFailed && pollAllSuccess) {
+        debugPrint('[ExecutionStatus] Skipping poll update — current execution failed, '
+            'poll returned stale success data from previous execution');
+      } else {
+        results = newResults;
+        completedCount = newResults.length;
+      }
+    }
+
+    if (mounted) setState(() {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Order execution
+  // ---------------------------------------------------------------------------
+
   Future<void> _executeOrders() async {
+    setState(() {
+      _state = 'executing';
+      hasError = false;
+      isBrokerError = false;
+      errorMessage = null;
+      results.clear();
+      completedCount = 0;
+    });
+
     List<OrderResult> orderResults;
     try {
       orderResults = await OrderExecutionService.instance.executeOrders(
         orders: widget.orders,
         email: widget.email,
+        modelName: _modelName,
+        modelId: _modelId,
+        advisor: _advisor,
+        caPendingInfo: widget.caPendingInfo,
         onOrderUpdate: (completed, total, latest) {
           if (!mounted) return;
           setState(() {
             completedCount = completed;
-            // Update or add result
             final idx = results.indexWhere((r) => r.symbol == latest.symbol);
             if (idx >= 0) {
               results[idx] = latest;
@@ -57,55 +279,921 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           });
         },
       );
+    } on ZerodhaBasketRequiredException catch (e) {
+      _zerodhaStockDetails = e.stockDetails;
+      _zerodhaApiKey = e.apiKey;
+      _zerodhaBatches = e.batches;
+      _zerodhaStockDetailsBatches = e.stockDetailsBatches;
+      _currentBatchIndex = 0;
+      debugPrint('[ExecutionStatus:Zerodha] ${e.batches.length} batches of basket items');
+      _setupZerodhaWebView(e.apiKey, e.batches.first);
+      return;
+    } on FyersBasketRequiredException catch (e) {
+      // Fyers WebView basket flow — matching web's Fyers Publisher SDK
+      _fyersStockDetails = e.stockDetails;
+      _fyersBatches = e.batches;
+      _currentBatchIndex = 0;
+      _setupFyersWebView(e.clientId, e.batches.first);
+      return;
     } catch (e) {
       final errStr = e.toString();
       final brokerErr = errStr.contains('No connected broker') ||
-          errStr.contains('broker credentials');
+          errStr.contains('No credentials found') ||
+          errStr.contains('broker credentials') ||
+          errStr.contains('session expired') ||
+          errStr.contains('token expired') ||
+          errStr.contains('Invalid token') ||
+          errStr.contains('authentication') ||
+          errStr.contains('unauthorized') ||
+          errStr.contains('Please reconnect') ||
+          errStr.contains('401');
+
+      // Parse order errors from exception if available
+      // (matching alphab2b UpdateRebalanceModal.js orderErrors capture)
+      _parseOrderErrors(e);
+
       setState(() {
-        executing = false;
+        _state = 'error';
         hasError = true;
         isBrokerError = brokerErr;
         errorMessage = brokerErr
-            ? 'No broker connected. Please connect a broker first.'
+            ? 'Broker session expired or not connected. Please reconnect your broker.'
             : errStr;
       });
       return;
     }
 
-    // Update portfolio database — separate try/catch so order results are
-    // preserved even if the portfolio update fails.
+    // Matching web UpdateRebalanceModal.js: for normal (non-publisher) execution,
+    // do NOT explicitly call update/subscriber-execution — the process-trade
+    // backend handles status updates internally. Only enroll in status-check-queue
+    // so the async poller can reconcile orders from the broker's order book.
+    // (Publisher flows — Zerodha/Fyers — still call _updateExecutionStatus directly.)
+    final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+        ? OrderExecutionService.instance.lastUsedBrokerName
+        : 'DummyBroker';
+
     try {
-      if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-        final latestRebalance = widget.portfolio.rebalanceHistory.last;
-        if (latestRebalance.modelId != null) {
-          await OrderExecutionService.instance.updatePortfolioAfterExecution(
-            modelId: latestRebalance.modelId!,
-            results: orderResults,
-            email: widget.email,
-            broker: OrderExecutionService.instance.lastUsedBrokerName,
-          );
-        }
-      }
+      await AqApiService.instance.addToStatusCheckQueue(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: brokerName,
+      );
     } catch (e) {
-      debugPrint('[ExecutionStatusPage] Portfolio update failed: $e');
-      // Show warning but don't treat as fatal — orders were placed successfully
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Orders placed but portfolio sync failed. It will sync automatically.'),
-            backgroundColor: Colors.orange,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      debugPrint('[ExecutionStatus] addToStatusCheckQueue failed: $e');
+    }
+
+    CacheService.instance.invalidatePortfolioData(
+      widget.email,
+      _modelName,
+    );
+
+    // Extract per-order errors from failed results
+    final failedResults = orderResults.where((r) => r.isFailed).toList();
+    if (failedResults.isNotEmpty) {
+      _orderErrors = failedResults.map((r) => <String, dynamic>{
+        'symbol': r.symbol,
+        'transactionType': r.transactionType,
+        'quantity': r.quantity,
+        'message': r.message ?? 'Order rejected',
+        'orderStatus': r.status,
+      }).toList();
     }
 
     if (mounted) {
       setState(() {
-        executing = false;
+        _state = 'done';
         results = orderResults;
       });
+
+      // Post-execution DDPI/EDIS check for rejected sell orders
+      await _checkRejectedSellsForEdis(orderResults);
+
+      if (_hasPendingOrPartialOrders || _failedCount > 0) {
+        _scheduleStatusPoll();
+      }
     }
+  }
+
+  /// Post-execution: if sell orders were rejected, auto-trigger DDPI/EDIS auth
+  /// (matching prod UpdateRebalanceModal.js: if rejectedSellCount >= 1 → show TPIN modal)
+  Future<void> _checkRejectedSellsForEdis(List<OrderResult> orderResults) async {
+    final rejectedSells = orderResults.where((r) =>
+        r.isFailed &&
+        r.transactionType.toUpperCase() == 'SELL').toList();
+
+    if (rejectedSells.isEmpty) return;
+
+    // Check if there are also buy orders (mixed) or all sells
+    final hasSells = widget.orders.any((o) =>
+        (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL');
+    if (!hasSells) return;
+
+    debugPrint('[ExecutionStatus] ${rejectedSells.length} sell order(s) rejected — checking EDIS/DDPI');
+
+    // Get the connected broker info
+    final brokerName = OrderExecutionService.instance.lastUsedBrokerName;
+    if (brokerName.isEmpty || brokerName == 'DummyBroker') return;
+
+    try {
+      final brokerResp = await AqApiService.instance.getConnectedBrokers(widget.email);
+      if (brokerResp.statusCode != 200 || !mounted) return;
+
+      final brokerData = jsonDecode(brokerResp.body);
+      final connections = BrokerConnection.parseApiResponse(brokerData);
+      final broker = connections.where((b) =>
+          b.broker.toLowerCase() == brokerName.toLowerCase() &&
+          b.isEffectivelyConnected).firstOrNull;
+
+      if (broker == null || !mounted) return;
+
+      // Collect sell order details for EDIS flow
+      final sellOrderDetails = widget.orders
+          .where((o) => (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL')
+          .toList();
+
+      final edisResult = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DdpiAuthPage(
+            broker: broker,
+            sellOrders: sellOrderDetails,
+            email: widget.email,
+          ),
+        ),
+      );
+
+      if (edisResult == true && mounted) {
+        // Re-execute failed sell orders after DDPI auth (matching prod reopenRebalanceModal)
+        debugPrint('[ExecutionStatus] EDIS auth complete — retrying failed sell orders');
+        _retryFailed();
+      }
+    } catch (e) {
+      debugPrint('[ExecutionStatus] Post-execution EDIS check error: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared execution status update (used by BOTH publisher & non-publisher flows)
+  // ---------------------------------------------------------------------------
+
+  /// Determine execution status from order results and update the backend.
+  /// Matches prod's execution status logic:
+  ///   - ALL success → 'executed'
+  ///   - SOME success → 'partial'
+  ///   - NO success, SOME pending → 'pending'
+  ///   - NO success, NO pending (all failed) → 'toExecute'
+  /// Then:
+  ///   1. PUT /rebalance/update/subscriber-execution
+  ///   2. POST /rebalance/add-user/status-check-queue (always)
+  Future<void> _updateExecutionStatus(List<OrderResult> orderResults, String broker) async {
+    final successCount = orderResults.where((r) => r.isSuccess).length;
+    final pendingCount = orderResults.where((r) => !r.isSuccess && !r.isFailed).length;
+    String execStatus;
+    if (successCount == orderResults.length && orderResults.isNotEmpty) {
+      execStatus = 'executed';
+    } else if (successCount > 0) {
+      execStatus = 'partial';
+    } else if (pendingCount > 0) {
+      execStatus = 'pending';
+    } else {
+      execStatus = 'toExecute';
+    }
+    debugPrint('[ExecutionStatus] _updateExecutionStatus: $execStatus (success=$successCount, pending=$pendingCount, failed=${orderResults.length - successCount - pendingCount}, total=${orderResults.length}, broker=$broker)');
+
+    try {
+      await AqApiService.instance.updateSubscriberExecution(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: broker,
+        executionStatus: execStatus,
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus] updateSubscriberExecution failed: $e');
+    }
+
+    try {
+      await AqApiService.instance.addToStatusCheckQueue(
+        email: widget.email,
+        modelName: _modelName,
+        advisor: _advisor,
+        broker: broker,
+      );
+    } catch (e) {
+      debugPrint('[ExecutionStatus] addToStatusCheckQueue failed: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Order book polling fallback (matching prod UpdateRebalanceModal.js)
+  // ---------------------------------------------------------------------------
+
+  void _stopOrderPolling() {
+    _orderPollingTimer?.cancel();
+    _orderPollingTimer = null;
+    _orderPollingTimeout?.cancel();
+    _orderPollingTimeout = null;
+  }
+
+  /// Start polling the broker order book after the Kite basket WebView opens.
+  /// Captures baseline orders, then polls every 5s for new matching orders.
+  Future<void> _startOrderPolling(List<Map<String, dynamic>> stockDetails) async {
+    final broker = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+        ? OrderExecutionService.instance.lastUsedBrokerName
+        : 'Zerodha';
+
+    // 1. Capture baseline order book
+    final baseline = await AqApiService.instance.fetchOrderBook(broker, widget.email);
+    _baselineOrderIds = baseline
+        .map((o) => (o['orderId'] ?? o['order_id'] ?? '').toString())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    debugPrint('[OrderPolling] Baseline: ${_baselineOrderIds.length} existing orders');
+
+    // 2. Build expected symbols set (normalised, lowercase, no -EQ/-BE suffix)
+    final expectedSymbols = stockDetails
+        .map((s) => (s['tradingSymbol'] ?? s['symbol'] ?? '')
+            .toString()
+            .toLowerCase()
+            .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), ''))
+        .where((s) => s.isNotEmpty)
+        .toSet();
+
+    // 3. Poll every 5 seconds
+    _orderPollingTimer = Timer.periodic(
+      const Duration(milliseconds: _pollIntervalMs),
+      (_) async {
+        if (_publisherProcessed || !mounted) {
+          _stopOrderPolling();
+          return;
+        }
+
+        final current = await AqApiService.instance.fetchOrderBook(broker, widget.email);
+        final newOrders = current.where((o) {
+          final id = (o['orderId'] ?? o['order_id'] ?? '').toString();
+          return id.isNotEmpty && !_baselineOrderIds.contains(id);
+        }).toList();
+
+        if (newOrders.isEmpty) return;
+
+        // Check if any new orders match our expected stocks
+        final matchingOrders = newOrders.where((o) {
+          final sym = (o['tradingsymbol'] ?? o['symbol'] ?? o['tradingSymbol'] ?? '')
+              .toString()
+              .toLowerCase()
+              .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), '');
+          return expectedSymbols.contains(sym);
+        }).toList();
+
+        if (matchingOrders.isNotEmpty && !_publisherProcessed) {
+          debugPrint('[OrderPolling] Detected ${matchingOrders.length} new matching orders — triggering post-order flow');
+          _stopOrderPolling();
+          // Call handler directly — it will set _publisherProcessed itself
+          _handleZerodhaBasketSuccess();
+        }
+      },
+    );
+
+    // 4. Timeout after 4 minutes
+    _orderPollingTimeout = Timer(
+      const Duration(milliseconds: _pollTimeoutMs),
+      () {
+        if (_orderPollingTimer != null && !_publisherProcessed && mounted) {
+          debugPrint('[OrderPolling] Timed out after 4 minutes');
+          _stopOrderPolling();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'No new orders were detected. It seems the order was not placed in the broker window. Please try again.',
+              ),
+              backgroundColor: Colors.amber.shade700,
+              duration: const Duration(seconds: 10),
+            ),
+          );
+          if (mounted) {
+            setState(() {
+              _state = 'error';
+              hasError = true;
+              errorMessage = 'No orders detected from Kite. Please try again.';
+            });
+          }
+        }
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Zerodha WebView Basket Flow
+  // ---------------------------------------------------------------------------
+
+  void _setupZerodhaWebView(String apiKey, List<Map<String, dynamic>> basketItems) {
+    // Reset dedup flag for this execution attempt
+    _publisherProcessed = false;
+
+    final basketJson = jsonEncode(basketItems);
+    final html = '''
+<html>
+<body>
+<form id="zerodhaForm" method="POST" action="https://kite.zerodha.com/connect/basket">
+  <input type="hidden" name="api_key" value="$apiKey" />
+  <input type="hidden" name="data" value='$basketJson' />
+  <input type="hidden" name="redirect_params" value="test=true" />
+</form>
+<script>document.getElementById('zerodhaForm').submit();</script>
+</body>
+</html>
+''';
+
+    _zerodhaWebController = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (request) {
+          if (_isZerodhaSuccessUrl(request.url)) {
+            _handleZerodhaBasketSuccess();
+            return NavigationDecision.prevent;
+          }
+          return NavigationDecision.navigate;
+        },
+        onPageFinished: (url) {
+          if (_isZerodhaSuccessUrl(url)) {
+            _handleZerodhaBasketSuccess();
+          }
+        },
+        onWebResourceError: (error) {
+          if (error.url != null && _isZerodhaSuccessUrl(error.url!)) {
+            _handleZerodhaBasketSuccess();
+          }
+        },
+      ))
+      ..loadHtmlString(html);
+
+    setState(() => _state = 'zerodha_webview');
+
+    // Start order book polling as fallback (matching prod UpdateRebalanceModal.js).
+    // If the Kite redirect fires first, _handleZerodhaBasketSuccess sets
+    // _publisherProcessed=true and stops polling. If it doesn't, polling
+    // detects new orders and triggers the same flow.
+    debugPrint('[OrderPolling] Kite basket WebView opened — starting order book polling');
+    _startOrderPolling(_zerodhaStockDetails ?? widget.orders);
+  }
+
+  bool _isZerodhaSuccessUrl(String url) {
+    final advisorSubdomain = AqApiService.instance.advisorSubdomain;
+    return url.contains('success') ||
+        url.contains('completed') ||
+        url.contains('status=success') ||
+        url.contains('broker-callback') ||
+        url.contains('callback_url') ||
+        url.contains('postback') ||
+        url.contains('connect/finish') ||
+        (advisorSubdomain.isNotEmpty && url.contains(advisorSubdomain));
+  }
+
+  /// Returns the stock details for the current Zerodha batch.
+  List<Map<String, dynamic>> _currentBatchStockDetails() {
+    if (_zerodhaStockDetailsBatches != null &&
+        _currentBatchIndex < _zerodhaStockDetailsBatches!.length) {
+      return _zerodhaStockDetailsBatches![_currentBatchIndex];
+    }
+    return _zerodhaStockDetails ?? [];
+  }
+
+  Future<void> _handleZerodhaBasketSuccess() async {
+    // Dedup: prevent double-processing if both callback AND polling fire
+    if (_state == 'recording') return;
+    _publisherProcessed = true;
+    _stopOrderPolling();
+    setState(() => _state = 'recording');
+
+    final batchNum = _currentBatchIndex + 1;
+    final totalBatches = _zerodhaBatches?.length ?? 1;
+    debugPrint('[ExecutionStatus:Zerodha] Recording batch $batchNum/$totalBatches');
+
+    final uniqueId = '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}';
+
+    // ── Step 1: Record publisher orders for CURRENT BATCH only ──
+    // POST /zerodha/publisher/record-orders → backend fetches actual order
+    // statuses from Kite order book, matches them, returns results.
+    final batchStockDetails = _currentBatchStockDetails();
+    try {
+      final recordResp = await AqApiService.instance.recordZerodhaOrders(
+        stockDetails: batchStockDetails,
+        email: widget.email,
+        modelId: _modelId,
+        modelName: _modelName,
+        advisor: _advisor,
+        uniqueId: uniqueId,
+      );
+
+      debugPrint('[ExecutionStatus:Zerodha] record-orders status=${recordResp.statusCode}');
+
+      if (recordResp.statusCode == 200) {
+        final data = jsonDecode(recordResp.body);
+        final innerData = data['data'];
+        final orderData = data['tradeDetails'] ??
+            data['response'] ??
+            data['order_results'] ??
+            data['results'] ??
+            data['trade_details'] ??
+            (innerData is List ? innerData : null) ??
+            (innerData is Map
+                ? (innerData['tradeDetails'] ??
+                    innerData['order_results'] ??
+                    innerData['results'] ??
+                    [])
+                : []);
+        if (orderData is List && orderData.isNotEmpty) {
+          for (int i = 0; i < orderData.length; i++) {
+            results.add(OrderResult.fromJson(
+              orderData[i] is Map ? Map<String, dynamic>.from(orderData[i]) : {},
+            ));
+          }
+        } else {
+          // No order data in response — create pending entries for this batch
+          _addPendingResultsForOrders(
+            batchStockDetails,
+            'Order submitted via Zerodha Kite — awaiting confirmation',
+          );
+        }
+      } else {
+        // API returned non-200 — create pending entries for this batch
+        _addPendingResultsForOrders(
+          batchStockDetails,
+          'Basket submitted to Zerodha Kite — check Kite app for status',
+        );
+      }
+    } catch (e) {
+      debugPrint('[ExecutionStatus:Zerodha] record-orders API failed: $e');
+      for (final stock in batchStockDetails) {
+        results.add(OrderResult(
+          symbol: stock['tradingSymbol'] ?? stock['symbol'] ?? '',
+          transactionType: stock['transactionType'] ?? 'BUY',
+          quantity: (stock['quantity'] ?? 0) is int
+              ? stock['quantity'] as int
+              : int.tryParse(stock['quantity'].toString()) ?? 0,
+          status: 'pending',
+          message: 'Order sent via Zerodha. Please check your Kite app for actual status.',
+        ));
+      }
+
+      // Matching prod: even on error, mark as "pending" so async poller checks
+      try {
+        await AqApiService.instance.updateSubscriberExecution(
+          email: widget.email,
+          modelName: _modelName,
+          advisor: _advisor,
+          broker: 'Zerodha',
+          executionStatus: 'pending',
+        );
+      } catch (_) {}
+    }
+
+    // ── Check if more batches remain ──
+    _currentBatchIndex++;
+    if (_zerodhaBatches != null && _currentBatchIndex < _zerodhaBatches!.length) {
+      debugPrint('[ExecutionStatus:Zerodha] Showing next batch ${_currentBatchIndex + 1}/$totalBatches');
+      // Reset dedup flags and show next batch WebView
+      _publisherProcessed = false;
+      _setupZerodhaWebView(_zerodhaApiKey!, _zerodhaBatches![_currentBatchIndex]);
+      return;
+    }
+
+    // ── All batches done — finalize ──
+
+    // ── Step 2: Sync user portfolio ──
+    try {
+      await AqApiService.instance.syncZerodhaUserPortfolio(email: widget.email);
+      debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync success');
+    } catch (e) {
+      debugPrint('[ExecutionStatus:Zerodha] user-portfolio sync failed: $e');
+    }
+
+    // ── Step 3: Determine & update execution status + enqueue status check ──
+    // Uses shared method (same logic for both Zerodha and non-publisher brokers)
+    await _updateExecutionStatus(results, 'Zerodha');
+
+    // ── Step 4: Record order results in model_portfolio_user ──
+    // (matching prod POST /rebalance/record-publisher-results)
+    try {
+      if (_modelId.isNotEmpty) {
+        final orderResultsJson = results.map((r) => r.toApiJson()).toList();
+        await AqApiService.instance.recordPublisherResults(
+          modelName: _modelName,
+          modelId: _modelId,
+          uniqueId: uniqueId,
+          advisor: _advisor,
+          orderResults: orderResultsJson,
+          email: widget.email,
+          broker: 'Zerodha',
+        );
+        debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults success');
+      }
+    } catch (e) {
+      debugPrint('[ExecutionStatus:Zerodha] recordPublisherResults failed: $e');
+    }
+
+    // ── Step 5: Show results (matching prod setOpenSucessModal) ──
+    CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
+
+    if (mounted) {
+      setState(() {
+        _state = 'done';
+        completedCount = widget.orders.length;
+      });
+      _scheduleStatusPoll();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fyers WebView basket flow
+  // ---------------------------------------------------------------------------
+
+  /// Set up Fyers Publisher SDK WebView — loads the Fyers API Connect JS
+  /// inside a WebView and invokes it with basket items.
+  ///
+  /// Matching web's brokerPublisher.js createPublisherInstance for Fyers:
+  /// Uses `new Fyers(apiKey)` + `.add()` + `.finished()` + `.connect()`.
+  ///
+  /// Key fix: Overrides `window.open` BEFORE SDK loads because the SDK
+  /// creates a popup via window.open — Flutter WebView blocks popups.
+  /// The override navigates in-place instead.
+  void _setupFyersWebView(String clientId, List<Map<String, dynamic>> basketItems) {
+    _publisherProcessed = false;
+
+    final basketJson = jsonEncode(basketItems);
+    final html = '''
+<html>
+<head>
+<script>
+  // Override window.open BEFORE SDK loads — WebView blocks popups.
+  // Fyers SDK has exactly 1 window.open call; we redirect in-place.
+  window.open = function(url, target, features) {
+    window.location.href = url;
+    return window;
+  };
+  // Intercept postMessage from SDK (backup callback mechanism)
+  window.addEventListener('message', function(event) {
+    if (event.data && typeof event.data === 'object') {
+      window.location.href = 'https://fyers-callback/status=success&data=' +
+        encodeURIComponent(JSON.stringify(event.data));
+    }
+  });
+</script>
+<script src="https://api-connect-docs.fyers.in/fyers-lib.js"></script>
+</head>
+<body>
+<div id="fyers-widget"></div>
+<script>
+  try {
+    // Match web brokerPublisher.js: new Fyers(apiKey) + .add() + .finished() + .connect()
+    var fyers = new window.Fyers("$clientId");
+    var basket = $basketJson;
+    for (var i = 0; i < basket.length; i++) {
+      fyers.add(basket[i]);
+    }
+    fyers.finished(function(response) {
+      window.location.href = 'https://fyers-callback/status=success&data=' +
+        encodeURIComponent(JSON.stringify(response));
+    });
+    fyers.connect();
+  } catch(e) {
+    window.location.href = 'https://fyers-callback/status=error&message=' +
+      encodeURIComponent(e.toString());
+  }
+</script>
+</body>
+</html>
+''';
+
+    _fyersWebController = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (request) {
+          if (request.url.contains('fyers-callback')) {
+            _handleFyersBasketSuccess();
+            return NavigationDecision.prevent;
+          }
+          return NavigationDecision.navigate;
+        },
+        onPageFinished: (url) {
+          if (url.contains('fyers-callback') || url.contains('status=success')) {
+            _handleFyersBasketSuccess();
+          }
+        },
+      ))
+      ..loadHtmlString(html);
+
+    setState(() => _state = 'fyers_webview');
+
+    // Start order book polling as fallback (same as Zerodha)
+    debugPrint('[OrderPolling] Fyers basket WebView opened — starting order book polling');
+    _startOrderPolling(_fyersStockDetails ?? widget.orders);
+  }
+
+  Future<void> _handleFyersBasketSuccess() async {
+    if (_state == 'recording') return;
+    _publisherProcessed = true;
+    _stopOrderPolling();
+    setState(() => _state = 'recording');
+
+    // For Fyers, create pending results — actual status reconciled via poller
+    for (final order in widget.orders) {
+      results.add(OrderResult(
+        symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
+        transactionType: order['transactionType'] ?? 'BUY',
+        quantity: order['quantity'] ?? 0,
+        status: 'pending',
+        message: 'Order sent via Fyers. Please check your Fyers app for actual status.',
+      ));
+    }
+
+    await _updateExecutionStatus(results, 'Fyers');
+
+    CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
+
+    if (mounted) {
+      setState(() {
+        _state = 'done';
+        completedCount = widget.orders.length;
+      });
+      _scheduleStatusPoll();
+    }
+  }
+
+  /// Helper: add pending result entries for a list of orders/stocks.
+  void _addPendingResultsForOrders(List<Map<String, dynamic>> orders, String message) {
+    for (final order in orders) {
+      results.add(OrderResult(
+        symbol: order['tradingSymbol'] ?? order['symbol'] ?? '',
+        transactionType: order['transactionType'] ?? 'BUY',
+        quantity: (order['quantity'] ?? 0) is int
+            ? order['quantity'] as int
+            : int.tryParse(order['quantity'].toString()) ?? 0,
+        price: (order['price'] as num?)?.toDouble(),
+        status: 'pending',
+        message: message,
+      ));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Retry failed orders
+  // ---------------------------------------------------------------------------
+
+  /// Show MPStatusModal for viewing/editing/confirming orders
+  /// (matching alphab2b MPStatusModal.js)
+  Future<void> _showMPStatusModal(String mode) async {
+    final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+        ? OrderExecutionService.instance.lastUsedBrokerName
+        : 'DummyBroker';
+
+    // Build stock data from current results
+    final stockData = results.map((r) => <String, dynamic>{
+      'symbol': r.symbol,
+      'transactionType': r.transactionType,
+      'quantity': r.quantity,
+      'filledShares': r.quantity,
+      'averagePrice': r.price ?? 0,
+      'averageEntryPrice': r.price ?? 0,
+      'exchange': r.exchange ?? 'NSE',
+      'orderStatus': r.status.toUpperCase(),
+      'orderId': r.orderId ?? '',
+    }).toList();
+
+    final result = await MPStatusModal.show(
+      context,
+      email: widget.email,
+      modelName: _modelName,
+      advisor: _advisor,
+      broker: brokerName,
+      stockData: stockData,
+      mode: mode,
+    );
+
+    if (result != null && mounted) {
+      // Update results to reflect manually confirmed orders.
+      // MPStatusModal returns updated stock list — mark confirmed ones as success.
+      final confirmedSymbols = <String>{};
+      for (final stock in result) {
+        if (stock is Map) {
+          final status = (stock['orderStatus'] ?? '').toString().toLowerCase();
+          if (status == 'complete' || status == 'confirmed' ||
+              status != 'failure' && status != 'failed' && status != 'rejected' && status != 'cancelled') {
+            final sym = (stock['symbol'] ?? stock['tradingsymbol'] ?? '').toString();
+            if (sym.isNotEmpty) confirmedSymbols.add(sym.toUpperCase());
+          }
+        }
+      }
+
+      if (confirmedSymbols.isNotEmpty) {
+        for (int i = 0; i < results.length; i++) {
+          if (confirmedSymbols.contains(results[i].symbol.toUpperCase()) && results[i].isFailed) {
+            results[i] = OrderResult(
+              symbol: results[i].symbol,
+              transactionType: results[i].transactionType,
+              quantity: results[i].quantity,
+              price: results[i].price,
+              exchange: results[i].exchange,
+              status: 'success',
+              message: 'Confirmed manually',
+              orderId: results[i].orderId,
+            );
+          }
+        }
+      }
+
+      setState(() {});
+    }
+  }
+
+  /// Parse order errors from an exception (matching alphab2b orderErrors/fundsRequired)
+  void _parseOrderErrors(dynamic e) {
+    try {
+      final errStr = e.toString();
+      // Try to extract JSON from error string
+      final jsonStart = errStr.indexOf('{');
+      final jsonEnd = errStr.lastIndexOf('}');
+      if (jsonStart >= 0 && jsonEnd > jsonStart) {
+        final jsonStr = errStr.substring(jsonStart, jsonEnd + 1);
+        final data = jsonDecode(jsonStr);
+        if (data['orderErrors'] is List) {
+          _orderErrors = (data['orderErrors'] as List)
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        if (data['fundsRequired'] != null) {
+          _fundsRequired = (data['fundsRequired'] as num).toDouble();
+        }
+      }
+    } catch (_) {
+      // Not JSON-parseable, ignore
+    }
+  }
+
+  /// Show detailed order error modal
+  /// (matching alphab2b UpdateRebalanceModal.js showOrderErrorModal)
+  Future<void> _showOrderErrorModal() async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+        ),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Handle
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              width: 36, height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            // Title
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, color: Colors.red.shade600, size: 24),
+                  const SizedBox(width: 10),
+                  const Text("Order Errors",
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+            if (errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Text(errorMessage!,
+                  style: TextStyle(fontSize: 13, color: Colors.red.shade700)),
+              ),
+            // Funds required
+            if (_fundsRequired != null)
+              Container(
+                margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.amber.shade200),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.account_balance_wallet, color: Colors.amber.shade700, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text("Funds Required",
+                            style: TextStyle(fontSize: 12, color: Colors.amber.shade800, fontWeight: FontWeight.w600)),
+                          Text("\u20B9${NumberFormat('#,##,###.##').format(_fundsRequired)}",
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            // Order errors list
+            if (_orderErrors.isNotEmpty)
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                  itemCount: _orderErrors.length,
+                  itemBuilder: (ctx, i) {
+                    final err = _orderErrors[i];
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.red.shade100),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (err['transactionType'] ?? 'BUY').toString().toUpperCase() == 'BUY'
+                                  ? Colors.green.shade100
+                                  : Colors.red.shade100,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              (err['transactionType'] ?? 'BUY').toString().toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 10, fontWeight: FontWeight.w600,
+                                color: (err['transactionType'] ?? 'BUY').toString().toUpperCase() == 'BUY'
+                                    ? Colors.green.shade700
+                                    : Colors.red.shade700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  err['symbol']?.toString() ?? err['tradingSymbol']?.toString() ?? '',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                                if (err['message'] != null || err['error'] != null)
+                                  Text(
+                                    (err['message'] ?? err['error']).toString(),
+                                    style: TextStyle(fontSize: 11, color: Colors.red.shade700, height: 1.3),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (err['quantity'] != null)
+                            Text("Qty: ${err['quantity']}",
+                              style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              )
+            else
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text("No detailed error information available.",
+                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+              ),
+            // Close button
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.red.shade600,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text("Close", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _retryFailed() async {
@@ -119,7 +1207,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     if (failedOrders.isEmpty) return;
 
     setState(() {
-      executing = true;
+      _state = 'executing';
       completedCount = 0;
     });
 
@@ -127,13 +1215,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       final retryResults = await OrderExecutionService.instance.executeOrders(
         orders: failedOrders,
         email: widget.email,
+        modelName: _modelName,
+        modelId: _modelId,
+        advisor: _advisor,
         onOrderUpdate: (completed, total, latest) {
           if (!mounted) return;
           setState(() => completedCount = completed);
         },
       );
 
-      // Merge retry results
       for (final retry in retryResults) {
         final idx = results.indexWhere((r) => r.symbol == retry.symbol);
         if (idx >= 0) {
@@ -141,43 +1231,185 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         }
       }
 
-      setState(() => executing = false);
+      setState(() => _state = 'done');
+    } on ZerodhaBasketRequiredException catch (e) {
+      _zerodhaStockDetails = e.stockDetails;
+      _zerodhaApiKey = e.apiKey;
+      _zerodhaBatches = e.batches;
+      _zerodhaStockDetailsBatches = e.stockDetailsBatches;
+      _currentBatchIndex = 0;
+      _setupZerodhaWebView(e.apiKey, e.batches.first);
     } catch (e) {
       setState(() {
-        executing = false;
+        _state = 'error';
         errorMessage = e.toString();
       });
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Computed getters
+  // ---------------------------------------------------------------------------
+
   int get _successCount => results.where((r) => r.isSuccess).length;
   int get _failedCount => results.where((r) => r.isFailed).length;
+  int get _pendingCount => results.where((r) => r.status == 'pending').length;
+
+  bool get _hasPendingOrPartialOrders {
+    if (results.isEmpty) return false;
+    return results.any((r) =>
+        r.status == 'partial' ||
+        r.status == 'pending' ||
+        (!r.isSuccess && !r.isFailed));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
+    // Zerodha WebView mode
+    if (_state == 'zerodha_webview' && _zerodhaWebController != null) {
+      return CustomScaffold(
+        allowBackNavigation: true,
+        displayActions: false,
+        imageUrl: null,
+        menu: (_zerodhaBatches != null && _zerodhaBatches!.length > 1)
+            ? "Place Orders — Zerodha (${_currentBatchIndex + 1}/${_zerodhaBatches!.length})"
+            : "Place Orders — Zerodha",
+        child: Column(
+          children: [
+            Expanded(
+              child: WebViewWidget(controller: _zerodhaWebController!),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, -4),
+                  ),
+                ],
+              ),
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: _handleZerodhaBasketSuccess,
+                    icon: const Icon(Icons.check_circle_outline, size: 20),
+                    label: const Text(
+                      "I've completed placing orders",
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Fyers WebView mode
+    if (_state == 'fyers_webview' && _fyersWebController != null) {
+      return CustomScaffold(
+        allowBackNavigation: true,
+        displayActions: false,
+        imageUrl: null,
+        menu: "Place Orders — Fyers",
+        child: Column(
+          children: [
+            Expanded(
+              child: WebViewWidget(controller: _fyersWebController!),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, -4),
+                  ),
+                ],
+              ),
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: _handleFyersBasketSuccess,
+                    icon: const Icon(Icons.check_circle_outline, size: 20),
+                    label: const Text(
+                      "I've completed placing orders",
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return CustomScaffold(
-      allowBackNavigation: !executing,
+      allowBackNavigation: !executing && _state != 'done',
       displayActions: false,
       imageUrl: null,
-      menu: "Execution Status",
+      menu: "Trade Details",
       child: Column(
         children: [
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+              padding: const EdgeInsets.fromLTRB(0, 0, 0, 100),
               children: [
-                // Progress header
-                _progressHeader(),
-                const SizedBox(height: 20),
+                // Subtitle row matching RGX "All Trade Details"
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                  child: Text(
+                    "All Trade Details",
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                  ),
+                ),
 
-                // Summary card (shown when done)
-                if (!executing) _summaryCard(),
-                if (!executing) const SizedBox(height: 16),
+                // Status section (icon circle + title + subtitle)
+                _statusSection(),
 
-                // Error message
+                // Info row: Placed On | Status | X of Y Executed + progress bar
+                if (!executing && _state == 'done') _infoRow(),
+
+                // Cautionary listing alert
+                if (_hasCautionaryListingFailures && !executing) _cautionaryListingAlert(),
+
+                // Broker error message
                 if (hasError && errorMessage != null)
                   Container(
-                    margin: const EdgeInsets.only(bottom: 16),
+                    margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: Colors.red.shade50,
@@ -188,26 +1420,63 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(errorMessage!,
-                          style: TextStyle(fontSize: 13, color: Colors.red.shade700)),
+                            style: TextStyle(fontSize: 13, color: Colors.red.shade700)),
                         if (isBrokerError) ...[
                           const SizedBox(height: 10),
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => BrokerSelectionPage(
-                                      email: widget.email,
+                              onPressed: () async {
+                                final brokerName = OrderExecutionService.instance.lastUsedBrokerName;
+                                final config = brokerName.isNotEmpty
+                                    ? BrokerRegistry.getByName(brokerName)
+                                    : null;
+
+                                bool? result;
+                                if (config != null && config.authType == BrokerAuthType.oauth) {
+                                  result = await Navigator.push<bool>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => BrokerAuthPage(
+                                        email: widget.email,
+                                        brokerName: config.name,
+                                      ),
                                     ),
-                                  ),
-                                );
+                                  );
+                                } else if (config != null) {
+                                  result = await Navigator.push<bool>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => BrokerCredentialPage(
+                                        email: widget.email,
+                                        brokerConfig: config,
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  final connection = await BrokerSelectionPage.show(
+                                    context,
+                                    email: widget.email,
+                                  );
+                                  result = connection != null;
+                                }
+                                if (result == true && mounted) {
+                                  CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+                                  setState(() {
+                                    _state = 'executing';
+                                    hasError = false;
+                                    isBrokerError = false;
+                                    errorMessage = null;
+                                    results.clear();
+                                    completedCount = 0;
+                                  });
+                                  _executeOrders();
+                                }
                               },
-                              icon: const Icon(Icons.account_balance, size: 18),
-                              label: const Text("Connect Broker"),
+                              icon: const Icon(Icons.refresh, size: 18),
+                              label: const Text("Reconnect Broker"),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF1565C0),
+                                backgroundColor: Colors.orange.shade700,
                                 foregroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(10)),
@@ -219,222 +1488,766 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     ),
                   ),
 
-                // Order results
-                ...results.map((r) => _orderResultCard(r)),
+                // ── Confirm state: show pending order cards as preview ──
+                if (_state == 'confirm')
+                  ...widget.orders.map((o) => _confirmOrderCard(o)),
 
-                // Placeholder for pending orders
+                // Order result cards (RGX style — full-width flat)
+                if (_state != 'confirm') ...[
+                  const SizedBox(height: 8),
+                  ...results.map((r) => _orderResultCard(r)),
+                ],
+
+                // Skeleton cards while executing
                 if (executing)
                   ...List.generate(
                     widget.orders.length - results.length,
                     (i) => _pendingOrderCard(
-                      widget.orders[results.length + i]['symbol'] ?? ''),
+                        widget.orders[results.length + i]['symbol'] ?? ''),
                   ),
               ],
             ),
           ),
-
-          // Bottom actions
-          if (!executing) _bottomActions(),
+          if (_state == 'confirm') _bottomActions(),
+          if (!executing && _state == 'done') _bottomActions(),
+          if (_state == 'error') _bottomActions(),
         ],
       ),
     );
   }
 
-  Widget _progressHeader() {
-    final progress = widget.orders.isNotEmpty
-        ? completedCount / widget.orders.length
-        : 0.0;
+  // ---------------------------------------------------------------------------
+  // Status section — matches RGX icon circle + title + subtitle layout
+  // ---------------------------------------------------------------------------
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: executing
-              ? [const Color(0xFF1A237E), const Color(0xFF283593)]
-              : (_failedCount > 0
-                  ? [Colors.orange.shade600, Colors.orange.shade400]
-                  : [const Color(0xFF2E7D32), const Color(0xFF43A047)]),
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        children: [
-          if (executing) ...[
-            const SizedBox(
-              width: 40, height: 40,
-              child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white),
-            ),
-            const SizedBox(height: 14),
-            Text("Placing orders... ($completedCount/${widget.orders.length})",
-              style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
-          ] else ...[
-            Icon(
-              _failedCount == 0 ? Icons.check_circle : Icons.warning_rounded,
-              size: 44, color: Colors.white,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              _failedCount == 0
-                  ? "All Orders Executed!"
-                  : "$_successCount of ${results.length} orders executed",
-              style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-          ],
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: progress,
-              backgroundColor: Colors.white.withOpacity(0.2),
-              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-              minHeight: 6,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _summaryCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4)),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _summaryItem("Total", "${results.length}", Colors.blue),
-          _summaryItem("Success", "$_successCount", Colors.green),
-          _summaryItem("Failed", "$_failedCount", Colors.red),
-        ],
-      ),
-    );
-  }
-
-  Widget _summaryItem(String label, String value, Color color) {
-    return Column(
-      children: [
-        Text(value,
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: color)),
-        const SizedBox(height: 2),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-      ],
-    );
-  }
-
-  Widget _orderResultCard(OrderResult result) {
-    IconData icon;
-    Color color;
-    String statusText;
-
-    switch (result.status) {
-      case 'success':
-        icon = Icons.check_circle;
-        color = Colors.green;
-        statusText = "Executed";
-        break;
-      case 'failed':
-        icon = Icons.cancel;
-        color = Colors.red;
-        statusText = "Failed";
-        break;
-      case 'partial':
-        icon = Icons.warning;
-        color = Colors.orange;
-        statusText = "Partial";
-        break;
-      default:
-        icon = Icons.hourglass_empty;
-        color = Colors.grey;
-        statusText = "Pending";
+  Widget _statusSection() {
+    // Confirmation state — show order summary before execution
+    if (_state == 'confirm') {
+      return _statusRow(
+        icon: Icons.playlist_add_check_rounded,
+        iconBgColor: const Color(0xFF1A237E),
+        iconColor: Colors.white,
+        title: "Review & Confirm Orders",
+        subtitle: "${widget.orders.length} orders ready. Tap \"Place Order\" below to execute.",
+      );
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.2)),
-      ),
+    if (executing) {
+      return Container(
+        margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 3)),
+          ],
+        ),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 36, height: 36,
+              child: CircularProgressIndicator(strokeWidth: 3, color: Color(0xFF1A237E)),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                _state == 'recording'
+                    ? "Recording Zerodha orders..."
+                    : "Placing orders... ($completedCount/${widget.orders.length})",
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Error, no results
+    if (hasError && results.isEmpty) {
+      return _statusRow(
+        icon: Icons.cancel,
+        iconBgColor: const Color(0xFFEF4639),
+        iconColor: Colors.white,
+        title: "Execution Failed",
+        subtitle: errorMessage ?? "Please try again or reconnect your broker.",
+      );
+    }
+
+    // No orders sent
+    if (results.isEmpty) {
+      return _statusRow(
+        icon: Icons.cancel,
+        iconBgColor: const Color(0xFFEF4639),
+        iconColor: Colors.white,
+        title: "No Orders Placed",
+        subtitle:
+            "No trades were sent to the broker. This may be because the rebalance returned no trades. Please go back and try again.",
+      );
+    }
+
+    // All confirmed success
+    if (_failedCount == 0 && _successCount > 0 && _successCount == results.length) {
+      return _statusRow(
+        icon: Icons.check,
+        iconBgColor: const Color(0xFF29A400),
+        iconColor: Colors.white,
+        title: "All Orders Placed Successfully",
+        subtitle: "Please review the order details below.",
+      );
+    }
+
+    // All failed
+    if (_failedCount == results.length && results.isNotEmpty && !_hasCautionaryListingFailures) {
+      final msg = results.first.message ?? '';
+      return _statusRow(
+        icon: Icons.cancel,
+        iconBgColor: const Color(0xFFEF4639),
+        iconColor: Colors.white,
+        title: "Order Failed",
+        subtitle: msg.isNotEmpty
+            ? msg
+            : "Your order could not be placed. Please contact your advisor.",
+      );
+    }
+
+    // Partial — some placed, some not
+    if (_successCount > 0 && _successCount < results.length && !_hasCautionaryListingFailures) {
+      return _statusRow(
+        icon: Icons.warning_rounded,
+        iconBgColor: const Color(0xFFFFCD28),
+        iconColor: Colors.black,
+        title: "Some orders are not placed",
+        subtitle:
+            "Please review the order details below and contact your advisor for next steps.",
+      );
+    }
+
+    // All pending / submitted
+    return _statusRow(
+      icon: Icons.hourglass_top_rounded,
+      iconBgColor: Colors.blueGrey,
+      iconColor: Colors.white,
+      title: "Orders Submitted — Awaiting Confirmation",
+      subtitle: "Check back in a moment for the updated status.",
+    );
+  }
+
+  Widget _statusRow({
+    required IconData icon,
+    required Color iconBgColor,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: color, size: 24),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: iconBgColor, shape: BoxShape.circle),
+            child: Icon(icon, size: 24, color: iconColor),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(result.symbol,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text("${result.transactionType.toUpperCase()} x ${result.quantity}",
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                if (result.message != null && result.isFailed)
-                  Text(result.message!,
-                    style: TextStyle(fontSize: 11, color: Colors.red.shade400),
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.black),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade700, height: 1.4),
+                ),
               ],
             ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(statusText,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
-              if (result.orderId != null)
-                Text("#${result.orderId}",
-                  style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
-            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _pendingOrderCard(String symbol) {
+  // ---------------------------------------------------------------------------
+  // Info row — matches RGX: Placed On | Status | X of Y Executed + progress bar
+  // ---------------------------------------------------------------------------
+
+  Widget _infoRow() {
+    final dateStr = DateFormat("d MMM yyyy").format(_executionDate);
+    final total = results.length;
+    final sc = _successCount;
+    final statusText = sc == total
+        ? 'Placed'
+        : (sc > 0
+            ? 'Partially Placed'
+            : (_pendingCount == total ? 'Pending' : 'Failed'));
+    final successFraction = total > 0 ? sc / total : 0.0;
+    final failureFraction = total > 0 ? _failedCount / total : 0.0;
+
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          top: BorderSide(color: Colors.grey.shade200),
+          bottom: BorderSide(color: Colors.grey.shade300),
+        ),
+      ),
+      child: Row(
+        children: [
+          // Placed On
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("Placed On",
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  const SizedBox(height: 2),
+                  Text(dateStr,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF464646))),
+                ],
+              ),
+            ),
+          ),
+          Container(width: 0.5, height: 36, color: Colors.grey.shade400),
+          // Status
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("Status",
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  const SizedBox(height: 2),
+                  Text(statusText,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF464646))),
+                ],
+              ),
+            ),
+          ),
+          Container(width: 0.5, height: 36, color: Colors.grey.shade400),
+          // X of Y Executed + segmented progress bar
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12, right: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("$sc of $total Executed",
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: SizedBox(
+                      height: 5,
+                      child: Row(
+                        children: [
+                          if (sc > 0)
+                            Flexible(
+                              flex: (successFraction * 100).round(),
+                              child: Container(color: const Color(0xFF338D72)),
+                            ),
+                          if (_failedCount > 0)
+                            Flexible(
+                              flex: (failureFraction * 100).round(),
+                              child: Container(color: const Color(0xFFEF344A)),
+                            ),
+                          if (sc == 0 && _failedCount == 0)
+                            Flexible(
+                              flex: 100,
+                              child: Container(color: Colors.grey.shade300),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Order result card — matches RGX style
+  // ---------------------------------------------------------------------------
+
+  Widget _orderResultCard(OrderResult result) {
+    final isSuccess = result.isSuccess;
+    final isPending = result.status == 'pending';
+    final isFailed = result.isFailed;
+
+    final bgColor = isSuccess
+        ? const Color(0xFFB6FF92)  // green — confirmed placed
+        : (isPending
+            ? const Color(0xFFFFF9C4)  // light yellow — submitted, awaiting confirmation
+            : const Color(0xFFFFEBEB)); // light red — failed / rejected
+
+    final failureReason = result.message ?? '';
+    final dateStr = DateFormat("d MMM yyyy").format(_executionDate);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(bottom: BorderSide(color: Colors.grey.shade300, width: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Row 1: Symbol + status badge + BUY/SELL pill
+          Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Text(
+                      result.symbol,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w500, letterSpacing: 0.5),
+                    ),
+                    if (isFailed) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          (result.status.isNotEmpty ? result.status : 'REJECTED').toUpperCase(),
+                          style: const TextStyle(
+                              color: Color(0xFFDC2626), fontSize: 10, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                decoration: BoxDecoration(
+                  color: result.transactionType.toUpperCase() == 'BUY'
+                      ? const Color(0xFF29A400)
+                      : const Color(0xFFFF2F2F),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(
+                  result.transactionType.toUpperCase(),
+                  style: const TextStyle(
+                      color: Colors.white, fontSize: 12, fontWeight: FontWeight.w400),
+                ),
+              ),
+            ],
+          ),
+
+          // Row 2: Qty
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              Text("Qty.",
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w400)),
+              Text(
+                " ${result.quantity}",
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF15171A)),
+              ),
+            ],
+          ),
+
+          // Row 3: Order type | Exchange + Date
+          const SizedBox(height: 2),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Text("Ord. Type:",
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                  Text(
+                    " ${result.orderType ?? 'MARKET'} |",
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF15171A)),
+                  ),
+                  Text(
+                    " ${result.exchange ?? 'NSE'}",
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF15171A)),
+                  ),
+                ],
+              ),
+              Text(
+                dateStr,
+                style: const TextStyle(fontSize: 12, color: Color(0xFF4A4A4A)),
+              ),
+            ],
+          ),
+
+          // Rejection reason box (inline, matches RGX AlertCircle box)
+          if (isFailed && failureReason.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                border: Border.all(color: const Color(0xFFFECACA)),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.error_outline, size: 14, color: Color(0xFFDC2626)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      failureReason,
+                      style: const TextStyle(
+                          color: Color(0xFF991B1B), fontSize: 11, height: 1.4),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cautionary listing alert — matches RGX amber banner with stock badges
+  // ---------------------------------------------------------------------------
+
+  Widget _cautionaryListingAlert() {
+    final stocks = _cautionaryStocks;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
+        color: const Color(0xFFFFFBEB),
+        border: Border.all(color: const Color(0xFFFCD34D)),
         borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: const BoxDecoration(
+                    color: Color(0xFFFEF3C7), shape: BoxShape.circle),
+                child: const Icon(Icons.warning_amber_rounded,
+                    color: Color(0xFFD97706), size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  "Cautionary Listing Restriction",
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF92400E)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          RichText(
+            text: const TextSpan(
+              style: TextStyle(fontSize: 12, color: Color(0xFFB45309), height: 1.5),
+              children: [
+                TextSpan(text: "Your broker does not allow stocks under "),
+                TextSpan(
+                    text: "Exchange Cautionary Listing",
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                TextSpan(
+                    text:
+                        " to be placed through the broker API. The following stocks need to be traded directly:"),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: stocks
+                .map((s) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(16)),
+                      child: Text(s.symbol,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF92400E))),
+                    ))
+                .toList(),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              border: Border.all(color: const Color(0xFFBFDBFE)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Row(
+                  children: [
+                    Icon(Icons.info_outline, size: 14, color: Color(0xFF2563EB)),
+                    SizedBox(width: 6),
+                    Text("What you need to do:",
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1E40AF))),
+                  ],
+                ),
+                SizedBox(height: 4),
+                Text("1. Open your broker app or web platform directly",
+                    style: TextStyle(
+                        fontSize: 11, color: Color(0xFF1D4ED8), height: 1.6)),
+                Text("2. Place the order for the above stock(s) manually",
+                    style: TextStyle(
+                        fontSize: 11, color: Color(0xFF1D4ED8), height: 1.6)),
+                Text(
+                    "3. This is a default restriction by your broker for cautionary listed stocks",
+                    style: TextStyle(
+                        fontSize: 11, color: Color(0xFF1D4ED8), height: 1.6)),
+              ],
+            ),
+          ),
+          if (_successCount > 0) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                "$_successCount of ${results.length} order(s) were placed successfully. Only the above stock(s) require manual placement.",
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF166534)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Order preview card for 'confirm' state
+  // ---------------------------------------------------------------------------
+
+  Widget _confirmOrderCard(Map<String, dynamic> order) {
+    final symbol = order['symbol']?.toString() ?? order['tradingSymbol']?.toString() ?? '';
+    final txType = (order['transactionType'] ?? 'BUY').toString().toUpperCase();
+    final qty = order['quantity']?.toString() ?? '';
+    final price = order['price'];
+    final isBuy = txType == 'BUY';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: isBuy ? Colors.green.shade50 : Colors.red.shade50,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              txType,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: isBuy ? Colors.green.shade700 : Colors.red.shade700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(symbol,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
+          if (qty.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Text("Qty: $qty",
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+            ),
+          if (price != null)
+            Text("\u20B9${NumberFormat('#,##,###.##').format(price)}",
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
+        ],
+      ),
+    );
+  }
+
+  // Skeleton card while executing
+  // ---------------------------------------------------------------------------
+
+  Widget _pendingOrderCard(String symbol) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
       ),
       child: Row(
         children: [
           SizedBox(
-            width: 20, height: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2, color: Colors.grey.shade400),
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.grey.shade400),
           ),
           const SizedBox(width: 12),
           Text(symbol,
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.grey.shade500)),
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w500, color: Colors.grey.shade500)),
           const Spacer(),
           Text("Pending",
-            style: TextStyle(fontSize: 13, color: Colors.grey.shade400)),
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
         ],
       ),
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Bottom actions
+  // ---------------------------------------------------------------------------
+
+  /// Check if Indian market is currently open (9:15 AM – 3:30 PM IST, Mon–Fri).
+  bool get _isMarketOpen {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    if (now.weekday == DateTime.saturday || now.weekday == DateTime.sunday) return false;
+    final minutes = now.hour * 60 + now.minute;
+    return minutes >= 555 && minutes <= 930; // 9:15 to 15:30
+  }
+
   Widget _bottomActions() {
+    // ── Confirm state: show "Place Order" button ──
+    if (_state == 'confirm') {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.08),
+                blurRadius: 10,
+                offset: const Offset(0, -4))
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _isMarketOpen ? _executeOrders : null,
+                  icon: Icon(_isMarketOpen ? Icons.send_rounded : Icons.schedule, size: 20),
+                  label: Text(
+                    _isMarketOpen ? "Place Order" : "Market Closed",
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    disabledBackgroundColor: Colors.grey.shade400,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF1A237E)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: const Text("Go Back",
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1A237E))),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, -4))],
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 10,
+              offset: const Offset(0, -4))
+        ],
       ),
       child: SafeArea(
         top: false,
         child: Column(
           children: [
-            if (_failedCount > 0)
+            // Order Error Details button (matching alphab2b showOrderErrorModal)
+            if (_orderErrors.isNotEmpty || _fundsRequired != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: _showOrderErrorModal,
+                    icon: const Icon(Icons.error_outline, size: 18),
+                    label: const Text("View Error Details",
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Colors.red.shade400),
+                      foregroundColor: Colors.red.shade600,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ),
+              ),
+            if (_failedCount > 0) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: SizedBox(
@@ -447,25 +2260,129 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
                     child: Text("Retry $_failedCount Failed Orders",
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.orange)),
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.orange)),
+                  ),
+                ),
+              ),
+              // Confirm Failed Orders button (matching alphab2b MPStatusModal)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _showMPStatusModal('confirmFailed'),
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    label: const Text("Confirm Failed Orders Manually",
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Colors.red.shade400),
+                      foregroundColor: Colors.red.shade600,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            // View/Edit Orders button (matching alphab2b MPStatusModal)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showMPStatusModal('viewing'),
+                  icon: const Icon(Icons.edit_note, size: 18),
+                  label: const Text("View / Edit Orders",
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: Colors.blue.shade400),
+                    foregroundColor: Colors.blue.shade600,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ),
+            ),
+            if (_hasPendingOrPartialOrders)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PendingOrdersPage(
+                            portfolio: widget.portfolio,
+                            email: widget.email,
+                            broker: OrderExecutionService.instance.lastUsedBrokerName
+                                    .isNotEmpty
+                                ? OrderExecutionService.instance.lastUsedBrokerName
+                                : 'DummyBroker',
+                            advisor: _advisor,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.hourglass_top, size: 18),
+                    label: const Text("Check Order Status",
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Colors.amber.shade700),
+                      foregroundColor: Colors.amber.shade700,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
                   ),
                 ),
               ),
             SizedBox(
               width: double.infinity,
               height: 50,
-              child: ElevatedButton(
+              child: ElevatedButton.icon(
                 onPressed: () {
-                  // Navigate to invested portfolios, clearing the stack
-                  Navigator.of(context).popUntil((route) => route.isFirst);
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PortfolioHoldingsPage(
+                        portfolio: widget.portfolio,
+                        email: widget.email,
+                      ),
+                    ),
+                  );
                 },
+                icon: const Icon(Icons.visibility_rounded, size: 18),
+                label: const Text("View Updated Portfolio",
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A237E),
+                  backgroundColor: const Color(0xFF2E7D32),
+                  foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   elevation: 0,
                 ),
-                child: const Text("Done",
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: OutlinedButton(
+                onPressed: () {
+                  Navigator.of(context).popUntil((route) => route.isFirst);
+                },
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: Color(0xFF1A237E)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                child: const Text("Back to Portfolios",
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1A237E))),
               ),
             ),
           ],
