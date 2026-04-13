@@ -1097,9 +1097,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       );
     }
 
-    final returns = _totalInvested > 0
+    final rawReturns = _totalInvested > 0
         ? ((_totalCurrent - _totalInvested) / _totalInvested * 100)
         : 0.0;
+    final returns = rawReturns.isFinite ? rawReturns : 0.0;
     final isPositive = returns >= 0;
     final fmt = NumberFormat('#,##,###');
 
@@ -1108,10 +1109,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          _statCard("Invested", "\u20B9${fmt.format(_totalInvested.round())}",
+          _statCard("Invested", "\u20B9${fmt.format(_safeRound(_totalInvested))}",
               Icons.account_balance_wallet, Colors.blue),
           const SizedBox(width: 10),
-          _statCard("Current", "\u20B9${fmt.format(_totalCurrent.round())}",
+          _statCard("Current", "\u20B9${fmt.format(_safeRound(_totalCurrent))}",
               Icons.trending_up, Colors.teal),
           const SizedBox(width: 10),
           _statCard("P&L", "${isPositive ? '+' : ''}${returns.toStringAsFixed(1)}%",
@@ -1975,8 +1976,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       return _emptyTabContent("No holdings data available.");
     }
 
-    final pnl = _totalCurrent - _totalInvested;
-    final pnlPct = _totalInvested > 0 ? (pnl / _totalInvested * 100) : 0.0;
+    final rawPnl = _totalCurrent - _totalInvested;
+    final pnl = rawPnl.isFinite ? rawPnl : 0.0;
+    final rawPnlPct = _totalInvested > 0 ? (pnl / _totalInvested * 100) : 0.0;
+    final pnlPct = rawPnlPct.isFinite ? rawPnlPct : 0.0;
     final isProfit = pnl >= 0;
     final fmt = NumberFormat('#,##,###');
 
@@ -2001,11 +2004,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   _holdingsHeaderStat("Invested",
-                      "\u20B9${fmt.format(_totalInvested.round())}"),
+                      "\u20B9${fmt.format(_safeRound(_totalInvested))}"),
                   _holdingsHeaderStat("Current",
-                      "\u20B9${fmt.format(_totalCurrent.round())}"),
+                      "\u20B9${fmt.format(_safeRound(_totalCurrent))}"),
                   _holdingsHeaderStat("P&L",
-                      "${isProfit ? '+' : ''}\u20B9${fmt.format(pnl.abs().round())}"),
+                      "${isProfit ? '+' : ''}\u20B9${fmt.format(_safeRound(pnl.abs()))}"),
                 ],
               ),
               const SizedBox(height: 10),
@@ -2340,10 +2343,17 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         ? _resampleSpots(rawIndexSpots, portfolioSpots.length)
         : rawIndexSpots;
 
-    final allY = [...portfolioSpots.map((s) => s.y), ...indexSpots.map((s) => s.y)];
+    // Filter to finite values only — a single NaN or Infinity sneaking in
+    // through a bad data row would poison reduce() (NaN compares false to
+    // everything, so reduce() returns NaN) and ultimately crash fl_chart's
+    // Y-axis label builder with "Unsupported operation: Infinity or NaN toInt".
+    final allY = [
+      ...portfolioSpots.map((s) => s.y),
+      ...indexSpots.map((s) => s.y),
+    ].where((y) => y.isFinite).toList();
     final minY = allY.isEmpty ? 0.0 : allY.reduce((a, b) => a < b ? a : b);
     final maxY = allY.isEmpty ? 200.0 : allY.reduce((a, b) => a > b ? a : b);
-    final yPadding = (maxY - minY) * 0.1;
+    final yPadding = (maxY - minY).abs() * 0.1;
 
     return _section(
       "Portfolio Performance",
@@ -2369,7 +2379,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       showTitles: true,
                       reservedSize: 40,
                       getTitlesWidget: (value, meta) => Text(
-                        value.toInt().toString(),
+                        value.isFinite ? value.toInt().toString() : '',
                         style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
                       ),
                     ),
@@ -2524,16 +2534,31 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     });
   }
 
+  /// Safely round a double to int-ish string display. Returns 0 when the
+  /// input is NaN, Infinity or -Infinity. Used at every render site that
+  /// pipes `_totalInvested` / `_totalCurrent` / `pnl` into `.round()`,
+  /// because bad source data (a backend divide-by-zero, a non-numeric
+  /// string coerced to double, a missing LTP) can silently poison the
+  /// totals and crash the whole ModelPortfolioDetailPage with
+  /// "Unsupported operation: Infinity or NaN toInt" on first render.
+  int _safeRound(double v) => v.isFinite ? v.round() : 0;
+
   List<FlSpot> _normalizeToBase100(List<Map<String, dynamic>> points) {
     if (points.isEmpty) return [];
     final firstValue = (points.first['value'] as num?)?.toDouble() ??
         (points.first['close'] as num?)?.toDouble() ?? 1.0;
-    if (firstValue == 0) return [];
-    return List.generate(points.length, (i) {
+    // Reject 0, NaN, Infinity — any of these would propagate through the
+    // division below into the chart's min/max/interval logic and crash
+    // fl_chart's Y axis label builder at `value.toInt()`.
+    if (firstValue == 0 || !firstValue.isFinite) return [];
+    final out = <FlSpot>[];
+    for (int i = 0; i < points.length; i++) {
       final val = (points[i]['value'] as num?)?.toDouble() ??
           (points[i]['close'] as num?)?.toDouble() ?? 0;
-      return FlSpot(i.toDouble(), (val / firstValue) * 100);
-    });
+      if (!val.isFinite) continue; // skip NaN/Infinity rows
+      out.add(FlSpot(i.toDouble(), (val / firstValue) * 100));
+    }
+    return out;
   }
 
   Widget _performanceMetricsSection() {
