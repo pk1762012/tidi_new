@@ -1426,6 +1426,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   /// Check broker connection before execution. Returns a connected broker or null.
   Future<BrokerConnection?> _checkBrokerConnection() async {
+    // Short-circuit: if _connectedBroker was already resolved upstream
+    // (via widget.brokerConnection or _prefetchBroker) and is still effectively
+    // connected, reuse it. Prevents a second broker-selection modal from firing
+    // on Execute tap when one already fired on page load.
+    if (_connectedBroker != null &&
+        _connectedBroker!.broker != 'DummyBroker' &&
+        _connectedBroker!.isEffectivelyConnected) {
+      debugPrint('[RebalanceReview] _checkBrokerConnection: reusing cached _connectedBroker=${_connectedBroker!.broker}');
+      return _connectedBroker;
+    }
+
     try {
       // ── Step 1: Check user-level broker status (matching prod refreshBrokerStatus) ──
       AqApiService.instance.invalidateUserCache();
@@ -1442,6 +1453,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           brokerStatus != 'connected') {
         if (!mounted) return null;
         final result = await BrokerSelectionPage.show(context, email: widget.email);
+        if (result != null) _connectedBroker = result;
         return result;
       }
 
@@ -1465,7 +1477,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             .toList();
 
         if (connected.isNotEmpty) {
-          return connected.first;
+          _connectedBroker = connected.first;
+          return _connectedBroker;
         }
       }
     } catch (e) {
@@ -1475,6 +1488,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // No connected broker — open broker selection modal
     if (!mounted) return null;
     final result = await BrokerSelectionPage.show(context, email: widget.email);
+    if (result != null) _connectedBroker = result;
     return result;
   }
 

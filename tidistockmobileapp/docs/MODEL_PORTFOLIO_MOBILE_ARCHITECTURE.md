@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-04-13 | **Broker palette double-prompt fixed** — `ModelPortfolioDetailPage` bottom-CTA paths (`Execute Rebalance`, `Retry Rebalance`) now pass the full `BrokerConnection` (not just the broker-name string) into `CurrentHoldingsPreviewPage`, so the downstream page's `_initWithBrokerCheck` short-circuits instead of re-validating and potentially re-showing the broker modal. Also in `RebalanceReviewPage._checkBrokerConnection`, added cache short-circuit: if `_connectedBroker` is already set and `isEffectivelyConnected`, reuse it instead of re-fetching user details on Execute tap (which could trigger a second modal). `_connectedBroker` is now also updated after every broker-selection result within `_checkBrokerConnection` | `ModelPortfolioDetailPage.dart:1216,3214,3235`, `RebalanceReviewPage.dart:1428-1490` |
 | 2026-03-27 | Per-broker execution isolation — each broker has independent status in subscriberExecutions | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart` |
 | 2026-03-27 | Broker resolution priority: user_broker → primary_broker → connected_brokers[] | `RebalanceStatusService.dart` |
 | 2026-03-27 | user-portfolio/latest accepts optional ?broker= query param | `AqApiService.dart`, `CurrentHoldingsPreviewPage.dart`, ccxt-india `app_model_portfolio.py` |

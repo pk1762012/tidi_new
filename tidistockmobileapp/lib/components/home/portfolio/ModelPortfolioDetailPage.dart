@@ -1213,7 +1213,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 portfolio: portfolio,
                 email: userEmail!,
                 rebalanceFlag: prefFlag,
-                userBroker: broker.broker,
+                brokerConnection: broker,
               ),
             ),
           ).then((_) => _checkPendingRebalance());
@@ -3211,7 +3211,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 portfolio: portfolio,
                 email: userEmail!,
                 rebalanceFlag: prefFlag,
-                userBroker: broker.broker,
+                brokerConnection: broker,
               ),
             ),
           ).then((_) => _checkPendingRebalance());
@@ -3232,7 +3232,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 portfolio: portfolio,
                 email: userEmail!,
                 rebalanceFlag: prefFlag,
-                userBroker: broker.broker,
+                brokerConnection: broker,
               ),
             ),
           ).then((_) => _checkPendingRebalance());
