@@ -44,6 +44,7 @@ class ProfilePageState extends State<ProfilePage>
   String? firstName;
   String? phoneNumber;
   String? lastName;
+  String? email;
   bool? isSubscribed;
   bool isTrial = false;
   String? subscriptionEndDate;
@@ -95,6 +96,7 @@ class ProfilePageState extends State<ProfilePage>
           firstName = data['firstName'] ?? '';
           phoneNumber = data['username'] ?? '';
           lastName = data['lastName'] ?? '';
+          email = (data['email'] ?? '').toString();
           subscriptionEndDate = data['subscriptionEndDate']?.toString() ?? '';
 
           await secureStorage.write(key: 'user_id', value: data['id']?.toString());
@@ -102,6 +104,7 @@ class ProfilePageState extends State<ProfilePage>
           await secureStorage.write(key: 'phone_number', value: data['username']);
           await secureStorage.write(key: 'first_name', value: firstName ?? '');
           await secureStorage.write(key: 'last_name', value: lastName ?? '');
+          await secureStorage.write(key: 'user_email', value: email ?? '');
           await secureStorage.write(key: 'is_subscribed', value: data['isSubscribed'].toString());
           await secureStorage.write(key: 'is_paid', value: data['isPaid'].toString());
           await secureStorage.write(key: 'subscription_end_date', value: data['subscriptionEndDate']?.toString());
@@ -138,6 +141,59 @@ class ProfilePageState extends State<ProfilePage>
     }
   }
 
+  /// Submit an email change via POST /api/user/update-email.
+  /// Returns true on full success (Postgres + AQ synced), false on any
+  /// error. Shows a warning snackbar (not an error) when Postgres is
+  /// updated but the AQ MongoDB sync failed — the local account is
+  /// usable, but model portfolio subscription linkage may be stale
+  /// until a retry succeeds.
+  Future<bool> saveEmailChange(String newEmail) async {
+    try {
+      final response = await ApiService().updateEmail(newEmail);
+      final body = jsonDecode(response.body);
+      if (response.statusCode == 200 && body is Map && body['status'] == true) {
+        final data = (body['data'] is Map) ? body['data'] as Map : const {};
+        final aqSyncStatus = data['aqSyncStatus']?.toString() ?? 'skipped';
+        CacheService.instance.invalidate('api/user');
+        if (aqSyncStatus == 'failed') {
+          final aqError = data['aqError']?.toString() ?? 'sync error';
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  "Email updated, but portfolio sync failed ($aqError). "
+                  "Your model portfolio subscriptions may be stale until retry.",
+                ),
+                backgroundColor: Colors.orange.shade700,
+                duration: const Duration(seconds: 6),
+              ),
+            );
+          }
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: const Text("Email updated successfully"),
+                backgroundColor: Colors.green.shade700,
+              ),
+            );
+          }
+        }
+        return true;
+      }
+
+      // Non-200 or status=false — show server message if present
+      final msg = (body is Map ? body['message']?.toString() : null) ??
+          "Failed to update email";
+      showErrorSnackBar(msg);
+      return false;
+    } catch (e) {
+      debugPrint('[ProfilePage] saveEmailChange error: $e');
+      showErrorSnackBar("Failed to update email. Please try again.");
+      return false;
+    }
+  }
+
   Future<void> saveProfileChanges(String newFirstName, String newLastName) async {
     try {
       ApiService apiService = ApiService();
@@ -166,6 +222,10 @@ class ProfilePageState extends State<ProfilePage>
   void showEditProfileSheet() {
     final firstNameController = TextEditingController(text: firstName ?? '');
     final lastNameController = TextEditingController(text: lastName ?? '');
+    final emailController = TextEditingController(text: email ?? '');
+    final originalEmail = (email ?? '').trim().toLowerCase();
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    bool isSaving = false;
 
     final _formKey = GlobalKey<FormState>();
 
@@ -222,7 +282,7 @@ class ProfilePageState extends State<ProfilePage>
 
                         // Title
                         const Text(
-                          "Edit Name",
+                          "Edit Profile",
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 26,
@@ -267,19 +327,94 @@ class ProfilePageState extends State<ProfilePage>
                           },
                         ),
 
+                        const SizedBox(height: 18),
+
+                        // EMAIL FIELD
+                        _modernTextField(
+                          controller: emailController,
+                          label: "Email",
+                          icon: Icons.email_outlined,
+                          keyboardType: TextInputType.emailAddress,
+                          validator: (value) {
+                            final v = (value ?? '').trim();
+                            if (v.isEmpty) {
+                              return 'Please enter email';
+                            }
+                            if (v.length > 254) {
+                              return 'Email is too long';
+                            }
+                            if (!emailRegex.hasMatch(v)) {
+                              return 'Invalid email format';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 6),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            "Changing your email updates your model portfolio and "
+                            "subscription records across the platform.",
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey.shade600,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+
                         const SizedBox(height: 30),
 
                         // Save Button
-                        SizedBox(
+                        StatefulBuilder(builder: (ctx, setSheetState) {
+                        return SizedBox(
                           height: 55,
                           child: ElevatedButton(
-                            onPressed: () {
-                              if (_formKey.currentState!.validate()) {
-                                saveProfileChanges(
-                                  firstNameController.text.trim(),
-                                  lastNameController.text.trim(),
-                                );
+                            onPressed: isSaving
+                                ? null
+                                : () async {
+                              if (!_formKey.currentState!.validate()) return;
+                              setSheetState(() => isSaving = true);
+
+                              final newFirstName = firstNameController.text.trim();
+                              final newLastName = lastNameController.text.trim();
+                              final newEmail = emailController.text.trim().toLowerCase();
+
+                              final nameChanged = newFirstName != (firstName ?? '').trim() ||
+                                  newLastName != (lastName ?? '').trim();
+                              final emailChanged = newEmail != originalEmail;
+
+                              // Save name first (fast, local-only), then email
+                              // (cross-DB propagation). Order matters: if email
+                              // save fails, the user still gets the name update.
+                              if (nameChanged) {
+                                await saveProfileChanges(newFirstName, newLastName);
+                              }
+
+                              bool emailOk = true;
+                              if (emailChanged) {
+                                emailOk = await saveEmailChange(newEmail);
+                              }
+
+                              if (!mounted) return;
+                              setSheetState(() => isSaving = false);
+
+                              // Close the sheet only if email change succeeded
+                              // (or wasn't attempted). On email failure, keep
+                              // the sheet open so the user can fix + retry
+                              // without re-typing.
+                              if (emailOk && mounted) {
                                 Navigator.pop(context);
+                                // Refresh to pick up new email if email changed
+                                // and name didn't (saveProfileChanges already
+                                // refreshes in the name-change branch).
+                                if (emailChanged && !nameChanged) {
+                                  setState(() {
+                                    isLoading = true;
+                                    _controller.reset();
+                                  });
+                                  await updateUserDetails();
+                                }
                               }
                             },
                             style: ElevatedButton.styleFrom(
@@ -295,27 +430,37 @@ class ProfilePageState extends State<ProfilePage>
                                 borderRadius: BorderRadius.circular(14),
                                 gradient: LinearGradient(
                                   colors: [
-                                    lightColorScheme.primary.withOpacity(0.95),
-                                    lightColorScheme.secondary.withOpacity(0.85),
+                                    lightColorScheme.primary.withOpacity(isSaving ? 0.6 : 0.95),
+                                    lightColorScheme.secondary.withOpacity(isSaving ? 0.55 : 0.85),
                                   ],
                                   begin: Alignment.centerLeft,
                                   end: Alignment.centerRight,
                                 ),
                               ),
-                              child: const Center(
-                                child: Text(
-                                  "Save Changes",
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
+                              child: Center(
+                                child: isSaving
+                                    ? const SizedBox(
+                                        height: 22,
+                                        width: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.4,
+                                          valueColor: AlwaysStoppedAnimation(Colors.white),
+                                        ),
+                                      )
+                                    : const Text(
+                                        "Save Changes",
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
                               ),
                             ),
                           ),
-                        ),
+                        );
+                        }),
 
                         const SizedBox(height: 24),
                       ],
@@ -336,6 +481,7 @@ class ProfilePageState extends State<ProfilePage>
     required String label,
     required IconData icon,
     String? Function(String?)? validator,
+    TextInputType? keyboardType,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -365,6 +511,7 @@ class ProfilePageState extends State<ProfilePage>
           child: TextFormField(
             controller: controller,
             validator: validator,
+            keyboardType: keyboardType,
             decoration: InputDecoration(
               prefixIcon: Icon(icon, color: Colors.grey.shade700),
               border: InputBorder.none,

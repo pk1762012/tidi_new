@@ -489,6 +489,30 @@ class ApiService {
     );
   }
 
+  /// POST /api/user/update-email — propagates a user's email change across
+  /// Postgres (users.email, model_portfolio_subscriptions.aqEmail) AND the
+  /// AQ MongoDB backend (6 collections via /api/user/admin-update-email).
+  ///
+  /// Response (200):
+  ///   { status: true, data: { email, aqSyncStatus: 'synced'|'skipped'|'failed',
+  ///                           aqError?: string } }
+  ///
+  /// Callers should check aqSyncStatus — if 'failed', Postgres was updated
+  /// but the AQ MongoDB side still has the old email and the user will not
+  /// see their existing model portfolio subscriptions correctly until a
+  /// retry succeeds.
+  Future<http.Response> updateEmail(String newEmail) async {
+    String? token = await _getToken();
+    return http.post(
+      Uri.parse(apiUrl + 'api/user/update-email'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'newEmail': newEmail}),
+    );
+  }
+
   Future<void> updateDeviceDetails() async {
     try {
       String? token = await _getToken();
