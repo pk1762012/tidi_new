@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-04-08
+> **Last updated**: 2026-04-13
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -10,6 +10,12 @@
 | Date | Change | Files Affected |
 |------|--------|----------------|
 | 2026-04-07 | Fix: `_validate_and_fix_subscription_expiry()` in `client_adder.py` now uses existing DB expiry as extension base instead of always recalculating from `start_date + duration`. Prevents repurchase-extended expiry from being silently shortened. | `ccxt-india/client_adder/client_adder.py` |
+| 2026-04-12 | **App renamed** from `tidistockmobileapp` to `Tidi Wealth` (Android `android:label`, iOS `CFBundleDisplayName` + `CFBundleName`) | `android/app/src/main/AndroidManifest.xml`, `ios/Runner/Info.plist` |
+| 2026-04-12 | **Google login error handling improved** — `_processFirebaseLogin()` in welcomeScreen now differentiates SocketException / TimeoutException / 5xx server errors / non-JSON responses / 401 auth failures with specific user-facing messages. Previously all errors showed generic "Network error. Please try again." | `lib/screens/welcomeScreen.dart` |
+| 2026-04-12 | **createUser() retry** — new user registration now uses `_resilientHttp()` wrapper (2 retries, exponential backoff 500ms/1s/2s) matching the pattern of login/verify/validate endpoints | `lib/service/ApiService.dart` |
+| 2026-04-12 | **Auth logging table added** — new `auth_logs` table in TidiStock PostgreSQL captures all login attempts (phone OTP, Google, Apple) with phone/email/method/status/errorMessage/ipAddress/userAgent/dateCreated. Written via fire-and-forget `logAuth()` utility in `social-auth.controller.ts` + `auth.controller.ts`. Deployed to `ssh tidi` via Prisma `db push` | `tidi_Front_back/tidistock-node/prisma/schema.prisma`, `src/utils/auth-logger.ts`, `src/controllers/auth.controller.ts`, `src/controllers/social-auth.controller.ts` |
+| 2026-04-12 | **Stock analysis data not displaying** — two bugs fixed: (1) `MarketPage.preloadStockData()` was assigning `stockData` without `setState()` so UI never rebuilt; (2) `getCachedStockAnalysis()` was missing `parseResponse` so individual stock details received full `{data: {summary: ...}}` instead of inner `{summary: ...}`. Also added retry-on-tap when preload failed | `lib/components/home/MarketPage.dart`, `lib/service/ApiService.dart` |
+| 2026-04-13 | **Sell orders broken in rebalance** — `_parseBrokerHoldings()` didn't handle real backend response shape `{success: true, data: {broker, holdings: [...]}}`. The old `??` chain short-circuited on `data['data']` Map → runtime throw → empty map → every SELL filtered out. Fixed parser + added safety: only filter sells when holdings map is non-empty | `lib/components/home/portfolio/RebalanceReviewPage.dart` |
 
 ---
 

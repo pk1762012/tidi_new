@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-04-08
+> **Last updated**: 2026-04-13
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -23,6 +23,10 @@
 | 2026-04-08 | Paywall enforcement — non-subscribers see `_paywallCard()` gating performance charts, metrics, rebalance history, strategy, methodology | `ModelPortfolioDetailPage.dart` |
 | 2026-04-08 | Broker disconnect invalidates all aq/ prefixed caches, returns `_brokersChanged` flag via PopScope | `ManageBrokersPage.dart` |
 | 2026-04-08 | Continue-without-broker checks response status codes, shows user-friendly errors | `BrokerSelectionPage.dart` |
+| 2026-04-12 | Manual "Place Order" button replaces auto-execution in ExecutionStatusPage — new `'confirm'` state shows order preview cards with market hours check (9:15–15:30 IST) before executing; matches web master flow | `ExecutionStatusPage.dart` |
+| 2026-04-12 | Max net worth validation in InvestmentModal — disables Confirm button when `_effectiveTotal > portfolio.maxNetWorth`, shows max alongside min in info row | `InvestmentModal.dart` |
+| 2026-04-12 | Repair flow — ModelPortfolioDetailPage fetches repair trades via `getRepairTrades()`, shows orange "Repair N Failed Trades" button when non-empty, navigates to RebalanceReviewPage with `repairMode: true` which skips `/rebalance/calculate` and uses failed trades directly as `_RebalanceAction` list | `ModelPortfolioDetailPage.dart`, `RebalanceReviewPage.dart`, `AqApiService.getRepairTrades()` |
+| 2026-04-13 | **Sell orders broken** — `_parseBrokerHoldings()` didn't handle real backend shape `{success: true, data: {broker, holdings: [...]}}`; parser's `??` chain short-circuited on `data['data']` (a Map) → runtime throw → empty holdings → every SELL filtered out with "No valid trades remaining". Fix: explicit nested parser handles `{data: {holdings: [...]}}`, `{data: [...]}`, `{holdings: [...]}` in order; sell filter only runs when holdings map is non-empty (trust server validation otherwise) | `RebalanceReviewPage.dart:1594-1619` |
 
 ---
 

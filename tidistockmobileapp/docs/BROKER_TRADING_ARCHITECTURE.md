@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-04-08
+> **Last updated**: 2026-04-13
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -547,21 +547,43 @@ POST /gtt/place
 
 ## 14. Holdings & Portfolio Fetching
 
-### From Broker (Real-Time)
+### From Broker (Real-Time) — Production Endpoint
+
+Mobile uses the aq_backend multi-broker holdings endpoint:
 
 ```
-POST /misc/get-holdings
+GET /api/user/holdings/:broker?email={userEmail}
+
+Response:
 {
-  userId: 123,
-  brokerName: "zerodha",
-  advisorDb: "tidi"
+  "success": true,
+  "data": {
+    "broker": "Zerodha",
+    "holdings": [
+      { "tradingsymbol": "RELIANCE", "quantity": 10, "averagePrice": 2400, "lastPrice": 2450 },
+      { "tradingsymbol": "TCS", "quantity": 5,  "averagePrice": 3700, "lastPrice": 3800 }
+    ]
+  }
 }
-
-Response: [
-  { symbol: "RELIANCE", quantity: 10, avgPrice: 2400, ltp: 2450, pnl: 500 },
-  { symbol: "TCS", quantity: 5, avgPrice: 3700, ltp: 3800, pnl: 500 }
-]
 ```
+
+**Critical parser note** (`RebalanceReviewPage._parseBrokerHoldings`, lines 1594-1619):
+The response is nested `data.holdings`, NOT top-level `holdings`. Parser must
+handle this shape explicitly — a naive `data['holdings'] ?? data['data']` chain
+will short-circuit on the Map and produce an empty holdings map, which then
+causes every SELL order to be filtered out in the rebalance flow.
+
+Supported shapes (in order of specificity):
+1. `{ data: { holdings: [...] } }` ← real backend response
+2. `{ data: [...] }`
+3. `{ holdings: [...] }`
+
+Symbol matching uses both original and normalized forms (stripped `-EQ`, `.NS`,
+`.BSE` suffixes) to handle broker-specific naming conventions.
+
+**Sell filter safety**: the client-side sell filter ONLY runs when the parsed
+holdings map is non-empty. An empty map is treated as "unexpected format" and
+the client trusts server-side validation instead of dropping all sells.
 
 ### From Model Portfolio DB
 

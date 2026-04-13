@@ -1,6 +1,6 @@
 # Stock Analysis & Technical Indicators Architecture
 
-> **Last updated:** 2026-03-31
+> **Last updated:** 2026-04-13
 > **Covers:** Data pipeline, technical indicator calculations, trend/reversal signals, cron schedules, caching strategy, shared utilities
 
 ## Change Log
@@ -8,6 +8,7 @@
 | Date | Change | Files |
 |------|--------|-------|
 | 2026-03-31 | Initial doc; fixed deriveTrend (RSI trend-confirming), added reversal_signal, fixed live candle duplication, expanded 180 Rule, extracted shared utils | `utils/market.ts`, `marketData.service.ts`, `nse.service.ts`, `marketDataSync.service.ts`, `intradayWebsocket.service.ts`, `market.job.ts`, `market.types.ts` |
+| 2026-04-12 | **FNO stock analysis (180+ stocks) not displaying in app** — two bugs fixed: (1) `MarketPage.preloadStockData()` assigned `stockData` without `setState()`, so the UI never rebuilt and `StockScannerSection` always received empty `[]`; (2) `getCachedStockAnalysis()` (individual stock) was missing `parseResponse: (r) => jsonDecode(r.body)['data']` so `StockDetailsScreen` got `{data: {summary: {...}}}` instead of `{summary: {...}}`. Also added retry-on-tap when preload failed so users can recover without killing the app | `lib/components/home/MarketPage.dart`, `lib/service/ApiService.dart` |
 
 ---
 
