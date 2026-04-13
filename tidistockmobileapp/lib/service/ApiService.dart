@@ -968,6 +968,13 @@ class ApiService {
   }
 
   /// Cached individual stock analysis (12-hour TTL).
+  ///
+  /// Note: unlike `fno_stock_analysis` / `nifty_50_stock_analysis` which wrap
+  /// their payload in `{data: [...]}`, the per-symbol `stock_analysis/{sym}.NS`
+  /// endpoint returns `{summary: {...}, technical_data: {...}}` at the top
+  /// level — so parse the whole body, not `['data']`. Reading `['data']`
+  /// here was returning `null`, which bubbled up to StockDetailsScreen as
+  /// the generic "Failed to fetch stock analysis" error (Bugs-Prod #10, #12).
   Future<void> getCachedStockAnalysis({
     required String symbol,
     required void Function(dynamic data, {required bool fromCache}) onData,
@@ -976,7 +983,7 @@ class ApiService {
       key: 'stock_analysis:$symbol',
       fetcher: () => getStockAnalysis(symbol),
       onData: onData,
-      parseResponse: (r) => jsonDecode(r.body)['data'],
+      parseResponse: (r) => jsonDecode(r.body),
     );
   }
 
