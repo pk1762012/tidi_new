@@ -214,10 +214,15 @@ class _PreMarketDialogContent extends StatelessWidget {
                 ),
 
                 // ---------------- Gift Nifty ----------------
+                // Backend returns `gift_nifty: null` when we don't have a
+                // real NSEIX futures feed (Bugs-Prod #7). Hide the section
+                // entirely rather than rendering "₹ -  •  -" placeholders
+                // or, worse, Nifty Spot labelled as Gift Nifty.
+                if (data["gift_nifty"] is Map) ...[
                 _sectionTitle("Gift Nifty"),
                 _glassCard(
                   child: Builder(builder: (_) {
-                    final g = data["gift_nifty"] ?? {};
+                    final g = data["gift_nifty"] as Map;
                     final gd = g["data"] ?? {};
                     final last = gd["last"]?.toString() ?? "-";
                     final pct = gd["pct_change"]?.toString() ?? "-";
@@ -251,6 +256,7 @@ class _PreMarketDialogContent extends StatelessWidget {
                     );
                   }),
                 ),
+                ],
 
                 // ---------------- Market Summary ----------------
                 _sectionTitle("Market Summary"),
