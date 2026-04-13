@@ -287,24 +287,24 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
                   : RefreshIndicator(
                 color: lightColorScheme.primary,
                 onRefresh: () async => fetchRecommendations(reset: true),
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.all(16),
-                  itemCount: recommendations.length + 1,
-                  itemBuilder: (context, index) {
-                    if (index == recommendations.length) {
-                      return loadingMore
-                          ? const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                          : hasMore
-                          ? const SizedBox()
-                          : const Center(child: Text(""));
-                    }
-                    return _buildRecommendationCard(recommendations[index]);
-                  },
-                ),
+                child: recommendations.isEmpty
+                    ? _buildEmptyState()
+                    : ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: recommendations.length + 1,
+                        itemBuilder: (context, index) {
+                          if (index == recommendations.length) {
+                            return loadingMore
+                                ? const Padding(
+                                    padding: EdgeInsets.all(16),
+                                    child: Center(child: CircularProgressIndicator()),
+                                  )
+                                : const SizedBox();
+                          }
+                          return _buildRecommendationCard(recommendations[index]);
+                        },
+                      ),
               ),
             ),
           ],
@@ -313,6 +313,75 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
     );
   }
 
+
+  // =====================================================================
+  // EMPTY STATE
+  // =====================================================================
+
+  Widget _buildEmptyState() {
+    final String title;
+    final String subtitle;
+    final IconData icon;
+
+    switch (selectedStatus) {
+      case "BOOKED_PROFIT":
+        title = "No booked profits yet";
+        subtitle = "Recommendations that hit their target price will appear here once they're booked.";
+        icon = Icons.emoji_events_outlined;
+        break;
+      case "BOOKED_LOSS":
+        title = "No booked losses";
+        subtitle = "Recommendations that hit their stop loss will appear here.";
+        icon = Icons.trending_down_rounded;
+        break;
+      default:
+        title = "No live recommendations";
+        subtitle = "Fresh recommendations will appear here as our advisors publish them.";
+        icon = Icons.lightbulb_outline_rounded;
+    }
+
+    // ListView with a single full-height child so RefreshIndicator still
+    // works via pull-to-refresh from the empty state.
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(24),
+      children: [
+        SizedBox(height: MediaQuery.of(context).size.height * 0.15),
+        Icon(icon, size: 64, color: Colors.grey.shade400),
+        const SizedBox(height: 16),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: Colors.grey.shade800,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            color: Colors.grey.shade600,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Center(
+          child: Text(
+            "Pull down to refresh",
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey.shade500,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   // =====================================================================
   // CARD
