@@ -141,17 +141,23 @@ class ProfilePageState extends State<ProfilePage>
     }
   }
 
-  /// Submit an email change via POST /api/user/update-email.
-  /// Returns true on full success (Postgres + AQ synced), false on any
-  /// error. Shows a warning snackbar (not an error) when Postgres is
-  /// updated but the AQ MongoDB sync failed — the local account is
-  /// usable, but model portfolio subscription linkage may be stale
-  /// until a retry succeeds.
-  Future<bool> saveEmailChange(String newEmail) async {
+  /// Result of attempting to change email. When [ok] is false the sheet
+  /// should stay open and [errorMessage] should be shown inline so the
+  /// user can read a full explanation and fix or retry.
+  /// [alreadyLinked] is set when the backend rejected the change because
+  /// another account already owns the email — callers can use it to show
+  /// merge/sign-in guidance in addition to the plain error message.
+  Future<({bool ok, String? errorMessage, bool alreadyLinked})> saveEmailChange(
+      String newEmail) async {
     try {
       final response = await ApiService().updateEmail(newEmail);
-      final body = jsonDecode(response.body);
-      if (response.statusCode == 200 && body is Map && body['status'] == true) {
+      Map<String, dynamic> body = {};
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) body = decoded;
+      } catch (_) {}
+
+      if (response.statusCode == 200 && body['status'] == true) {
         final data = (body['data'] is Map) ? body['data'] as Map : const {};
         final aqSyncStatus = data['aqSyncStatus']?.toString() ?? 'skipped';
         CacheService.instance.invalidate('api/user');
@@ -179,18 +185,23 @@ class ProfilePageState extends State<ProfilePage>
             );
           }
         }
-        return true;
+        return (ok: true, errorMessage: null, alreadyLinked: false);
       }
 
-      // Non-200 or status=false — show server message if present
-      final msg = (body is Map ? body['message']?.toString() : null) ??
-          "Failed to update email";
-      showErrorSnackBar(msg);
-      return false;
+      // Error path — surface server message inline in the sheet.
+      final alreadyLinked = response.statusCode == 409;
+      final msg = body['message']?.toString() ??
+          (alreadyLinked
+              ? 'This email is already linked to another account.'
+              : 'Failed to update email. Please try again.');
+      return (ok: false, errorMessage: msg, alreadyLinked: alreadyLinked);
     } catch (e) {
       debugPrint('[ProfilePage] saveEmailChange error: $e');
-      showErrorSnackBar("Failed to update email. Please try again.");
-      return false;
+      return (
+        ok: false,
+        errorMessage: 'Could not reach the server. Check your connection and try again.',
+        alreadyLinked: false,
+      );
     }
   }
 
@@ -226,6 +237,8 @@ class ProfilePageState extends State<ProfilePage>
     final originalEmail = (email ?? '').trim().toLowerCase();
     final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
     bool isSaving = false;
+    String? sheetError; // inline error banner state (cleared on edit)
+    bool sheetErrorIsConflict = false; // 409: email owned by another account
 
     final _formKey = GlobalKey<FormState>();
 
@@ -329,12 +342,27 @@ class ProfilePageState extends State<ProfilePage>
 
                         const SizedBox(height: 18),
 
-                        // EMAIL FIELD
+                        // EMAIL FIELD + HINT + ERROR BANNER + SAVE BUTTON
+                        // Wrapped in a StatefulBuilder so the error banner
+                        // and save spinner can rebuild without rebuilding
+                        // the whole sheet.
+                        StatefulBuilder(builder: (ctx, setSheetState) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                         _modernTextField(
                           controller: emailController,
                           label: "Email",
                           icon: Icons.email_outlined,
                           keyboardType: TextInputType.emailAddress,
+                          onChanged: (_) {
+                            if (sheetError != null) {
+                              setSheetState(() {
+                                sheetError = null;
+                                sheetErrorIsConflict = false;
+                              });
+                            }
+                          },
                           validator: (value) {
                             final v = (value ?? '').trim();
                             if (v.isEmpty) {
@@ -349,32 +377,114 @@ class ProfilePageState extends State<ProfilePage>
                             return null;
                           },
                         ),
-                        const SizedBox(height: 6),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Text(
-                            "Changing your email updates your model portfolio and "
-                            "subscription records across the platform.",
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey.shade600,
-                              height: 1.35,
-                            ),
+                        const SizedBox(height: 10),
+                        // Linkage explanation — shown as a soft info card
+                        // so the text is legible (previously grey-11 on
+                        // white was barely visible).
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.blue.shade100),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.info_outline, size: 16, color: Colors.blue.shade700),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  "Changing your email updates your model portfolio "
+                                  "and subscription records across the platform.",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.blue.shade900,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
 
-                        const SizedBox(height: 30),
+                        // Inline error banner — shown when the backend
+                        // rejects the change (bad format, 409 conflict,
+                        // server error). Kept visible until the user edits
+                        // the email field so the message isn't hidden by
+                        // a snackbar that dismisses itself.
+                        if (sheetError != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.red.shade200),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.error_outline,
+                                        size: 18, color: Colors.red.shade700),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        sheetError!,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.red.shade900,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                // For the "already linked" case, give the user
+                                // actionable guidance — they likely have two
+                                // accounts (phone-signup + email-signup) for
+                                // the same human, and this edit flow can't
+                                // merge them. Account merge is a follow-up.
+                                if (sheetErrorIsConflict) ...[
+                                  const SizedBox(height: 8),
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 26),
+                                    child: Text(
+                                      "If this is your other account, sign out "
+                                      "and log in with that email instead. To "
+                                      "merge two accounts, contact support.",
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.red.shade800,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        const SizedBox(height: 22),
 
                         // Save Button
-                        StatefulBuilder(builder: (ctx, setSheetState) {
-                        return SizedBox(
+                        SizedBox(
                           height: 55,
                           child: ElevatedButton(
                             onPressed: isSaving
                                 ? null
                                 : () async {
                               if (!_formKey.currentState!.validate()) return;
-                              setSheetState(() => isSaving = true);
+                              setSheetState(() {
+                                isSaving = true;
+                                sheetError = null;
+                                sheetErrorIsConflict = false;
+                              });
 
                               final newFirstName = firstNameController.text.trim();
                               final newLastName = lastNameController.text.trim();
@@ -393,7 +503,14 @@ class ProfilePageState extends State<ProfilePage>
 
                               bool emailOk = true;
                               if (emailChanged) {
-                                emailOk = await saveEmailChange(newEmail);
+                                final result = await saveEmailChange(newEmail);
+                                emailOk = result.ok;
+                                if (!emailOk) {
+                                  setSheetState(() {
+                                    sheetError = result.errorMessage;
+                                    sheetErrorIsConflict = result.alreadyLinked;
+                                  });
+                                }
                               }
 
                               if (!mounted) return;
@@ -459,6 +576,8 @@ class ProfilePageState extends State<ProfilePage>
                               ),
                             ),
                           ),
+                        ),
+                          ], // end Column children
                         );
                         }),
 
@@ -482,6 +601,7 @@ class ProfilePageState extends State<ProfilePage>
     required IconData icon,
     String? Function(String?)? validator,
     TextInputType? keyboardType,
+    void Function(String)? onChanged,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -512,6 +632,7 @@ class ProfilePageState extends State<ProfilePage>
             controller: controller,
             validator: validator,
             keyboardType: keyboardType,
+            onChanged: onChanged,
             decoration: InputDecoration(
               prefixIcon: Icon(icon, color: Colors.grey.shade700),
               border: InputBorder.none,
