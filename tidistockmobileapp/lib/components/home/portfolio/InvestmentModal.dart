@@ -685,6 +685,10 @@ class _InvestmentModalState extends State<InvestmentModal>
     final investmentAmount = _effectiveTotal;
     if (investmentAmount < widget.portfolio.minInvestment) return;
 
+    debugPrint('[InvestmentModal] _confirmModifyAllocation: mode=$_investMode, '
+        'current=$_currentInvestment, entered=${_amountController.text}, '
+        'effective=$investmentAmount, broker=${widget.brokerName}');
+
     try {
       final modelId = widget.portfolio.rebalanceHistory.isNotEmpty
           ? widget.portfolio.rebalanceHistory.last.modelId
@@ -703,11 +707,33 @@ class _InvestmentModalState extends State<InvestmentModal>
           },
         ],
       );
-      // Matching web ModifyInvestmentModal.js: do NOT reset subscriberExecution
-      // status here. The next rebalance/calculate call handles it — the backend
-      // picks up the new subscription_amount_raw and recalculates accordingly.
-      // Invalidate subscription cache so detail page gets fresh data
+
+      // Reset subscriberExecution status to 'toExecute' so the next
+      // RebalanceReviewPage opens in "execute" mode instead of "already
+      // aligned". Web ModifyInvestmentModal.js skips this because its
+      // rebalance card unconditionally re-calculates on open, which
+      // resets status server-side. On mobile, RebalanceReviewPage._initRebalance
+      // fetches status FIRST and bails out early when `_alreadyExecuted`
+      // is true — so calculate never runs and modify-investment becomes
+      // a no-op (Bugs-Prod #15). Explicit reset here keeps the mobile flow
+      // unblocked without depending on the backend calculate round-trip.
+      try {
+        await AqApiService.instance.resetExecutionToExecute(
+          email: widget.email,
+          modelName: widget.portfolio.modelName,
+          advisor: widget.portfolio.advisor,
+          broker: brokerName,
+        );
+        debugPrint('[InvestmentModal] reset subscriberExecution → toExecute for broker=$brokerName');
+      } catch (e) {
+        debugPrint('[InvestmentModal] resetExecutionToExecute failed (non-fatal): $e');
+      }
+
+      // Invalidate subscription and rebalance-status caches so the detail
+      // page and the rebalance review page both read the fresh amount + status.
       CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
+      CacheService.instance.invalidateByPrefix('aq/subscription-raw:${widget.email}:${widget.portfolio.modelName}');
+      CacheService.instance.invalidateByPrefix('aq/rebalance-status:${widget.email}');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
