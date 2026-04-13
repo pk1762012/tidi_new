@@ -622,6 +622,7 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
+                height: 38,
                 child: OutlinedButton.icon(
                   onPressed: () {
                     Navigator.push(
@@ -639,12 +640,16 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
                     });
                   },
                   icon: const Icon(Icons.edit_outlined, size: 14),
-                  label: const Text("Modify Investment", style: TextStyle(fontSize: 12)),
+                  label: const Text(
+                    "Modify Investment",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.blue.shade700,
-                    side: BorderSide(color: Colors.blue.shade200),
+                    side: BorderSide(color: Colors.blue.shade300, width: 1.2),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                    alignment: Alignment.center,
                   ),
                 ),
               ),
