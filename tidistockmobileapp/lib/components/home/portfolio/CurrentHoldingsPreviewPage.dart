@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/LivePriceService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'package:tidistockmobileapp/widgets/step_progress_bar.dart';
 
@@ -295,6 +296,11 @@ class _CurrentHoldingsPreviewPageState
             // broker holdings. Any qty differences are handled by the backend's
             // rebalance/calculate, not here.
             if (mounted) setState(() => _loading = false);
+            // Fetch live LTPs so Current column != Invested column and P&L
+            // shows real values. Fires after the page renders so the user
+            // sees the invested values immediately, then sees Current/P&L
+            // populate when the market-data call resolves.
+            _fetchLivePricesForStocks();
             return;
           }
         }
@@ -378,6 +384,28 @@ class _CurrentHoldingsPreviewPageState
     }
 
     setState(() => _stocks = display);
+  }
+
+  /// Fetch live LTPs via LivePriceService and patch each _StockItem's ltp
+  /// in-place. Without this, `_StockItem.currentValue` falls back to
+  /// `investedValue` (see `_StockItem.currentValue` getter), so the
+  /// Current column and Invested column show identical numbers and
+  /// P&L shows zero — Bugs-Prod #14 and #16.
+  Future<void> _fetchLivePricesForStocks() async {
+    if (_stocks.isEmpty) return;
+    final symbols = _stocks.map((s) => s.symbol).where((s) => s.isNotEmpty).toList();
+    if (symbols.isEmpty) return;
+
+    final ltps = await LivePriceService.instance.fetchLtps(symbols);
+    if (ltps.isEmpty || !mounted) return;
+
+    for (final stock in _stocks) {
+      final ltp = ltps[stock.symbol];
+      if (ltp != null && ltp > 0) {
+        stock.ltp = ltp;
+      }
+    }
+    if (mounted) setState(() {});
   }
 
   void _parseSubscriptionData(Map<String, dynamic> subData) {
