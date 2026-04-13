@@ -282,102 +282,53 @@ class ApiService {
     );
   }
 
-  // ── IPO Alerts API (ipoalerts.in) ────────────────────────────
-
-  static const String _ipoAlertsBaseUrl = 'https://api.ipoalerts.in';
-  static const String _ipoAlertsApiKey =
-      'db3da0321450e5f12bfb1421a433d31a88c0e55f0edae9c8e7736fb300ecedf2';
-
-  /// Fetch all IPOs for a given [status] with pagination from ipoalerts.in.
-  /// For closed/listed, limits to recent 60 days to avoid fetching thousands.
-  Future<List<dynamic>> _fetchIpoAlertsStatus(String status) async {
-    final List<dynamic> allIpos = [];
-    int page = 1;
-    int totalPages = 1;
-    const int pageSize = 1; // API enforces max limit=1
-    // Cap pages: open/upcoming are small; closed/listed use date filter
-    final int maxPages = (status == 'closed') ? 30 : 15;
-
-    // Build date filter for closed/listed to avoid paginating through years of data
-    String dateFilter = '';
-    if (status == 'closed' || status == 'listed') {
-      final now = DateTime.now();
-      final from = now.subtract(const Duration(days: 30));
-      final fmt = (DateTime d) =>
-          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-      dateFilter = '&startDate=${fmt(from)}&endDate=${fmt(now)}';
-    }
-
-    do {
-      final uri = Uri.parse(
-        '$_ipoAlertsBaseUrl/ipos?status=$status&limit=$pageSize&page=$page$dateFilter',
-      );
-      debugPrint('[IPO] Fetching: $uri');
-      try {
-        final response = await http.get(uri, headers: {
-          'x-api-key': _ipoAlertsApiKey,
-        }).timeout(const Duration(seconds: 20));
-
-        debugPrint('[IPO] $status page $page -> ${response.statusCode} (${response.body.length} bytes)');
-
-        if (response.statusCode != 200) {
-          debugPrint('[IPO] $status error (${response.statusCode}): ${response.body.length > 300 ? response.body.substring(0, 300) : response.body}');
-          break;
-        }
-
-        final decoded = jsonDecode(response.body);
-        final List ipos = decoded['ipos'] ?? [];
-        allIpos.addAll(ipos);
-
-        totalPages = decoded['meta']?['totalPages'] ?? 1;
-        debugPrint('[IPO] $status page $page: got ${ipos.length} ipos, totalPages=$totalPages');
-        page++;
-      } catch (e) {
-        debugPrint('[IPO] $status page $page exception: $e');
-        break;
-      }
-    } while (page <= totalPages && page <= maxPages);
-
-    return allIpos;
-  }
-
-  /// Fetch IPOs from ipoalerts.in for all relevant statuses and return a
-  /// synthetic [http.Response] containing the combined list.
+  // ── IPO list ────────────────────────────
+  //
+  // We used to hit `api.ipoalerts.in` directly from the client with a
+  // free-plan API key. Three of the four status values we needed
+  // (`upcoming`, `listed`, `closed`) return HTTP 400 "This parameter
+  // is not supported for free plan users" on that plan, so the IPO
+  // listing page showed only the `open` bucket and often looked empty
+  // (Bugs-Prod #8). Now we go through the TidiStock backend, which
+  // already maintains its own paid IPO feed at `{API_URL}api/ipo` and
+  // returns the combined list across statuses.
   Future<http.Response> getIPO() async {
-    debugPrint('[IPO] Fetching from ipoalerts.in...');
+    final uri = Uri.parse('${apiUrl}api/ipo');
+    debugPrint('[IPO] Fetching from backend: $uri');
+    final response = await http
+        .get(uri, headers: {'Content-Type': 'application/json'})
+        .timeout(const Duration(seconds: 20));
+    debugPrint('[IPO] backend -> ${response.statusCode} (${response.body.length} bytes)');
 
-    final results = await Future.wait([
-      _fetchIpoAlertsStatus('open'),
-      _fetchIpoAlertsStatus('upcoming'),
-      _fetchIpoAlertsStatus('listed'),
-      _fetchIpoAlertsStatus('closed'),
-    ]);
-
-    final combined = <dynamic>[
-      ...results[0],
-      ...results[1],
-      ...results[2],
-      ...results[3],
-    ];
-
-    // Normalise type: "EQ" → "Mainboard", "SME" stays as-is
-    for (final ipo in combined) {
-      if (ipo is Map) {
-        final t = (ipo['type'] ?? '').toString().toUpperCase();
-        ipo['type'] = (t == 'EQ') ? 'Mainboard' : ipo['type'];
-      }
+    if (response.statusCode != 200) {
+      // Return as-is so the caller's parseResponse yields an empty list.
+      return response;
     }
 
-    debugPrint('[IPO] ipoalerts total: open=${results[0].length}, '
-        'upcoming=${results[1].length}, listed=${results[2].length}, '
-        'closed=${results[3].length} => ${combined.length}');
-
-    final jsonBody = jsonEncode(combined);
-    return http.Response.bytes(
-      utf8.encode(jsonBody),
-      200,
-      headers: {'content-type': 'application/json; charset=utf-8'},
-    );
+    // Normalise type: "EQ" → "Mainboard", "SME" stays as-is (matching the
+    // old client-side behaviour so the UI colouring still works).
+    try {
+      final decoded = jsonDecode(response.body);
+      final List list = decoded is List
+          ? decoded
+          : (decoded is Map ? (decoded['ipos'] ?? decoded['data'] ?? []) : []);
+      for (final ipo in list) {
+        if (ipo is Map) {
+          final t = (ipo['type'] ?? '').toString().toUpperCase();
+          ipo['type'] = (t == 'EQ') ? 'Mainboard' : ipo['type'];
+        }
+      }
+      debugPrint('[IPO] backend returned ${list.length} ipos');
+      final jsonBody = jsonEncode(list);
+      return http.Response.bytes(
+        utf8.encode(jsonBody),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    } catch (e) {
+      debugPrint('[IPO] parse error: $e');
+      return response;
+    }
   }
 
   Future<http.Response> getPortfolioHistory(int? limit, int? offset) async {
