@@ -1,4 +1,5 @@
 import 'package:tidistockmobileapp/components/login/splash.dart';
+import 'package:tidistockmobileapp/service/AuthTokenHttpClient.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/ScreenProtectionService.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
@@ -14,20 +15,27 @@ final RouteObserver<ModalRoute<void>> routeObserver = RouteObserver<ModalRoute<v
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  ScreenProtectionService.instance.disableProtection();
-  await dotenv.load(fileName: kReleaseMode ? ".env.production" : ".env.test");
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  // Everything below runs inside a Zone whose default `package:http` client
+  // attaches `Authorization: Bearer <firebase-id-token>` to our own AQ
+  // backend calls (observe-mode auth telemetry). The wrapper is completely
+  // fail-open — see service/AuthTokenHttpClient.dart. Both
+  // `ensureInitialized()` and `runApp()` must be inside the same zone.
+  await runWithAuthTokenClient(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    ScreenProtectionService.instance.disableProtection();
+    await dotenv.load(fileName: kReleaseMode ? ".env.production" : ".env.test");
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
 
-  FirebaseMessaging messaging = FirebaseMessaging.instance;
-  await messaging.requestPermission(alert: true, badge: true, sound: true);
-  FCMHandler.initialize(navigatorKey);
+    FirebaseMessaging messaging = FirebaseMessaging.instance;
+    await messaging.requestPermission(alert: true, badge: true, sound: true);
+    FCMHandler.initialize(navigatorKey);
 
-  await CacheService.instance.init();
+    await CacheService.instance.init();
 
-  runApp(const MyApp());
+    runApp(const MyApp());
+  });
 }
 
 class MyApp extends StatelessWidget {
