@@ -321,12 +321,25 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   /// Fetch repair trades for this portfolio (matching web's repair badge + retry flow).
   Future<void> _fetchRepairTrades() async {
-    if (userEmail == null) return;
+    if (userEmail == null || userEmail!.isEmpty || portfolio.advisor.isEmpty) return;
     try {
-      final resp = await AqApiService.instance.getRepairTrades(userEmail!);
+      final userDetails = await AqApiService.instance.getUserDetails(userEmail!);
+      final userBroker = (userDetails?['user_broker'] ?? '').toString();
+      if (userBroker.isEmpty) return;
+
+      final resp = await AqApiService.instance.getRepairTrades(
+        email: userEmail!,
+        modelNames: [portfolio.modelName],
+        advisor: portfolio.advisor,
+        userBroker: userBroker,
+      );
       if (resp.statusCode == 200 && mounted) {
         final data = jsonDecode(resp.body);
-        final List<dynamic> items = data is List ? data : (data is Map && data['data'] is List ? data['data'] : []);
+        final List<dynamic> items = data is List
+            ? data
+            : (data is Map && data['models'] is List
+                ? data['models']
+                : (data is Map && data['data'] is List ? data['data'] : []));
         _repairTrades = items
             .where((t) {
               final mId = t['modelId']?.toString();
@@ -1012,6 +1025,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     }
                   }
                   if (failedTrades.isEmpty) return;
+                  final repair = _repairTrades.firstWhere(
+                    (rt) => rt['failedTrades'] is List &&
+                        (rt['failedTrades'] as List).isNotEmpty,
+                  );
                   Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -1021,6 +1038,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                         brokerConnection: broker,
                         repairMode: true,
                         repairTrades: failedTrades,
+                        repairUniqueId: repair['uniqueId']?.toString(),
+                        repairPlanId: repair['planId']?.toString(),
+                        repairPlanVersion: repair['planVersion'],
                       ),
                     ),
                   ).then((_) {

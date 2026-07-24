@@ -41,6 +41,11 @@ class RebalanceReviewPage extends StatefulWidget {
   /// Failed trades to retry (only used when [repairMode] is true).
   final List<Map<String, dynamic>>? repairTrades;
 
+  /// Frozen repair-plan identity returned by `/rebalance/get-repair`.
+  final String? repairUniqueId;
+  final String? repairPlanId;
+  final Object? repairPlanVersion;
+
   const RebalanceReviewPage({
     super.key,
     required this.portfolio,
@@ -50,6 +55,9 @@ class RebalanceReviewPage extends StatefulWidget {
     this.brokerConnection,
     this.repairMode = false,
     this.repairTrades,
+    this.repairUniqueId,
+    this.repairPlanId,
+    this.repairPlanVersion,
   });
 
   @override
@@ -173,6 +181,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint('[RebalanceReview] Repair mode: ${widget.repairTrades!.length} failed trades');
       _rebalanceFlag = 0; // full rebalance for repair
       _serverCalculated = true;
+      _calculatedUniqueId = widget.repairUniqueId;
+      _calculatedPlanId = widget.repairPlanId;
+      _calculatedPlanVersion = widget.repairPlanVersion;
       final repairActions = <_RebalanceAction>[];
       for (final trade in widget.repairTrades!) {
         final txType = (trade['transactionType']?.toString().toUpperCase() ?? 'BUY');

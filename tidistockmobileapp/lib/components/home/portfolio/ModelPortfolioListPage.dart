@@ -150,6 +150,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
       _fetchPortfolios(),
       _fetchSubscribedStrategies(),
       _fetchRebalanceStatus(),
+    ]);
+    // Repair requires the subscribed model list populated by the requests above.
+    await Future.wait([
       _fetchBrokerHoldings(),
       _fetchRepairTrades(),
     ]);
@@ -252,16 +255,39 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
   Future<void> _fetchRepairTrades() async {
     if (userEmail == null || userEmail!.isEmpty) return;
     try {
-      final resp = await AqApiService.instance.getRepairTrades(userEmail!);
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        if (data is List) {
-          _repairTrades = data.map((e) => Map<String, dynamic>.from(e)).toList();
-        } else if (data is Map && data['data'] is List) {
-          _repairTrades = (data['data'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+      final subscribed = _subscribedPortfolios;
+      if (subscribed.isEmpty) return;
+
+      final userDetails = await AqApiService.instance.getUserDetails(userEmail!);
+      final userBroker = (userDetails?['user_broker'] ?? '').toString();
+      if (userBroker.isEmpty) return;
+
+      final repairs = <Map<String, dynamic>>[];
+      final byAdvisor = <String, List<ModelPortfolio>>{};
+      for (final portfolio in subscribed) {
+        if (portfolio.advisor.isNotEmpty) {
+          byAdvisor.putIfAbsent(portfolio.advisor, () => []).add(portfolio);
         }
-        if (mounted) setState(() {});
       }
+
+      for (final entry in byAdvisor.entries) {
+        final resp = await AqApiService.instance.getRepairTrades(
+          email: userEmail!,
+          modelNames: entry.value.map((p) => p.modelName).toList(),
+          advisor: entry.key,
+          userBroker: userBroker,
+        );
+        if (resp.statusCode != 200) continue;
+        final data = jsonDecode(resp.body);
+        final items = data is Map && data['models'] is List ? data['models'] : const [];
+        repairs.addAll(items
+            .whereType<Map>()
+            .where((item) => item['failedTrades'] is List &&
+                (item['failedTrades'] as List).isNotEmpty)
+            .map((item) => Map<String, dynamic>.from(item)));
+      }
+
+      if (mounted) setState(() => _repairTrades = repairs);
     } catch (e) {
       debugPrint('[ModelPortfolio] _fetchRepairTrades error: $e');
     }

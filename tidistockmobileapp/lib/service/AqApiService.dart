@@ -1080,7 +1080,9 @@ class AqApiService {
     Object? planVersion,
   }) async {
     final attachFrozenPlan =
-        planId != null && AdvisorConfigService.instance.rebalanceFreezePlan;
+        planId != null &&
+            (AdvisorConfigService.instance.rebalanceFreezePlan ||
+                AdvisorConfigService.instance.repairFreezePlan);
     return http.post(
       Uri.parse('${ccxtUrl}rebalance/process-trade'),
       headers: _headers(),
@@ -1953,12 +1955,24 @@ class AqApiService {
   }
 
   /// Fetch repair trades for model portfolios.
-  /// GET /rebalance/repair-trades/{email}
-  Future<http.Response> getRepairTrades(String email) async {
-    final encodedEmail = Uri.encodeComponent(email);
-    return http.get(
-      Uri.parse('${ccxtUrl}rebalance/repair-trades/$encodedEmail'),
+  ///
+  /// CCXT's repair endpoint is a POST because it needs the subscribed model(s),
+  /// advisor and active broker to derive the residual legs safely.
+  Future<http.Response> getRepairTrades({
+    required String email,
+    required List<String> modelNames,
+    required String advisor,
+    required String userBroker,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}rebalance/get-repair'),
       headers: _headers(),
+      body: jsonEncode({
+        'userEmail': email,
+        'modelName': modelNames,
+        'advisor': advisor,
+        'userBroker': userBroker,
+      }),
     ).timeout(const Duration(seconds: 10));
   }
 

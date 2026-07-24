@@ -21,6 +21,8 @@
 | 2026-07-24 | **Email validation hardened at signup** — email/password sign-up, sign-in, and password-reset in `welcomeScreen.dart` previously only checked `.contains('@')`. Ported `emailValidation.js` (prod-alphaquark-github / Alphab2bapp) verbatim: `EMAIL_REGEX`, whitespace rejection (with a precise "Email cannot contain spaces" message), and a domain-typo map (`suggestDomain`, not yet wired to a UI nudge — see §16). Emails are now normalized (trimmed + lower-cased) before being sent to Firebase. | `lib/utils/email_validation.dart` (new), `lib/screens/welcomeScreen.dart` |
 | 2026-07-24 | **Apple relay-identity guard (diagnostic only)** — ported `isUsableEmail`/`isAppleRelayEmail` from Alphab2bapp `accountEmail.js`. Per App Store Review Guideline 4 (fleet policy: accept relay + opt-in linking), a `@privaterelay.appleid.com` identity from Apple Sign-In is still accepted as-is; the guard only adds a debug-visible log when a relay identity is used, since this app doesn't yet have the "link your real email" Settings surface that would consume it. The backend OTP endpoints it would use (`POST /api/auth/apple/request-email-otp` + `verify-email-otp` on aq_backend_github, Firebase-Bearer-authenticated) were verified to exist and work, but wiring a full linking flow needs a new Settings/Account screen — bounded out of this change, see §16. | `lib/utils/account_email.dart` (new), `lib/screens/welcomeScreen.dart` |
 | 2026-07-24 | **EDIS/DDPI stale-doc correction** — §14 and `docs/BROKER_TRADING_ARCHITECTURE.md` §16 claimed EDIS/DDPI was "not implemented" / "web only" on mobile. `lib/components/home/portfolio/DdpiAuthPage.dart` (905 lines, pre-existing) actually implements it: Zerodha OAuth WebView, Dhan/Fyers TPIN HTML-form WebViews, Angel One CDSL form WebView, and a manual-instructions fallback for other brokers — invoked from `RebalanceReviewPage._executeRebalance()` when a broker requires sell authorization. Corrected both docs; no code change. | `docs/ARCHITECTURE.md` §14, `docs/BROKER_TRADING_ARCHITECTURE.md` §16 |
+| 2026-07-24 | **Repair endpoint + frozen-plan handoff repaired.** The pre-existing dead GET `/rebalance/repair-trades/{email}` call now uses ccxt's real `POST /rebalance/get-repair` contract, the list/detail surfaces parse `models[]`, and an accepted repair preserves its calculate-minted `uniqueId`/`planId`/`planVersion` through execution. The existing 409 recompute path remains terminal for the old plan. | `lib/service/AqApiService.dart`, `ModelPortfolioListPage.dart`, `ModelPortfolioDetailPage.dart`, `RebalanceReviewPage.dart` |
+| 2026-07-24 | **Version gate activated in production.** `tidi.appadvisors` now has Android `latest/min=2.9.9`, iOS `latest/min=2.8.10`, `iosAppStoreId=6759147655`, and `forceUpdate=false`; values were read back after the direct Mongo update. | Production Mongo: `tidi.appadvisors` |
 
 ---
 
@@ -304,12 +306,10 @@ fired from `SplashScreen` concurrently with its splash delay.
   key `isDismissible`/`enableDrag`/the "Maybe Later" button off it (passed through from
   whichever path produced the result) instead of reading `AppConfig.forceUpdate`
   directly.
-- **Known gap**: as of this change, `tidi.appadvisors` in Mongo does not yet have
-  `latestAppVersion*`/`minAppVersion*`/`forceUpdate`/`iosAppStoreId` populated (verified
-  read-only via `ssh tidi` mongosh) — so today this always falls back to the legacy
-  store-scrape path. The code is fail-open-correct either way; someone needs to populate
-  those fields via supportAQ or a direct (out-of-band) write for the backend-driven path
-  to actually activate. See §16 Parked Gaps.
+- **Production configuration (2026-07-24):** the fields are populated and read-back verified:
+  Android latest/min `2.9.9`; iOS latest/min `2.8.10`; generic latest/min `2.9.9`;
+  `forceUpdate:false`; `iosAppStoreId:6759147655`. Platform-specific fields prevent iOS from
+  inheriting Android's newer version.
 
 ---
 
@@ -781,8 +781,6 @@ Recorded here rather than silently left undocumented, per the doc-maintenance ru
 
 | Gap | Why it's parked | Where it would land |
 |-----|------------------|----------------------|
-| `repairFreezePlan` forwarding on the repair flow | `AqApiService.getRepairTrades()` calls `GET /rebalance/repair-trades/{email}`, a route that does not exist on ccxt-india (confirmed via source grep on `ssh tidi`) — the real endpoint is `POST /rebalance/get-repair` with a different request shape entirely. This is a pre-existing bug independent of the freeze work; fixing the endpoint call itself is a bigger, separate change. See `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §9.4. | `lib/service/AqApiService.dart` (`getRepairTrades`), `ModelPortfolioDetailPage.dart`, `ModelPortfolioListPage.dart` |
-| App-advisor version-gate fields not populated for `tidi` | `latestAppVersion*`/`minAppVersion*`/`forceUpdate`/`iosAppStoreId` are absent on `tidi.appadvisors` in Mongo today (verified read-only). The backend-driven update gate (§4 "App Update Gate") is fail-open-correct and simply falls back to the legacy store-scrape path until these are populated — no code change needed, just a data-entry task (supportAQ or a direct write). | Mongo `tidi.appadvisors` document |
 | `suggestDomain()` typo-nudge not wired to a UI | The validator (`lib/utils/email_validation.dart`) exposes `suggestDomain()` (ported from `emailValidation.js`) but `welcomeScreen.dart` doesn't yet render a "Did you mean foo@gmail.com?" suggestion chip — only hard validation (regex + whitespace) is wired in. Non-blocking cosmetic follow-up. | `lib/screens/welcomeScreen.dart` |
 | Apple relay "link your real email" flow | The backend OTP endpoints (`POST /api/auth/apple/request-email-otp` + `verify-email-otp`) exist and work (verified against aq_backend_github source), but this app has no Settings/Account screen to host the entry point or the OTP-entry UI (Alphab2bapp's `AccountSettingsScreen` → `EmailScreenAppleLogin` has no equivalent here). Building one is a real feature addition, not a quick wire-up — bounded out of this change. Today, `isAppleRelayEmail()` only logs a debug warning. | New screen (doesn't exist yet) + `lib/screens/welcomeScreen.dart` |
 | CashFree eNACH | Tenant (`tidi`) bills via RazorPay, not CashFree — no eNACH surface applies to this app. Parked deliberately, not a gap to close. | N/A |

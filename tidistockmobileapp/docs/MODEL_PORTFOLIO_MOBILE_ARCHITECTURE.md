@@ -306,29 +306,19 @@ portfolio screen) rather than resubmitting the same dead `plan_id`. This mirrors
 web/RN contract: on 409-recompute, drop back to review so the NEXT calculate mints a fresh
 plan; never loop-resubmit.
 
-### 9.4 Repair-path forwarding — investigated, NOT implemented (known gap)
+### 9.4 Repair-path forwarding
 
 Server-side, `POST /rebalance/get-repair` (ccxt `apps/app_model_portfolio.py`) DOES stamp
 additive `planId`/`planVersion`/`attempt` (or `planStatus: 'attempt_in_flight'`) per model when
 `plan_freeze.freeze_plan_enabled()` — this is the P3.0 "frozen REPAIR attempt" design
 (`prod-alphaquark-github/docs/REPAIR_IMMUTABLE_ATTEMPTS_DESIGN.md`).
 
-However, **this mobile app's `AqApiService.getRepairTrades()` calls `GET
-/rebalance/repair-trades/{email}` — a route that does not exist anywhere in ccxt-india**
-(confirmed by grepping the live server source on `ssh tidi`: no route named
-`repair-trades`/`repair_trades` exists; the only repair endpoint is `POST
-/rebalance/get-repair`, which additionally expects a different request shape —
-`{userEmail, modelName, advisor, userBroker}` in the body, not an email path param on a GET).
-This is a **pre-existing bug independent of this work** — `getRepairTrades()` almost certainly
-404s in production today, meaning `ModelPortfolioDetailPage`/`ModelPortfolioListPage`'s
-"Repair N Failed Trades" button (§2 row 2026-04-12 above) may not be surfacing real repair
-data. Fixing the endpoint mismatch itself is out of scope for this change (it would require
-switching the call to `POST /rebalance/get-repair` with the correct body shape, verifying the
-response parsing at both call sites, and only then wiring `repairFreezePlan` forwarding on top
-of a working repair fetch) — flagged here for a follow-up session rather than bundled into
-this fix silently. **`repairFreezePlan` is exposed on `AdvisorConfigService` (fetched, not
-dead code) but nothing currently reads it**, so turning it on server-side has no client-side
-effect either way until the repair endpoint itself is fixed.
+The client now calls that endpoint with `{userEmail, modelName, advisor, userBroker}` and reads
+its `models[]` response at both the detail and list surfaces. The detail repair handoff preserves
+the model's `uniqueId`, `planId`, and `planVersion`; `RebalanceReviewPage` forwards them to
+`ExecutionStatusPage`, and `processTrade` attaches the frozen identity when either plan-freeze
+flag is enabled. A `409 {recompute:true}` follows the existing Review Again path — it never
+blindly resubmits a dead repair plan.
 
 ---
 
