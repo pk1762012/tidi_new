@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/broker_connection.dart';
 import '../utils/broker_payload_fields.dart';
+import 'AdvisorConfigService.dart';
 import 'AqCryptoService.dart';
 import 'BrokerCryptoService.dart';
 import 'CacheService.dart';
@@ -209,6 +210,39 @@ class AqApiService {
       headers: _headers(),
       body: jsonEncode(body),
     ).timeout(const Duration(seconds: 30));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Advisor Config APIs (feature flags + app-version gate)
+  // ---------------------------------------------------------------------------
+
+  /// GET /api/admin/frontend-config — per-advisor feature flags (mirrors
+  /// web's AppConfigContext / Alphab2bapp's ConfigContext). Response shape:
+  /// `{ success: true, data: { rebalanceFreezePlan, repairFreezePlan, ... } }`.
+  /// Cached briefly on disk (see CacheService `aq/admin/frontend-config`
+  /// tier) — callers MUST still treat a non-200 / parse failure as
+  /// "flags unknown" and fail open (see AdvisorConfigService).
+  Future<http.Response> getFrontendConfig() async {
+    final uri = Uri.parse('${baseUrl}api/admin/frontend-config');
+    return CacheService.instance.cachedGet(
+      key: 'aq/admin/frontend-config',
+      fetcher: () => http.get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 10)),
+    );
+  }
+
+  /// GET /api/app-advisor/get?appSubdomain=<subdomain> — per-advisor app
+  /// config, including the backend-driven update-gate fields
+  /// (latestAppVersion*/minAppVersion*/forceUpdate/iosAppStoreId).
+  /// Response shape: `{ data: { ...appAdvisorFields } }`.
+  Future<http.Response> getAppAdvisorConfig() async {
+    final uri = Uri.parse('${baseUrl}api/app-advisor/get')
+        .replace(queryParameters: {'appSubdomain': advisorSubdomain});
+    return CacheService.instance.cachedGet(
+      key: 'aq/app-advisor/get',
+      fetcher: () => http.get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 10)),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1019,6 +1053,15 @@ class AqApiService {
 
   /// Process trades via CCXT rebalance/process-trade — the correct endpoint
   /// used by the RGX web app for ALL broker order execution.
+  ///
+  /// Rebalance plan freeze (docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md
+  /// "Rebalance Plan Freeze" / prod-alphaquark-github's
+  /// REBALANCE_PLAN_FREEZE_PLAN.md §4.4-4.5): [planId]/[planVersion] are the
+  /// additive fields captured off a prior `/rebalance/calculate` response.
+  /// They are forwarded ONLY when both:
+  ///   1. AdvisorConfigService.instance.rebalanceFreezePlan == true, AND
+  ///   2. [planId] is non-null (a plan was actually minted for this call).
+  /// Flag off or no plan_id ⇒ body is byte-identical to today (no new keys).
   Future<http.Response> processTrade({
     required String email,
     required String broker,
@@ -1032,7 +1075,12 @@ class AqApiService {
     String? accessToken,
     // Corporate action pending info (matching prod UpdateRebalanceModal.js)
     List<Map<String, dynamic>>? caPendingInfo,
+    // Frozen-plan fields — see doc comment above.
+    String? planId,
+    Object? planVersion,
   }) async {
+    final attachFrozenPlan =
+        planId != null && AdvisorConfigService.instance.rebalanceFreezePlan;
     return http.post(
       Uri.parse('${ccxtUrl}rebalance/process-trade'),
       headers: _headers(),
@@ -1047,6 +1095,8 @@ class AqApiService {
         if (clientCode != null) 'clientCode': clientCode,
         if (accessToken != null) 'accessToken': accessToken,
         'caPendingInfo': caPendingInfo ?? [],
+        if (attachFrozenPlan) 'plan_id': planId,
+        if (attachFrozenPlan) 'plan_version': planVersion,
       }),
     ).timeout(const Duration(seconds: 120));
   }

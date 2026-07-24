@@ -196,6 +196,12 @@ class CacheService {
     'aq/ccxt/performance':             const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 6)),
     'aq/ccxt/index-data':              const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 10), diskTtl: Duration(hours: 6)),
 
+    // ── NON-CRITICAL: AdvisorConfigService (feature flags + app-version gate) ──
+    // Short TTL: these gate money-moving behavior (rebalanceFreezePlan) and
+    // the update prompt, so staleness should be minutes, not hours.
+    'aq/admin/frontend-config':        const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 15), diskTtl: Duration(hours: 6)),
+    'aq/app-advisor/get':              const _TierConfig(tier: CacheTier.nonCritical, memoryTtl: Duration(minutes: 15), diskTtl: Duration(hours: 6)),
+
     // ── SEMI-CRITICAL: aq_backend user-specific data ──
     'aq/model-portfolio/subscribed':   const _TierConfig(tier: CacheTier.semiCritical, memoryTtl: Duration(seconds: 60)),
     'aq/user/brokers':                 const _TierConfig(tier: CacheTier.semiCritical, memoryTtl: Duration(seconds: 30)),

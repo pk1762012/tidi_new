@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/order_result.dart';
+import 'package:tidistockmobileapp/service/AdvisorConfigService.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/BrokerSessionService.dart';
 
@@ -48,6 +49,22 @@ class FyersBasketRequiredException implements Exception {
 
   List<Map<String, dynamic>> get basketItems =>
       batches.expand((b) => b).toList();
+}
+
+/// Thrown when `POST /rebalance/process-trade` returns HTTP 409 with
+/// `recompute: true` (rebalance plan freeze — see
+/// docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md "Rebalance Plan Freeze").
+/// The server-frozen plan the caller held (`plan_id`/`plan_version`) is no
+/// longer executable — superseded, expired, drifted vs. live holdings/cash,
+/// or already consumed. NO order was placed. The caller MUST NOT resubmit
+/// the same plan_id; it must route the user back to a fresh
+/// `/rebalance/calculate` (which mints a brand-new plan) instead.
+class RecomputeRequiredException implements Exception {
+  final String message;
+  final String? code;
+  RecomputeRequiredException(this.message, {this.code});
+  @override
+  String toString() => message;
 }
 
 class OrderExecutionService {
@@ -156,6 +173,17 @@ class OrderExecutionService {
     required String advisor,
     required void Function(int completed, int total, OrderResult latest) onOrderUpdate,
     List<Map<String, dynamic>>? caPendingInfo,
+    // Rebalance plan freeze (see RecomputeRequiredException doc comment
+    // above). [frozenUniqueId] is the `uniqueId` the server returned from
+    // `/rebalance/calculate` and the one the frozen plan (if any) is keyed
+    // to — it MUST be reused verbatim on process-trade when a plan_id is
+    // attached, or ccxt's ownership guard rejects the call as PLAN_MISMATCH
+    // (the plan's stored unique_id would not match a locally-generated one).
+    // When [planId] is null (flag off, or no plan minted), none of this is
+    // used and a fresh uniqueId is generated exactly as before.
+    String? frozenUniqueId,
+    String? planId,
+    Object? planVersion,
   }) async {
     // 1. Get user's connected broker info
     AqApiService.instance.invalidateUserCache(); // ensure fresh credentials
@@ -228,8 +256,17 @@ class OrderExecutionService {
     final apiKey = credBroker.apiKey ?? '';
     final jwtToken = credBroker.jwtToken ?? '';
 
-    // Generate unique_id matching RGX pattern
-    final uniqueId = '${modelId}_${DateTime.now().millisecondsSinceEpoch}_$email';
+    // Generate unique_id matching RGX pattern — UNLESS a frozen plan is
+    // being attached, in which case the plan is keyed to the uniqueId the
+    // server minted it against (frozenUniqueId) and we MUST reuse that one
+    // verbatim (see doc comment on the [frozenUniqueId] parameter above).
+    final attachFrozenPlan = planId != null &&
+        AdvisorConfigService.instance.rebalanceFreezePlan &&
+        frozenUniqueId != null &&
+        frozenUniqueId.isNotEmpty;
+    final uniqueId = attachFrozenPlan
+        ? frozenUniqueId
+        : '${modelId}_${DateTime.now().millisecondsSinceEpoch}_$email';
 
     // 3. Build trade list in CCXT format (matching RGX RebalanceModal.js)
     final trades = orders.map((o) => <String, dynamic>{
@@ -412,6 +449,8 @@ class OrderExecutionService {
       clientCode: clientCode.isNotEmpty ? clientCode : null,
       accessToken: jwtToken.isNotEmpty ? jwtToken : null,
       caPendingInfo: caPendingInfo,
+      planId: planId,
+      planVersion: planVersion,
     );
 
     // 5. Parse results
@@ -419,6 +458,28 @@ class OrderExecutionService {
 
     debugPrint('[OrderExecution] process-trade HTTP ${response.statusCode}');
     debugPrint('[OrderExecution] process-trade BODY: ${response.body}');
+
+    // Rebalance plan freeze: HTTP 409 + `recompute: true` means the frozen
+    // plan is dead (superseded / expired / drifted / already consumed). NO
+    // order was placed by ccxt in this case — do NOT mark orders as failed
+    // (that would look like a real broker rejection); throw instead so the
+    // caller routes the user back to a fresh /rebalance/calculate rather
+    // than resubmitting the same dead plan_id.
+    if (response.statusCode == 409) {
+      Map<String, dynamic>? body409;
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map) body409 = Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+      if (body409?['recompute'] == true) {
+        final msg = (body409?['message'] as String?) ??
+            'This rebalance is no longer current. Please review the latest '
+                'recommendation and try again.';
+        debugPrint('[OrderExecution] process-trade 409 recompute required: '
+            'code=${body409?['code']} message=$msg');
+        throw RecomputeRequiredException(msg, code: body409?['code']?.toString());
+      }
+    }
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);

@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-04-13
+> **Last updated**: 2026-07-24
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -30,6 +30,7 @@
 | 2026-04-13 | **Sell orders broken** — `_parseBrokerHoldings()` didn't handle real backend shape `{success: true, data: {broker, holdings: [...]}}`; parser's `??` chain short-circuited on `data['data']` (a Map) → runtime throw → empty holdings → every SELL filtered out with "No valid trades remaining". Fix: explicit nested parser handles `{data: {holdings: [...]}}`, `{data: [...]}`, `{holdings: [...]}` in order; sell filter only runs when holdings map is non-empty (trust server validation otherwise) | `RebalanceReviewPage.dart:1594-1619` |
 | 2026-04-13 | Summary strip de-duped with Distribution metrics — top horizontal strip now shows only Invested / Current / P&L (user-level, live from `_totalInvested` vs `_totalCurrent`); CAGR + Sharpe removed because they duplicated the Distribution tab's gradient cards (CAGR/Sharpe/Volatility, sourced from `portfolio.performanceData` — historical backtest, not user P&L). "Returns" relabelled to "P&L" so it's clearly distinct from CAGR — the two legitimately diverge (e.g. recent investor at −1.3% while strategy's backtested CAGR is +28%) | `ModelPortfolioDetailPage.dart:1100-1121` |
 | 2026-04-13 | Portfolio Performance chart tooltip shows date + dark background — `LineTouchTooltipData` now uses `getTooltipColor` → dark navy `#0D1B2A`, rounded 8px, subtle white border; tooltip text colors lightened (`#4FC3F7` portfolio, `orange.300` index) for contrast on dark bg; date (`d MMM yyyy`) appended as a second-line `TextSpan` on the first tooltip item, looked up from `_performancePoints[spot.x.round()]['date']`. Index line is resampled to match portfolio x-length so the same index works for both series | `ModelPortfolioDetailPage.dart:2408-2460` |
+| 2026-07-24 | **Rebalance Plan Freeze wired up (§10, NEW)** — the app previously ignored the additive `plan_id`/`plan_version` fields ccxt's `/rebalance/calculate` has been returning since the freeze pilot (tidi has `advisor_config.rebalance_freeze_plan=true` + `repair_freeze_plan=true`), so every Accept went through the legacy client-trades path. Added `AdvisorConfigService` (new: fetches `GET /api/admin/frontend-config` + `GET /api/app-advisor/get`, fail-open, cached via `CacheService`); `RebalanceReviewPage` now captures `plan_id`/`plan_version` off both the initial (DummyBroker-probe) and real-broker-retry calculate calls and threads them + the calculate-returned `uniqueId` into `ExecutionStatusPage`; `AqApiService.processTrade` forwards `plan_id`/`plan_version` ONLY when `AdvisorConfigService.rebalanceFreezePlan == true` AND a plan_id is present (flag off ⇒ byte-identical body); `OrderExecutionService.executeOrders` reuses the calculate-minted `uniqueId` instead of self-generating one WHENEVER a frozen plan is attached (required — ccxt's ownership guard 409s as `PLAN_MISMATCH` if the request's `unique_id` doesn't match the plan's stored one); a new `RecomputeRequiredException` is thrown on HTTP 409 + `recompute:true` and propagated up to `ExecutionStatusPage`, which shows a distinct "Review Needed" / "Review Again" state (pops back to the previous screen so a fresh `/rebalance/calculate` mints a new plan) instead of marking orders failed-terminal or letting `_retryFailed` blind-resubmit the dead plan_id. DummyBroker is unaffected (ccxt excludes it from minting server-side, so `plan_id` is always absent on that path). **Repair-path forwarding was investigated and intentionally NOT implemented** — see §9.4. | `lib/service/AdvisorConfigService.dart` (new), `lib/service/AqApiService.dart`, `lib/service/OrderExecutionService.dart`, `lib/service/CacheService.dart`, `lib/components/home/portfolio/RebalanceReviewPage.dart`, `lib/components/home/portfolio/ExecutionStatusPage.dart`, `lib/main.dart` |
 
 ---
 
@@ -199,6 +200,10 @@ Display holdings with Invested/Current/P&L summary
 | `user_broker` | `user_broker` | Both endpoints |
 | `modelName` | `modelName` | Both endpoints |
 | `executionStatus` | `executionStatus` | PUT /rebalance/update/subscriber-execution |
+| `plan_id` (optional, additive) | `plan_id` | POST /rebalance/process-trade — only sent when `AdvisorConfigService.rebalanceFreezePlan == true` AND a plan was minted (§9) |
+| `plan_version` (optional, additive) | `plan_version` | POST /rebalance/process-trade — same gating as `plan_id` |
+| — (response only) | `rebalanceFreezePlan` / `repairFreezePlan` (booleans) | GET /api/admin/frontend-config (§9.1) |
+| — (response only) | `latestAppVersion*` / `minAppVersion*` / `forceUpdate` / `iosAppStoreId` | GET /api/app-advisor/get?appSubdomain=tidi (§9.1, shared with `docs/ARCHITECTURE.md` update gate) |
 
 ---
 
@@ -225,7 +230,109 @@ Display holdings with Invested/Current/P&L summary
 
 ---
 
-## 9. File Reference
+## 9. Rebalance Plan Freeze (Mobile)
+
+**Consistent with**: `prod-alphaquark-github/docs/REBALANCE_PLAN_FREEZE_PLAN.md` §4.4/§4.5.
+Server-side pilot: `ccxt-india rebalancing/utils/plan_freeze.py` — freeze-mints a versioned
+plan on `/rebalance/calculate` and executes it (instead of trusting client-held legs) on
+`/rebalance/process-trade` when the client forwards `plan_id`/`plan_version`. Live for `tidi`
+(`ccxt_common_db.advisor_config.rebalance_freeze_plan=true` AND `repair_freeze_plan=true`,
+verified 2026-07-24). Gated client-side on `AdvisorConfigService.rebalanceFreezePlan` — flag
+off (fetch failed / advisor not enrolled) reproduces today's legacy behavior exactly.
+
+### 9.1 AdvisorConfigService (new)
+
+`lib/service/AdvisorConfigService.dart` is a small fail-open remote flag/config cache:
+- `GET /api/admin/frontend-config` (via `AqApiService.getFrontendConfig()`) → `rebalanceFreezePlan`
+  / `repairFreezePlan` booleans, both gated `== true` (missing/failed fetch ⇒ `false`).
+- `GET /api/app-advisor/get?appSubdomain=tidi` (via `AqApiService.getAppAdvisorConfig()`) →
+  the backend-driven update-gate fields (see `docs/ARCHITECTURE.md` "Backend-driven update
+  gate" — shared by both features).
+- Both responses are cached through the existing `CacheService` (Hive-backed) tiers
+  `aq/admin/frontend-config` / `aq/app-advisor/get` (15 min memory / 6h disk) — no new
+  persistence dependency was added; the app already had Hive for exactly this shape of cache.
+- `AdvisorConfigService.instance.ensureLoaded()` fires once at app start (`lib/main.dart`,
+  bounded by a 4s timeout, fire-and-forget) so the flags are warm before a rebalance flow or
+  the splash update-check needs them; every getter defaults to the safe/legacy value until
+  then.
+
+### 9.2 Calculate → capture → process-trade forwarding
+
+`RebalanceReviewPage` captures `plan_id`/`plan_version` (plus the calculate-returned
+`uniqueId`) from BOTH calculate call sites:
+- `_tryServerSideCalculation()` — the initial call (often with `userBroker='DummyBroker'` as
+  a probe; ccxt never mints a plan for DummyBroker, so these fields stay `null` there).
+- `_tryServerSideCalculationWithBroker()` — the real-broker retry at execute time; this is
+  where a plan actually gets minted for a live broker, and its result OVERWRITES (never
+  merges with) whatever the DummyBroker probe set, because a plan is only valid for the
+  broker/rebalance it was minted against.
+
+These three values are passed into `ExecutionStatusPage` (`frozenUniqueId`/`frozenPlanId`/
+`frozenPlanVersion`, all optional — the two other call sites of `ExecutionStatusPage`,
+`RebalanceNotificationScreen.dart` and `OrderReviewPage.dart`, don't have calculate data
+available and simply omit them, which is a no-op).
+
+`ExecutionStatusPage._executeOrders()` / `_retryFailed()` thread these into
+`OrderExecutionService.executeOrders(frozenUniqueId:, planId:, planVersion:)`, which:
+1. Reuses `frozenUniqueId` (instead of self-generating `'${modelId}_${epoch}_$email'`) **only
+   when** `planId != null && AdvisorConfigService.rebalanceFreezePlan && frozenUniqueId` is
+   non-empty. This is required, not cosmetic: ccxt's ownership guard on `process-trade`
+   rejects the call as `PLAN_MISMATCH` if the request's `unique_id` doesn't match the plan's
+   stored `unique_id` — since the plan was minted keyed to the calculate response's own
+   `uniqueId`, executing it with a locally-generated one would 409 on every attempt.
+2. Forwards `planId`/`planVersion` into `AqApiService.processTrade(planId:, planVersion:)`,
+   which itself re-checks `AdvisorConfigService.rebalanceFreezePlan` before attaching
+   `plan_id`/`plan_version` to the request body — flag off or `planId == null` ⇒ body is
+   byte-identical to before this change.
+
+### 9.3 409 recompute handling
+
+`OrderExecutionService.executeOrders` inspects the `process-trade` response BEFORE its usual
+200/else branches: HTTP 409 with `{status:3, code, recompute:true, message, results:[]}`
+(verified against the live ccxt route, `apps/app_model_portfolio.py`) throws
+`RecomputeRequiredException(message, code:)` instead of falling through to the generic
+non-200 handling — this matters because a 409-recompute means **no order was placed**, so
+treating it as a per-order broker rejection (like every other non-200 path) would be
+misleading.
+
+`ExecutionStatusPage` catches `RecomputeRequiredException` in both `_executeOrders()` (initial
+attempt) and `_retryFailed()` (retry of previously-failed legs — same handling, since a retry
+reusing the same frozen plan is expected to `PLAN_ALREADY_CONSUMED` → 409 if the first attempt
+already consumed it, which is the CORRECT outcome, not a bug) and sets a distinct
+`_recomputeRequired` state: a "Review Needed" status row + a "Review Again" primary action
+that pops `ExecutionStatusPage` off the nav stack (it was pushed via
+`Navigator.pushReplacement` from `RebalanceReviewPage`, so popping returns to the previous
+portfolio screen) rather than resubmitting the same dead `plan_id`. This mirrors the
+web/RN contract: on 409-recompute, drop back to review so the NEXT calculate mints a fresh
+plan; never loop-resubmit.
+
+### 9.4 Repair-path forwarding — investigated, NOT implemented (known gap)
+
+Server-side, `POST /rebalance/get-repair` (ccxt `apps/app_model_portfolio.py`) DOES stamp
+additive `planId`/`planVersion`/`attempt` (or `planStatus: 'attempt_in_flight'`) per model when
+`plan_freeze.freeze_plan_enabled()` — this is the P3.0 "frozen REPAIR attempt" design
+(`prod-alphaquark-github/docs/REPAIR_IMMUTABLE_ATTEMPTS_DESIGN.md`).
+
+However, **this mobile app's `AqApiService.getRepairTrades()` calls `GET
+/rebalance/repair-trades/{email}` — a route that does not exist anywhere in ccxt-india**
+(confirmed by grepping the live server source on `ssh tidi`: no route named
+`repair-trades`/`repair_trades` exists; the only repair endpoint is `POST
+/rebalance/get-repair`, which additionally expects a different request shape —
+`{userEmail, modelName, advisor, userBroker}` in the body, not an email path param on a GET).
+This is a **pre-existing bug independent of this work** — `getRepairTrades()` almost certainly
+404s in production today, meaning `ModelPortfolioDetailPage`/`ModelPortfolioListPage`'s
+"Repair N Failed Trades" button (§2 row 2026-04-12 above) may not be surfacing real repair
+data. Fixing the endpoint mismatch itself is out of scope for this change (it would require
+switching the call to `POST /rebalance/get-repair` with the correct body shape, verifying the
+response parsing at both call sites, and only then wiring `repairFreezePlan` forwarding on top
+of a working repair fetch) — flagged here for a follow-up session rather than bundled into
+this fix silently. **`repairFreezePlan` is exposed on `AdvisorConfigService` (fetched, not
+dead code) but nothing currently reads it**, so turning it on server-side has no client-side
+effect either way until the repair endpoint itself is fixed.
+
+---
+
+## 10. File Reference
 
 | File | Purpose |
 |------|---------|
@@ -242,3 +349,4 @@ Display holdings with Invested/Current/P&L summary
 | `lib/widgets/PortfolioSummaryCard.dart` | Market page portfolio cards with status |
 | `lib/models/model_portfolio.dart` | Portfolio data model |
 | `lib/models/rebalance_entry.dart` | RebalanceHistoryEntry + SubscriberExecution models |
+| `lib/service/AdvisorConfigService.dart` | **(NEW, §9.1)** Fail-open `frontend-config` + `app-advisor` fetch — feeds `rebalanceFreezePlan`/`repairFreezePlan` and the update-gate fields |

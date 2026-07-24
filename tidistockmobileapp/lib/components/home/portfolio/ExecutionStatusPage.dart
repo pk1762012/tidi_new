@@ -31,6 +31,14 @@ class ExecutionStatusPage extends StatefulWidget {
   final String? advisor;
   final List<Map<String, dynamic>>? caPendingInfo;
 
+  // Rebalance plan freeze (docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md
+  // "Rebalance Plan Freeze"). All optional/null for callers that don't come
+  // from a fresh /rebalance/calculate (e.g. RebalanceNotificationScreen,
+  // OrderReviewPage) — a null planId is a no-op, byte-identical to today.
+  final String? frozenUniqueId;
+  final String? frozenPlanId;
+  final Object? frozenPlanVersion;
+
   const ExecutionStatusPage({
     super.key,
     required this.portfolio,
@@ -40,6 +48,9 @@ class ExecutionStatusPage extends StatefulWidget {
     this.modelName,
     this.advisor,
     this.caPendingInfo,
+    this.frozenUniqueId,
+    this.frozenPlanId,
+    this.frozenPlanVersion,
   });
 
   @override
@@ -56,6 +67,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   bool hasError = false;
   bool isBrokerError = false;
   String? errorMessage;
+
+  // Rebalance plan freeze: true when the last attempt hit a 409 recompute
+  // (dead plan_id) — drives a distinct "Review Again" UI instead of a
+  // generic retry/reconnect action (see RecomputeRequiredException).
+  bool _recomputeRequired = false;
 
   // Zerodha WebView state
   WebViewController? _zerodhaWebController;
@@ -252,6 +268,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       _state = 'executing';
       hasError = false;
       isBrokerError = false;
+      _recomputeRequired = false;
       errorMessage = null;
       results.clear();
       completedCount = 0;
@@ -266,6 +283,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         modelId: _modelId,
         advisor: _advisor,
         caPendingInfo: widget.caPendingInfo,
+        frozenUniqueId: widget.frozenUniqueId,
+        planId: widget.frozenPlanId,
+        planVersion: widget.frozenPlanVersion,
         onOrderUpdate: (completed, total, latest) {
           if (!mounted) return;
           setState(() {
@@ -279,6 +299,17 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           });
         },
       );
+    } on RecomputeRequiredException catch (e) {
+      debugPrint('[ExecutionStatus] recompute required: ${e.message} (code=${e.code})');
+      if (!mounted) return;
+      setState(() {
+        _state = 'error';
+        hasError = true;
+        isBrokerError = false;
+        _recomputeRequired = true;
+        errorMessage = e.message;
+      });
+      return;
     } on ZerodhaBasketRequiredException catch (e) {
       _zerodhaStockDetails = e.stockDetails;
       _zerodhaApiKey = e.apiKey;
@@ -1208,6 +1239,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     setState(() {
       _state = 'executing';
+      _recomputeRequired = false;
       completedCount = 0;
     });
 
@@ -1218,6 +1250,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         modelName: _modelName,
         modelId: _modelId,
         advisor: _advisor,
+        // Rebalance plan freeze: same frozen fields as the initial attempt.
+        // If the plan was already consumed by that attempt (or the
+        // rebalance drifted meanwhile), ccxt correctly 409s here rather
+        // than letting a blind retry re-execute or double-submit — the
+        // catch below routes that the same way as the initial attempt.
+        frozenUniqueId: widget.frozenUniqueId,
+        planId: widget.frozenPlanId,
+        planVersion: widget.frozenPlanVersion,
         onOrderUpdate: (completed, total, latest) {
           if (!mounted) return;
           setState(() => completedCount = completed);
@@ -1232,6 +1272,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       }
 
       setState(() => _state = 'done');
+    } on RecomputeRequiredException catch (e) {
+      debugPrint('[ExecutionStatus] retry recompute required: ${e.message} (code=${e.code})');
+      if (!mounted) return;
+      setState(() {
+        _state = 'error';
+        hasError = true;
+        isBrokerError = false;
+        _recomputeRequired = true;
+        errorMessage = e.message;
+      });
     } on ZerodhaBasketRequiredException catch (e) {
       _zerodhaStockDetails = e.stockDetails;
       _zerodhaApiKey = e.apiKey;
@@ -1560,6 +1610,20 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             ),
           ],
         ),
+      );
+    }
+
+    // Rebalance plan freeze: dead plan_id (409 recompute) — distinct from a
+    // real execution failure. No order was placed by ccxt in this case.
+    if (hasError && _recomputeRequired) {
+      return _statusRow(
+        icon: Icons.refresh_rounded,
+        iconBgColor: const Color(0xFF1A237E),
+        iconColor: Colors.white,
+        title: "Review Needed",
+        subtitle: errorMessage ??
+            "This rebalance is no longer current. Please review the latest "
+                "recommendation and try again.",
       );
     }
 
@@ -2153,6 +2217,66 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   }
 
   Widget _bottomActions() {
+    // ── Rebalance plan freeze: dead plan_id (409 recompute) ──
+    // Do NOT show a retry/execute button that could resubmit the same dead
+    // plan_id (docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md "Rebalance Plan
+    // Freeze"). Route the user back to re-open rebalance, which re-runs
+    // /rebalance/calculate and mints a fresh plan.
+    if (_state == 'error' && _recomputeRequired) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.08),
+                blurRadius: 10,
+                offset: const Offset(0, -4)),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text("Review Again",
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1A237E),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF1A237E)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: const Text("Back to Portfolios",
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1A237E))),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     // ── Confirm state: show "Place Order" button ──
     if (_state == 'confirm') {
       return Container(

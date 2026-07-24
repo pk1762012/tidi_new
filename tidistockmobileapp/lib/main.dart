@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:tidistockmobileapp/components/login/splash.dart';
+import 'package:tidistockmobileapp/service/AdvisorConfigService.dart';
 import 'package:tidistockmobileapp/service/AuthTokenHttpClient.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/ScreenProtectionService.dart';
@@ -33,6 +36,18 @@ Future<void> main() async {
     FCMHandler.initialize(navigatorKey);
 
     await CacheService.instance.init();
+
+    // Fail-open remote feature-flag + app-version-gate fetch (Task: mobile
+    // rebalance-plan-freeze + backend-driven update gate). Bounded so a slow
+    // network never delays first paint — SplashScreen's own update check and
+    // any rebalance flow simply see the safe defaults (flags OFF, version
+    // gate falls back to AppConfig.forceUpdate) if this doesn't land in time.
+    unawaited(
+      AdvisorConfigService.instance.ensureLoaded().timeout(
+        const Duration(seconds: 4),
+        onTimeout: () => debugPrint('[main] AdvisorConfigService.ensureLoaded timed out'),
+      ),
+    );
 
     runApp(const MyApp());
   });

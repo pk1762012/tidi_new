@@ -85,6 +85,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Unique ID from server calculation (needed for execution)
   String? _calculatedUniqueId;
 
+  // Rebalance plan freeze (docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md
+  // "Rebalance Plan Freeze"): additive plan_id/plan_version captured off the
+  // /rebalance/calculate response, forwarded on Accept so ccxt executes the
+  // server-frozen plan instead of client-held legs. Null when the pilot flag
+  // is off server-side, when the broker is DummyBroker (excluded from
+  // minting), or when the calculate response simply didn't mint one.
+  String? _calculatedPlanId;
+  Object? _calculatedPlanVersion;
+
   // Connected broker (cached after initial check)
   BrokerConnection? _connectedBroker;
 
@@ -806,6 +815,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Extract unique_id for execution
         _calculatedUniqueId = data['uniqueId']?.toString();
 
+        // Rebalance plan freeze: additive plan_id/plan_version (present only
+        // when the server-side pilot flag is on for a real broker — absent
+        // for DummyBroker probes and 0-action "already aligned" responses).
+        _calculatedPlanId = data['plan_id']?.toString();
+        _calculatedPlanVersion = data['plan_version'];
+
         final result = _parseServerActions(data);
         if (result.isNotEmpty) return result;
 
@@ -857,6 +872,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint('[RebalanceReview] rebalanceCalculate (retry) status=${resp.statusCode}');
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final data = jsonDecode(resp.body);
+
+        // This is the REAL-broker calculate — refresh uniqueId + frozen-plan
+        // fields from THIS response (a plan minted against the earlier
+        // DummyBroker probe, if any, belongs to a different broker/plan and
+        // must not be reused — see the [frozenUniqueId] doc comment on
+        // OrderExecutionService.executeOrders).
+        _calculatedUniqueId = data['uniqueId']?.toString() ?? _calculatedUniqueId;
+        _calculatedPlanId = data['plan_id']?.toString();
+        _calculatedPlanVersion = data['plan_version'];
+
         final result = _parseServerActions(data);
         if (result.isNotEmpty) return result;
       }
@@ -1437,6 +1462,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           modelName: widget.portfolio.modelName,
           advisor: widget.portfolio.advisor,
           caPendingInfo: _caPendingInfo,
+          frozenUniqueId: _calculatedUniqueId,
+          frozenPlanId: _calculatedPlanId,
+          frozenPlanVersion: _calculatedPlanVersion,
         ),
       ),
     );
