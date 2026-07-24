@@ -10,6 +10,8 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:tidistockmobileapp/config/app_config.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/utils/account_email.dart';
+import 'package:tidistockmobileapp/utils/email_validation.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -346,6 +348,20 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       final userCredential = await _firebaseAuth.signInWithCredential(credential);
       debugPrint('[SocialLogin] Firebase Apple sign-in: ${userCredential.user?.uid}');
 
+      // Apple relay-identity guard (docs/ARCHITECTURE.md "Apple relay
+      // identity"). Per Guideline 4 we must accept whatever email Apple
+      // gives us (including a @privaterelay.appleid.com alias) as the
+      // account identity — this is diagnostic only, never a sign-in block.
+      // A future "link your real email" flow (POST /api/auth/apple/
+      // request-email-otp + verify-email-otp on aq_backend_github, already
+      // Firebase-Bearer-authenticated server-side) would key off this same
+      // check — see the doc for why it isn't wired up yet.
+      if (isAppleRelayEmail(userCredential.user?.email)) {
+        debugPrint('[SocialLogin] Apple relay identity in use '
+            '(${userCredential.user?.email}) — accepted per Guideline 4; '
+            'no "link real email" flow is wired up in this app yet.');
+      }
+
       final firebaseToken = await userCredential.user?.getIdToken();
       if (firebaseToken == null) { _showErrorSnackBar("Apple sign-in failed."); setState(() => _isSocialLoading = false); return; }
 
@@ -423,15 +439,16 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(padding: EdgeInsets.zero, alignment: Alignment.center),
                           onPressed: submitting ? null : () async {
-                            final email = emailCtrl.text.trim();
                             final pass = passCtrl.text;
 
                             setStatePopup(() { emailError = null; passError = null; });
 
-                            if (email.isEmpty || !email.contains('@')) {
-                              setStatePopup(() => emailError = "Enter a valid email");
+                            final emailCheck = validateEmail(emailCtrl.text);
+                            if (!emailCheck.ok) {
+                              setStatePopup(() => emailError = emailCheck.error ?? "Enter a valid email");
                               return;
                             }
+                            final email = emailCheck.normalized;
                             if (pass.length < 6) {
                               setStatePopup(() => passError = "Password must be at least 6 characters");
                               return;
@@ -483,11 +500,13 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                       if (!isRegisterMode)
                         TextButton(
                           onPressed: () async {
-                            final email = emailCtrl.text.trim();
-                            if (email.isEmpty || !email.contains('@')) {
-                              setStatePopup(() => emailError = "Enter email to reset password");
+                            final emailCheck = validateEmail(emailCtrl.text);
+                            if (!emailCheck.ok) {
+                              setStatePopup(() =>
+                                  emailError = emailCheck.error ?? "Enter email to reset password");
                               return;
                             }
+                            final email = emailCheck.normalized;
                             try {
                               await _firebaseAuth.sendPasswordResetEmail(email: email);
                               setStatePopup(() { emailError = null; passError = null; });
