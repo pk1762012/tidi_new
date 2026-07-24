@@ -5,12 +5,23 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:in_app_update/in_app_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:tidistockmobileapp/config/app_config.dart';
+import 'package:tidistockmobileapp/service/AdvisorConfigService.dart';
 
 class UpdateCheckResult {
   final bool updateAvailable;
   final String? storeUrl;
 
-  const UpdateCheckResult({required this.updateAvailable, this.storeUrl});
+  /// Whether the update sheet is non-dismissible. Backend-driven checks
+  /// compute this from `forceUpdate`/`minAppVersion*`; the legacy
+  /// store-scrape fallback uses the compile-time [AppConfig.forceUpdate].
+  final bool isMandatory;
+
+  const UpdateCheckResult({
+    required this.updateAvailable,
+    this.storeUrl,
+    this.isMandatory = true,
+  });
 
   static const noUpdate = UpdateCheckResult(updateAvailable: false);
 }
@@ -20,8 +31,23 @@ class UpdateCheckService {
 
   /// Returns whether an update is available and the store URL to open.
   /// Never throws — returns [UpdateCheckResult.noUpdate] on any error.
+  ///
+  /// Backend-driven gate (docs/ARCHITECTURE.md "Backend-driven update
+  /// gate"): when [AdvisorConfigService] has successfully loaded
+  /// `GET /api/app-advisor/get` version fields, those are AUTHORITATIVE —
+  /// platform-specific `latestAppVersion*`/`minAppVersion*`/`forceUpdate`/
+  /// `iosAppStoreId`. If that config is unavailable (fetch failed / not
+  /// loaded yet / no version fields present), this falls back to the
+  /// original behavior byte-for-byte: Play Core `InAppUpdate` on Android,
+  /// an iTunes lookup scrape on iOS, gated by the compile-time
+  /// [AppConfig.forceUpdate].
   static Future<UpdateCheckResult> checkForUpdate() async {
     try {
+      final cfg = AdvisorConfigService.instance;
+      if (cfg.hasAppVersionConfig) {
+        final backendResult = await _checkBackendConfig(cfg);
+        if (backendResult != null) return backendResult;
+      }
       if (Platform.isAndroid) {
         return await _checkAndroid();
       } else if (Platform.isIOS) {
@@ -33,12 +59,64 @@ class UpdateCheckService {
     return UpdateCheckResult.noUpdate;
   }
 
+  /// Backend-driven check. Returns null (meaning "fall back to legacy
+  /// store-scrape") when the config doesn't give us enough to act on
+  /// (no platform-resolved latest version, or — on iOS — no App Store id
+  /// to deep-link to).
+  static Future<UpdateCheckResult?> _checkBackendConfig(
+      AdvisorConfigService cfg) async {
+    final packageInfo = await PackageInfo.fromPlatform();
+    final currentVersion = packageInfo.version;
+
+    final latest = Platform.isIOS
+        ? (cfg.latestAppVersionIos ?? cfg.latestAppVersion)
+        : (cfg.latestAppVersionAndroid ?? cfg.latestAppVersion);
+    if (latest == null) return null;
+
+    final minVersion = Platform.isIOS
+        ? (cfg.minAppVersionIos ?? cfg.minAppVersion)
+        : (cfg.minAppVersionAndroid ?? cfg.minAppVersion);
+
+    final updateAvailable = _isNewerVersion(latest, currentVersion);
+    if (!updateAvailable) return UpdateCheckResult.noUpdate;
+
+    final String? storeUrl = Platform.isIOS
+        ? (cfg.iosAppStoreId != null
+            ? 'https://apps.apple.com/app/id${cfg.iosAppStoreId}'
+            : null)
+        : 'https://play.google.com/store/apps/details?id=$_bundleId';
+    if (storeUrl == null) {
+      // No App Store id configured yet — can't deep-link. Fall back to the
+      // legacy iTunes-lookup path rather than showing a dead "Update Now".
+      return null;
+    }
+
+    // Mandatory by default unless the backend explicitly says otherwise —
+    // mirrors Alphab2bapp's `forceUpdate !== false` gate. Narrowed by
+    // minAppVersion when present: below the floor is ALWAYS mandatory,
+    // regardless of the forceUpdate flag.
+    bool mandatory = cfg.forceUpdate != false;
+    if (minVersion != null) {
+      mandatory = _isNewerVersion(minVersion, currentVersion);
+    }
+
+    debugPrint('[UpdateCheck] backend-driven: current=$currentVersion latest=$latest '
+        'min=$minVersion mandatory=$mandatory');
+
+    return UpdateCheckResult(
+      updateAvailable: true,
+      storeUrl: storeUrl,
+      isMandatory: mandatory,
+    );
+  }
+
   static Future<UpdateCheckResult> _checkAndroid() async {
     final info = await InAppUpdate.checkForUpdate();
     if (info.updateAvailability == UpdateAvailability.updateAvailable) {
       return UpdateCheckResult(
         updateAvailable: true,
         storeUrl: 'https://play.google.com/store/apps/details?id=$_bundleId',
+        isMandatory: AppConfig.forceUpdate,
       );
     }
     return UpdateCheckResult.noUpdate;
@@ -66,7 +144,11 @@ class UpdateCheckService {
     }
 
     if (_isNewerVersion(storeVersion, currentVersion)) {
-      return UpdateCheckResult(updateAvailable: true, storeUrl: storeUrl);
+      return UpdateCheckResult(
+        updateAvailable: true,
+        storeUrl: storeUrl,
+        isMandatory: AppConfig.forceUpdate,
+      );
     }
 
     return UpdateCheckResult.noUpdate;

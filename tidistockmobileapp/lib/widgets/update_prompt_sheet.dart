@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:tidistockmobileapp/config/app_config.dart';
 import 'package:tidistockmobileapp/service/UpdateCheckService.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -11,7 +10,7 @@ class UpdatePromptSheet {
     final result = await UpdateCheckService.checkForUpdate();
     if (!result.updateAvailable) return;
     if (!context.mounted) return;
-    await _show(context, result.storeUrl!);
+    await _show(context, result.storeUrl!, result.isMandatory);
   }
 
   /// Shows the update sheet directly from a pre-fetched result.
@@ -20,23 +19,24 @@ class UpdatePromptSheet {
       BuildContext context, UpdateCheckResult result) async {
     if (!result.updateAvailable) return;
     if (!context.mounted) return;
-    await _show(context, result.storeUrl!);
+    await _show(context, result.storeUrl!, result.isMandatory);
   }
 
-  static Future<void> _show(BuildContext context, String storeUrl) {
+  static Future<void> _show(BuildContext context, String storeUrl, bool mandatory) {
     return showModalBottomSheet(
       context: context,
-      isDismissible: !AppConfig.forceUpdate,
-      enableDrag: !AppConfig.forceUpdate,
+      isDismissible: !mandatory,
+      enableDrag: !mandatory,
       backgroundColor: Colors.transparent,
-      builder: (_) => _UpdateSheet(storeUrl: storeUrl),
+      builder: (_) => _UpdateSheet(storeUrl: storeUrl, mandatory: mandatory),
     );
   }
 }
 
 class _UpdateSheet extends StatelessWidget {
   final String storeUrl;
-  const _UpdateSheet({required this.storeUrl});
+  final bool mandatory;
+  const _UpdateSheet({required this.storeUrl, required this.mandatory});
 
   @override
   Widget build(BuildContext context) {
@@ -128,7 +128,7 @@ class _UpdateSheet extends StatelessWidget {
           ),
 
           // Maybe Later button (hidden when forceUpdate is true)
-          if (!AppConfig.forceUpdate) ...[
+          if (!mandatory) ...[
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
