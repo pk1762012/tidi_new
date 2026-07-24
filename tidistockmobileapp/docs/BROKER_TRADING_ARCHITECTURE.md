@@ -1,8 +1,16 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-04-13
+> **Last updated**: 2026-07-24
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
+
+---
+
+## Change Log
+
+| Date | Change | Section(s) |
+|------|--------|------------|
+| 2026-07-24 | **Corrected stale "EDIS/DDPI is Web Only" claim** — `DdpiAuthPage.dart` (905 lines, pre-existing) actually implements a unified EDIS/DDPI/TPIN flow for Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual fallback for other brokers. No code change; corrected the section heading, ToC entry, and "### Mobile" content to match reality. | §16 |
 
 ---
 
@@ -23,7 +31,7 @@
 13. [GTT (Good Till Triggered) Orders](#13-gtt-good-till-triggered-orders)
 14. [Holdings & Portfolio Fetching](#14-holdings--portfolio-fetching)
 15. [Token Lifecycle & Expiry](#15-token-lifecycle--expiry)
-16. [EDIS / DDPI / TPIN (Web Only)](#16-edis--ddpi--tpin-web-only)
+16. [EDIS / DDPI / TPIN](#16-edis--ddpi--tpin)
 17. [Publisher SDK (Web Only)](#17-publisher-sdk-web-only)
 18. [Mobile vs Web Broker Differences](#18-mobile-vs-web-broker-differences)
 19. [Error Handling & Edge Cases](#19-error-handling--edge-cases)
@@ -646,7 +654,7 @@ Users must re-authenticate with their broker daily (for OAuth brokers). This is 
 
 ---
 
-## 16. EDIS / DDPI / TPIN (Web Only)
+## 16. EDIS / DDPI / TPIN
 
 **Requirement**: SEBI mandates that SELL orders for delivery holdings require explicit authorization via EDIS (Electronic Delivery Instruction Slip) or DDPI (Demat Debit and Pledge Instruction).
 
@@ -669,7 +677,38 @@ User places SELL order for delivery holdings
 
 ### Mobile
 
-EDIS/DDPI is **not implemented** in the mobile app. Users must authorize delivery sells via their broker's own app/website.
+> **Corrected 2026-07-24** — this section previously claimed EDIS/DDPI was "not
+> implemented" on mobile ("Web Only"). That was stale: `DdpiAuthPage.dart`
+> (905 lines) is a unified EDIS/DDPI/TPIN authorization page, invoked from
+> `RebalanceReviewPage._executeRebalance()` whenever a broker requires sell
+> authorization (`canSell == false`) before proceeding with SELL legs.
+
+Per-broker flows implemented in `lib/components/home/portfolio/DdpiAuthPage.dart`:
+
+```
+User attempts SELL orders for delivery holdings
+    → RebalanceReviewPage._executeRebalance() checks canSell
+    │
+    ├── canSell == true → Proceed with sell
+    └── canSell == false → push DdpiAuthPage(broker, sellOrders, email)
+        │
+        ├── Zerodha:   POST zerodha/auth-sell → returns auth_url
+        │              → open in WebViewController → detect OAuth callback
+        ├── Dhan:      POST dhan/generate-tpin → POST dhan/enter-tpin (ISIN-aware)
+        │              → renders the returned EDIS HTML form in a WebView
+        ├── Fyers:     POST fyers/tpin → POST fyers/submit-holdings
+        │              → renders the returned HTML form in a WebView
+        ├── Angel One: POST angelone/verify-dis → CDSL HTML form (DPId/ReqId/
+        │              TransDtls) → rendered in a WebView
+        └── Others:    Manual instructions + confirmation checkbox (user
+                       authorizes directly in their broker's app/website, then
+                       confirms back in this app)
+```
+
+EDIS status is persisted back via `PUT /api/update-edis-status` (matching web's
+`DdpiModal.js`), decrypting stored broker credentials via `BrokerCryptoService` before
+calling the broker-auth endpoints above. See `docs/ARCHITECTURE.md` §14 Mobile vs Web
+Differences (also corrected) for the fleet-level comparison table.
 
 ---
 

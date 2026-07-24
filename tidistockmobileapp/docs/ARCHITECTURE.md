@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-04-13
+> **Last updated**: 2026-07-24
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -16,6 +16,11 @@
 | 2026-04-12 | **Auth logging table added** — new `auth_logs` table in TidiStock PostgreSQL captures all login attempts (phone OTP, Google, Apple) with phone/email/method/status/errorMessage/ipAddress/userAgent/dateCreated. Written via fire-and-forget `logAuth()` utility in `social-auth.controller.ts` + `auth.controller.ts`. Deployed to `ssh tidi` via Prisma `db push` | `tidi_Front_back/tidistock-node/prisma/schema.prisma`, `src/utils/auth-logger.ts`, `src/controllers/auth.controller.ts`, `src/controllers/social-auth.controller.ts` |
 | 2026-04-12 | **Stock analysis data not displaying** — two bugs fixed: (1) `MarketPage.preloadStockData()` was assigning `stockData` without `setState()` so UI never rebuilt; (2) `getCachedStockAnalysis()` was missing `parseResponse` so individual stock details received full `{data: {summary: ...}}` instead of inner `{summary: ...}`. Also added retry-on-tap when preload failed | `lib/components/home/MarketPage.dart`, `lib/service/ApiService.dart` |
 | 2026-04-13 | **Sell orders broken in rebalance** — `_parseBrokerHoldings()` didn't handle real backend response shape `{success: true, data: {broker, holdings: [...]}}`. The old `??` chain short-circuited on `data['data']` Map → runtime throw → empty map → every SELL filtered out. Fixed parser + added safety: only filter sells when holdings map is non-empty | `lib/components/home/portfolio/RebalanceReviewPage.dart` |
+| 2026-07-24 | **New `AdvisorConfigService`** (§4) — first remote feature-flag/config layer for this app (previously all flags were compile-time constants in `app_config.dart`). Fetches `GET /api/admin/frontend-config` (feature flags — today: `rebalanceFreezePlan`/`repairFreezePlan`, see `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §9) and `GET /api/app-advisor/get?appSubdomain=tidi` (app-version gate), both fail-open and cached via the existing `CacheService`. Loaded once at app start (`main.dart`, 4s bounded timeout). | `lib/service/AdvisorConfigService.dart` (new), `lib/service/AqApiService.dart`, `lib/service/CacheService.dart`, `lib/main.dart` |
+| 2026-07-24 | **Backend-driven update gate** (§10) — `UpdateCheckService.checkForUpdate()` now prefers `AdvisorConfigService`'s app-advisor version fields (platform-specific `latestAppVersion*`/`minAppVersion*`, `forceUpdate`, `iosAppStoreId`) over the previous Play-Core/iTunes-scrape-only check. Falls back to the original store-scrape + compile-time `AppConfig.forceUpdate` byte-for-byte when backend config isn't available (no fetch yet, fetch failed, or no version fields configured for this advisor — see §16 Parked Gaps, mongo fields not yet populated for `tidi`). `UpdateCheckResult` gained `isMandatory`; `UpdatePromptSheet`/`_UpdateSheet` now key dismissibility off it instead of the compile-time constant directly. | `lib/service/UpdateCheckService.dart`, `lib/widgets/update_prompt_sheet.dart` |
+| 2026-07-24 | **Email validation hardened at signup** — email/password sign-up, sign-in, and password-reset in `welcomeScreen.dart` previously only checked `.contains('@')`. Ported `emailValidation.js` (prod-alphaquark-github / Alphab2bapp) verbatim: `EMAIL_REGEX`, whitespace rejection (with a precise "Email cannot contain spaces" message), and a domain-typo map (`suggestDomain`, not yet wired to a UI nudge — see §16). Emails are now normalized (trimmed + lower-cased) before being sent to Firebase. | `lib/utils/email_validation.dart` (new), `lib/screens/welcomeScreen.dart` |
+| 2026-07-24 | **Apple relay-identity guard (diagnostic only)** — ported `isUsableEmail`/`isAppleRelayEmail` from Alphab2bapp `accountEmail.js`. Per App Store Review Guideline 4 (fleet policy: accept relay + opt-in linking), a `@privaterelay.appleid.com` identity from Apple Sign-In is still accepted as-is; the guard only adds a debug-visible log when a relay identity is used, since this app doesn't yet have the "link your real email" Settings surface that would consume it. The backend OTP endpoints it would use (`POST /api/auth/apple/request-email-otp` + `verify-email-otp` on aq_backend_github, Firebase-Bearer-authenticated) were verified to exist and work, but wiring a full linking flow needs a new Settings/Account screen — bounded out of this change, see §16. | `lib/utils/account_email.dart` (new), `lib/screens/welcomeScreen.dart` |
+| 2026-07-24 | **EDIS/DDPI stale-doc correction** — §14 and `docs/BROKER_TRADING_ARCHITECTURE.md` §16 claimed EDIS/DDPI was "not implemented" / "web only" on mobile. `lib/components/home/portfolio/DdpiAuthPage.dart` (905 lines, pre-existing) actually implements it: Zerodha OAuth WebView, Dhan/Fyers TPIN HTML-form WebViews, Angel One CDSL form WebView, and a manual-instructions fallback for other brokers — invoked from `RebalanceReviewPage._executeRebalance()` when a broker requires sell authorization. Corrected both docs; no code change. | `docs/ARCHITECTURE.md` §14, `docs/BROKER_TRADING_ARCHITECTURE.md` §16 |
 
 ---
 
@@ -36,6 +41,7 @@
 13. [Cron Jobs & Scheduled Tasks](#13-cron-jobs--scheduled-tasks)
 14. [Mobile vs Web Differences](#14-mobile-vs-web-differences)
 15. [Related Architecture Documents](#15-related-architecture-documents)
+16. [Parked Gaps](#16-parked-gaps)
 
 ---
 
@@ -235,6 +241,7 @@ AQ_CCXT_WS_URL=wss://websocket.alphaquark.in/ltp       # LTP WS
 | RebalanceStatusService | `lib/service/RebalanceStatusService.dart` | Per-broker execution status mapping |
 | OrderExecutionService | `lib/service/OrderExecutionService.dart` | Trade execution (real + DummyBroker) |
 | FCMHandler | `lib/widgets/FCMHandler.dart` | Push notification handling |
+| AdvisorConfigService | `lib/service/AdvisorConfigService.dart` | Remote feature flags + app-version gate (NEW, §Remote Config below) |
 
 ### Navigation
 
@@ -242,6 +249,67 @@ AQ_CCXT_WS_URL=wss://websocket.alphaquark.in/ltp       # LTP WS
 - `RouteObserver` for lifecycle tracking
 - Tab-based bottom navigation (5 tabs)
 - Push navigation for detail pages
+
+### Remote Config (AdvisorConfigService)
+
+Until 2026-07-24 every feature flag in this app was a compile-time constant in
+`lib/config/app_config.dart` (e.g. `AppConfig.forceUpdate`). `AdvisorConfigService`
+(`lib/service/AdvisorConfigService.dart`) is the first remote config layer:
+
+- `GET /api/admin/frontend-config` (aq_backend_github) → per-advisor feature flags.
+  Today: `rebalanceFreezePlan` / `repairFreezePlan` (see
+  `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §9 "Rebalance Plan Freeze"). Both are
+  gated with a strict `== true` check — a missing key or failed fetch means OFF.
+- `GET /api/app-advisor/get?appSubdomain=tidi` (aq_backend_github) → the backend-driven
+  app-version gate: `latestAppVersion`/`latestAppVersionAndroid`/`latestAppVersionIos`,
+  `minAppVersion`/`minAppVersionAndroid`/`minAppVersionIos`, `forceUpdate`,
+  `iosAppStoreId`. Consumed by `UpdateCheckService` (see "App Update Gate" below).
+- Both requests reuse `AqApiService`'s existing header/base-URL convention
+  (`X-Advisor-Subdomain` + `aq-encrypted-key` JWT, same `baseUrl`) — no new auth
+  mechanism was introduced.
+- Both responses are cached through the app's existing Hive-backed `CacheService`
+  (keys `aq/admin/frontend-config` / `aq/app-advisor/get`, 15 min memory / 6h disk) —
+  no new persistence dependency (e.g. `shared_preferences`) was added, since the app
+  already had a fitting cache layer.
+- **Fail-open contract**: every getter on `AdvisorConfigService` defaults to the safe/
+  legacy value (flags `false`, version-gate fields `null`) until a fetch succeeds. A
+  slow or failed network call at startup can never silently enable a money-moving
+  feature or make the update gate more aggressive than the compile-time fallback.
+- Loaded once, fire-and-forget with a 4s bounded timeout, from `main()` before
+  `runApp()` — so the flags are warm (in the common case) before the splash screen's
+  update check or the first rebalance flow needs them, without blocking first paint.
+
+### App Update Gate
+
+`UpdateCheckService.checkForUpdate()` (`lib/service/UpdateCheckService.dart`) decides
+whether to show the update bottom sheet (`lib/widgets/update_prompt_sheet.dart`),
+fired from `SplashScreen` concurrently with its splash delay.
+
+- **Backend-driven (authoritative when available)**: if `AdvisorConfigService` has any
+  app-advisor version field loaded (`hasAppVersionConfig`), the check compares the
+  installed version against the platform-resolved `latestAppVersion*` (iOS falls back
+  to the generic `latestAppVersion` if `latestAppVersionIos` isn't set, same for
+  Android), builds the store URL (Play Store by package id on Android; on iOS, `https://
+  apps.apple.com/app/id<iosAppStoreId>` — if `iosAppStoreId` isn't configured, this path
+  returns null and falls through to the legacy iOS check below rather than showing a
+  dead "Update Now" button), and computes `isMandatory`: mandatory by default unless the
+  backend explicitly sets `forceUpdate: false`, further narrowed by `minAppVersion*`
+  when present (below the floor is ALWAYS mandatory, regardless of `forceUpdate`).
+- **Legacy fallback (byte-identical to pre-2026-07-24 behavior)**: when backend config
+  isn't available yet, or the app-advisor doc has no version fields, or (iOS only) no
+  `iosAppStoreId` is configured — Android uses Play Core's `InAppUpdate.checkForUpdate()`,
+  iOS scrapes the iTunes lookup API, and `isMandatory` is the compile-time
+  `AppConfig.forceUpdate` constant.
+- `UpdateCheckResult` gained an `isMandatory` field; `UpdatePromptSheet`/`_UpdateSheet`
+  key `isDismissible`/`enableDrag`/the "Maybe Later" button off it (passed through from
+  whichever path produced the result) instead of reading `AppConfig.forceUpdate`
+  directly.
+- **Known gap**: as of this change, `tidi.appadvisors` in Mongo does not yet have
+  `latestAppVersion*`/`minAppVersion*`/`forceUpdate`/`iosAppStoreId` populated (verified
+  read-only via `ssh tidi` mongosh) — so today this always falls back to the legacy
+  store-scrape path. The code is fail-open-correct either way; someone needs to populate
+  those fields via supportAQ or a direct (out-of-band) write for the backend-driven path
+  to actually activate. See §16 Parked Gaps.
 
 ---
 
@@ -473,6 +541,36 @@ Google Sign-In → Firebase ID token → POST /api/social-auth/firebase-lookup
       └── Cancel: Signs out Firebase + Google to prevent partial auth state
 ```
 
+#### Email/Password Sign-In &amp; Sign-Up Validation
+
+`welcomeScreen.dart`'s email/password dialog (register, sign-in, and "forgot password")
+previously only checked `email.contains('@')`. Now uses `lib/utils/email_validation.dart`
+(ported verbatim from prod-alphaquark-github / Alphab2bapp `emailValidation.js`):
+`EMAIL_REGEX` (`^[^\s@]+@[^\s@]+\.[^\s@]+$`), a precise "Email cannot contain spaces"
+message when whitespace is detected, and `suggestDomain()` (typo map: `gmail.co` →
+`gmail.com`, `yhoo.com` → `yahoo.com`, etc. — not yet wired to a UI nudge, see §16 Parked
+Gaps). The email actually sent to Firebase (`createUserWithEmailAndPassword` /
+`signInWithEmailAndPassword` / `sendPasswordResetEmail`) is now the validator's
+`normalized` form (trimmed + lower-cased), not the raw controller text.
+
+#### Apple Sign-In Relay Identity
+
+Apple Sign-In (`welcomeScreen._signInWithApple()`) always yields an email from Firebase
+— either the user's real address or a `@privaterelay.appleid.com` alias ("Hide My
+Email"). Per App Store Review Guideline 4, the app MUST accept whichever address Apple
+provides and must NOT force the user to type a different one at sign-in — this app does
+not (and must not) reject or block on a relay email. `lib/utils/account_email.dart`
+(`isUsableEmail` / `isAppleRelayEmail`, ported from Alphab2bapp's `accountEmail.js`) is
+wired in as a **diagnostic-only** check: when the Firebase email is a relay alias, a
+debug log is emitted so this is visible in development, but sign-in proceeds unchanged.
+
+This app does not yet have a post-login "link your real email" Settings flow (Alphab2bapp
+has `AccountSettingsScreen` → `EmailScreenAppleLogin`, which POSTs to aq_backend_github's
+`/api/auth/apple/request-email-otp` + `/verify-email-otp`, both Firebase-Bearer-
+authenticated — verified to exist and work against the live server). Wiring the OTP
+prompt here would require adding a new Settings/Account screen and route (this app has
+none today), which is out of scope for this change — see §16 Parked Gaps.
+
 #### Account Deletion Flow
 
 ```
@@ -604,7 +702,7 @@ ccxt-india (Socket.IO client)
 | **Database** | PostgreSQL (own) | MongoDB (shared AQ) |
 | **Broker count** | Subset (via AQ gateway) | 14 brokers (full) |
 | **Publisher SDK** | Not supported | Zerodha Kite, Fyers publisher popups |
-| **EDIS/DDPI** | Not implemented | Full TPIN/DDPI flow for SELL orders |
+| **EDIS/DDPI** | Implemented — `DdpiAuthPage.dart` (Zerodha OAuth WebView, Dhan/Fyers TPIN forms, Angel One CDSL form, manual fallback for other brokers) | Full TPIN/DDPI flow for SELL orders |
 | **Rebalance UI** | 3-step linear flow | Modal-based (UpdateRebalanceModal) |
 | **Holdings cross-ref** | `finalQty = min(model, broker)` | Same logic, more advanced display |
 | **DummyBroker** | Editable quantities, manual confirm | Same concept, different UI |
@@ -653,7 +751,7 @@ Dashboard → Model PF Card → "Rebalance"
 
 **Key logic differences**:
 1. Web supports **Publisher SDK** (Zerodha Kite, Fyers) — opens iframe popup where user confirms trades directly with broker. Mobile does not have this.
-2. Web has **EDIS/DDPI authorization** for SELL orders (required by SEBI for delivery sells). Mobile skips this — users must authorize sells via their broker app separately.
+2. Web has **EDIS/DDPI authorization** for SELL orders (required by SEBI for delivery sells). Mobile ALSO implements this — `DdpiAuthPage.dart` handles Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual-instructions fallback for other brokers, invoked from `RebalanceReviewPage._executeRebalance()` when the broker requires sell authorization. (Corrected 2026-07-24 — this line previously claimed mobile skipped EDIS/DDPI entirely.)
 3. Web supports **multi-broker simultaneous view** (aggregated holdings across brokers). Mobile shows one broker at a time.
 4. Core rebalance calculation logic is identical — same ccxt-india `/rebalance/calculate` endpoint, same `finalQty = min(model, broker)` capping.
 
@@ -671,3 +769,24 @@ Dashboard → Model PF Card → "Rebalance"
 | `prod-alphaquark-github/docs/DERIVATIVES_BASKET_ARCHITECTURE.md` | F&O basket trading |
 | `ccxt-india/API_DOCUMENTATION.md` | Full ccxt-india API reference |
 | `ccxt-india/CLAUDE.md` | ccxt-india architecture guide |
+| `prod-alphaquark-github/docs/REBALANCE_PLAN_FREEZE_PLAN.md` | Rebalance plan freeze design (web's original implementation, mirrored on mobile — see `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §9) |
+
+---
+
+## 16. Parked Gaps
+
+Deliberately-scoped-out items surfaced while implementing the 2026-07-24 changes above.
+Recorded here rather than silently left undocumented, per the doc-maintenance rules in
+`CLAUDE.md`.
+
+| Gap | Why it's parked | Where it would land |
+|-----|------------------|----------------------|
+| `repairFreezePlan` forwarding on the repair flow | `AqApiService.getRepairTrades()` calls `GET /rebalance/repair-trades/{email}`, a route that does not exist on ccxt-india (confirmed via source grep on `ssh tidi`) — the real endpoint is `POST /rebalance/get-repair` with a different request shape entirely. This is a pre-existing bug independent of the freeze work; fixing the endpoint call itself is a bigger, separate change. See `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §9.4. | `lib/service/AqApiService.dart` (`getRepairTrades`), `ModelPortfolioDetailPage.dart`, `ModelPortfolioListPage.dart` |
+| App-advisor version-gate fields not populated for `tidi` | `latestAppVersion*`/`minAppVersion*`/`forceUpdate`/`iosAppStoreId` are absent on `tidi.appadvisors` in Mongo today (verified read-only). The backend-driven update gate (§4 "App Update Gate") is fail-open-correct and simply falls back to the legacy store-scrape path until these are populated — no code change needed, just a data-entry task (supportAQ or a direct write). | Mongo `tidi.appadvisors` document |
+| `suggestDomain()` typo-nudge not wired to a UI | The validator (`lib/utils/email_validation.dart`) exposes `suggestDomain()` (ported from `emailValidation.js`) but `welcomeScreen.dart` doesn't yet render a "Did you mean foo@gmail.com?" suggestion chip — only hard validation (regex + whitespace) is wired in. Non-blocking cosmetic follow-up. | `lib/screens/welcomeScreen.dart` |
+| Apple relay "link your real email" flow | The backend OTP endpoints (`POST /api/auth/apple/request-email-otp` + `verify-email-otp`) exist and work (verified against aq_backend_github source), but this app has no Settings/Account screen to host the entry point or the OTP-entry UI (Alphab2bapp's `AccountSettingsScreen` → `EmailScreenAppleLogin` has no equivalent here). Building one is a real feature addition, not a quick wire-up — bounded out of this change. Today, `isAppleRelayEmail()` only logs a debug warning. | New screen (doesn't exist yet) + `lib/screens/welcomeScreen.dart` |
+| CashFree eNACH | Tenant (`tidi`) bills via RazorPay, not CashFree — no eNACH surface applies to this app. Parked deliberately, not a gap to close. | N/A |
+| GTT (Good-Till-Triggered orders) | No mobile GTT surface exists yet (web-only today, see `prod-alphaquark-github/docs/GTT_ARCHITECTURE.md`). Parked deliberately — no customer-facing gap reported. | Would land in `lib/components/home/portfolio/` if built |
+| Deep links | Mobile does not yet consume the web's deep-link tap-to-execute rebalance / broker-reauth surfaces (`prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md` "Deep-Link Execute"). Parked deliberately — mobile has its own native push/FCM deep-linking (§10) for a different purpose (app-open routing, not trade execution). | Would land in `lib/main.dart` (route handling) + a new API client method if built |
+
+*Parked 2026-07-24 — revisit if/when a follow-up session has capacity or a customer-visible need arises.*
