@@ -17,7 +17,9 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.tidi.tidistockmobileapp"
-    compileSdk = flutter.compileSdkVersion
+    // Pin the Play-required Android 16 toolchain level instead of inheriting
+    // a potentially older Flutter SDK default in a local or CI release build.
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -42,7 +44,7 @@ android {
     defaultConfig {
         applicationId = "com.tidi.tidistockmobileapp"
         minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -56,6 +58,19 @@ android {
 
 flutter {
     source = "../.."
+}
+
+// razorpay_flutter declares dynamic Android artifacts. Lock the release graph
+// to the verified SDK set so a future build cannot silently pick up an older
+// (or otherwise different) transitive payment dependency.
+configurations.configureEach {
+    resolutionStrategy {
+        force(
+            "com.razorpay:checkout:1.6.41",
+            "com.razorpay:standard-core:1.7.17",
+            "com.razorpay:core:1.0.18",
+        )
+    }
 }
 
 dependencies {
