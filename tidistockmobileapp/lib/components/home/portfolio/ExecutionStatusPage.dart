@@ -39,6 +39,10 @@ class ExecutionStatusPage extends StatefulWidget {
   final String? frozenPlanId;
   final Object? frozenPlanVersion;
 
+  /// Pre-computed rows returned by the guarded SDK Publisher workflow.
+  /// When supplied, no order is placed from this screen.
+  final Map<String, dynamic>? sdkResult;
+
   const ExecutionStatusPage({
     super.key,
     required this.portfolio,
@@ -51,6 +55,7 @@ class ExecutionStatusPage extends StatefulWidget {
     this.frozenUniqueId,
     this.frozenPlanId,
     this.frozenPlanVersion,
+    this.sdkResult,
   });
 
   @override
@@ -119,8 +124,34 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   @override
   void initState() {
     super.initState();
-    // Do NOT auto-execute — show 'confirm' state with "Place Order" button.
-    // Matching web master's manual "Place Order" trigger.
+    if (widget.sdkResult != null) {
+      _hydrateSdkResult(widget.sdkResult!);
+    }
+    // Otherwise do not auto-execute; retain the legacy confirmation screen.
+  }
+
+  void _hydrateSdkResult(Map<String, dynamic> sdkResult) {
+    final rows = (sdkResult['rows'] as List?) ?? const [];
+    results = rows.whereType<Map>().map((rawRow) {
+      final row = Map<String, dynamic>.from(rawRow);
+      final sdkStatus = (row['status'] ?? '').toString().trim().toUpperCase();
+      row['orderStatus'] = switch (sdkStatus) {
+        'FILLED' || 'PLACED' || 'AMO_QUEUED' => 'complete',
+        'PARTIAL' => 'partial',
+        'REJECTED' || 'CANCELLED' || 'NOT_SUBMITTED' => 'rejected',
+        _ => 'pending',
+      };
+      return OrderResult.fromJson(row);
+    }).toList();
+    completedCount = results.length;
+    final recovery = sdkResult['recovery'];
+    if (recovery is Map) {
+      errorMessage = recovery['message']?.toString();
+    }
+    hasError =
+        results.any((row) => row.isFailed) ||
+        sdkResult['executionState'] == 'paused';
+    _state = 'done';
   }
 
   @override
@@ -2216,7 +2247,90 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     return minutes >= 555 && minutes <= 930; // 9:15 to 15:30
   }
 
+  /// Publisher results never enter the legacy direct-retry or manual-confirm
+  /// paths. Exact-tag reconciliation decides what reached Zerodha; omitted
+  /// or rejected quantities are completed through Repair.
+  Widget _sdkBottomActions() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 10,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            if (errorMessage?.isNotEmpty == true)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  errorMessage!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.orange.shade900,
+                    fontSize: 13,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PortfolioHoldingsPage(
+                        portfolio: widget.portfolio,
+                        email: widget.email,
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.visibility_rounded, size: 18),
+                label: const Text(
+                  'View Portfolio / Repair',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2E7D32),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  elevation: 0,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: OutlinedButton(
+                onPressed: () =>
+                    Navigator.of(context).popUntil((route) => route.isFirst),
+                child: const Text('Back to Home'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _bottomActions() {
+    if (widget.sdkResult != null) {
+      return _sdkBottomActions();
+    }
+
     // ── Rebalance plan freeze: dead plan_id (409 recompute) ──
     // Do NOT show a retry/execute button that could resubmit the same dead
     // plan_id (docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md "Rebalance Plan

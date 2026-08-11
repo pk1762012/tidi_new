@@ -97,6 +97,33 @@ class AqApiService {
     }
   }
 
+  /// Dedicated egress-IP status for broker developer-portal whitelisting.
+  Future<http.Response> egressMe({required String email}) {
+    final uri = Uri.parse(
+      '${ccxtUrl}egress/me',
+    ).replace(queryParameters: {if (email.isNotEmpty) 'email': email});
+    return http
+        .get(uri, headers: _headers())
+        .timeout(const Duration(seconds: 10));
+  }
+
+  /// Claims a per-customer static IP for one broker.
+  Future<http.Response> egressClaim({
+    required String brokerKey,
+    required String email,
+  }) {
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}egress/claim'),
+          headers: _headers(),
+          body: jsonEncode({
+            'broker': brokerKey,
+            if (email.isNotEmpty) 'email': email,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+  }
+
   /// Fetch strategy details for a specific model portfolio
   Future<http.Response> getStrategyDetails(String modelName) async {
     final encoded = Uri.encodeComponent(modelName);

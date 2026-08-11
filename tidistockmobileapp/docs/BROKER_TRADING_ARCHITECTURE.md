@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-07-24
+> **Last updated**: 2026-08-12
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-08-12 | **Flutter SDK broker + guarded Zerodha Publisher port** — connection and reconnection can now use the common Flutter SDK; the SDK scope is bound to the canonical AQ email through the mint service; broker-specific help, OAuth redirects, credential prefill, and dedicated-IP claims were ported. A separately gated model-portfolio lane uses exact-tag Kite Publisher reconciliation and never falls into the legacy direct-retry path. | §3–5, §10–11, §17–18 |
 | 2026-07-24 | **Corrected stale "EDIS/DDPI is Web Only" claim** — `DdpiAuthPage.dart` (905 lines, pre-existing) actually implements a unified EDIS/DDPI/TPIN flow for Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual fallback for other brokers. No code change; corrected the section heading, ToC entry, and "### Mobile" content to match reality. | §16 |
 
 ---
@@ -32,7 +33,7 @@
 14. [Holdings & Portfolio Fetching](#14-holdings--portfolio-fetching)
 15. [Token Lifecycle & Expiry](#15-token-lifecycle--expiry)
 16. [EDIS / DDPI / TPIN](#16-edis--ddpi--tpin)
-17. [Publisher SDK (Web Only)](#17-publisher-sdk-web-only)
+17. [Publisher SDK](#17-publisher-sdk)
 18. [Mobile vs Web Broker Differences](#18-mobile-vs-web-broker-differences)
 19. [Error Handling & Edge Cases](#19-error-handling--edge-cases)
 20. [API Endpoint Reference](#20-api-endpoint-reference)
@@ -78,16 +79,16 @@ ccxt-india (Python - ccxtprod.alphaquark.in)
 | Zerodha | OAuth | Full (single + OCO) | Yes | Yes + Publisher SDK |
 | Angel One | OAuth | Partial | Yes | Yes |
 | Upstox | OAuth | Full (single + OCO) | Yes | Yes |
-| Dhan | Credential | Partial | Yes | Yes |
+| Dhan | Partner OAuth | Partial | Yes | Yes |
 | Fyers | OAuth | Single-leg only | Yes | Yes + Publisher SDK |
-| ICICI Direct | Credential | No | Yes | Yes |
+| ICICI Direct | OAuth + app keys | No | Yes | Yes |
 | Kotak | Credential | No | Yes | Yes |
-| HDFC Securities | Credential | No | Yes | Yes |
+| HDFC Securities | OAuth + app keys | No | Yes | Yes |
 | IIFL Securities | Credential | No | Yes | Yes |
-| AliceBlue | OAuth | No | Yes | Yes |
-| Motilal Oswal | Credential | No | Yes | Yes |
-| Groww | OAuth | No | Yes | Yes |
-| Axis Securities | Credential | No | Yes | Yes |
+| AliceBlue | Partner OAuth | No | Yes | Yes |
+| Motilal Oswal | OAuth + app key | No | Yes | Yes |
+| Groww | API token + TOTP seed | No | Yes | Yes |
+| Axis Securities | OAuth | No | Yes | Yes |
 | DummyBroker | None | N/A | Yes | Yes |
 
 ### Token Expiry by Broker
@@ -712,21 +713,31 @@ Differences (also corrected) for the fleet-level comparison table.
 
 ---
 
-## 17. Publisher SDK (Web Only)
+## 17. Publisher SDK
 
-**Brokers**: Zerodha (Kite Publisher), Fyers
+**Brokers**: Zerodha (web and guarded Flutter lane), Fyers (web/native legacy lane)
 
-Publisher SDK opens an iframe popup where the user directly confirms trades with the broker, without the platform storing credentials.
+Publisher SDK opens broker-owned confirmation UI. Flutter mounts AqSdkScope and
+ExecuteAdviceOverlay above the Navigator; the SDK session is minted for the canonical
+AQ email with a Firebase ID token and tenant header.
 
 ```
-Web: BrokerPublisherButton.js
-    → Opens Kite/Fyers popup with order details
-    → User confirms in broker's own UI
-    → Callback with order confirmation
-    → Orders recorded in model portfolio
+Frozen /rebalance/calculate result
+    → RebalanceReviewPage passes exact legs + uniqueId + planId
+    → SDK records a protected exact-tag intent
+    → SELL Kite baskets open first
+    → backend confirms every expected sell tag and full fill
+    → SDK refreshes Zerodha buying power
+    → if short: Stop/Retry, or informed Continue for settlement risk
+    → BUY Kite baskets open
+    → exact tags are reconciled and finalized server-side
+    → paused/rejected quantities return to Portfolio / Repair
 ```
 
-**Mobile**: Not supported. Mobile uses API-based order placement for all brokers.
+The Publisher lane never recalculates quantities and never uses the legacy direct-retry
+button. NOT_SUBMITTED rows are displayed as failed/action-required; the user returns
+to the portfolio and uses Repair. USE_SDK_EXECUTE_ADVICE is true in test configuration
+and remains false in production until the TestFlight execution checklist is signed off.
 
 ---
 
@@ -737,8 +748,8 @@ Web: BrokerPublisherButton.js
 | Broker selection UI | Full-screen BrokerSelectionPage | Modal AllBrokerList.js |
 | OAuth flow | In-app WebView | New browser window/popup |
 | Credential entry | In-app form | In-page form (connectBroker.js) |
-| Publisher SDK | Not available | Zerodha Kite, Fyers |
-| EDIS/DDPI for sells | Not implemented | Full flow (DdpiModal.js) |
+| Publisher SDK | Guarded Zerodha Kite Publisher; other brokers retain API/native flow | Zerodha Kite, Fyers |
+| EDIS/DDPI for sells | Implemented in DdpiAuthPage; still runs before SDK execution | Full flow (DdpiModal.js) |
 | Multi-broker view | Single broker at a time | Aggregated holdings across brokers |
 | Token expiry handling | Re-prompt on BrokerAuthPage | TokenExpireBrokarModal |
 | Broker change impact | New model_portfolio_user created | Same behavior |

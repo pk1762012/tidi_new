@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
+    show AqSdkScope, OrchestrationError, SdkRequestError;
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
@@ -15,6 +18,13 @@ import 'BrokerSelectionPage.dart';
 import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
 import 'InvestmentModal.dart';
+
+bool get _useSdkExecuteAdvice {
+  final value = (dotenv.env['USE_SDK_EXECUTE_ADVICE'] ?? '')
+      .trim()
+      .toLowerCase();
+  return value == 'true' || value == '1' || value == 'yes';
+}
 
 class RebalanceReviewPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -1462,6 +1472,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
     modelId ??= widget.portfolio.id;
 
+    // Zerodha model-portfolio execution must use the guarded Publisher
+    // orchestrator. The frozen backend calculation remains authoritative;
+    // the SDK receives these exact legs and identities and does not
+    // calculate quantities again.
+    if (_useSdkExecuteAdvice &&
+        connectedBroker.broker.toLowerCase() == 'zerodha') {
+      await _executeSdkZerodhaRebalance(
+        connectedBroker: connectedBroker,
+        modelId: modelId,
+        orders: orders,
+      );
+      return;
+    }
+
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
@@ -1479,6 +1503,114 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _executeSdkZerodhaRebalance({
+    required BrokerConnection connectedBroker,
+    required String modelId,
+    required List<Map<String, dynamic>> orders,
+  }) async {
+    final uniqueId = (_calculatedUniqueId ?? '').trim();
+    if (uniqueId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This calculation has no protected execution ID. Calculate the '
+            'rebalance again before opening Kite.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    final sdk = AqSdkScope.of(context);
+    if (!sdk.ready) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Secure broker session is still loading. Please wait a moment '
+            'and tap Execute again.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    final clientAdviceId = _calculatedPlanId?.isNotEmpty == true
+        ? '${_calculatedPlanId!}:$uniqueId'
+        : uniqueId;
+    final trades = <Map<String, dynamic>>[
+      for (var index = 0; index < orders.length; index++)
+        {...orders[index], 'clientTradeId': '$clientAdviceId:$index'},
+    ];
+
+    try {
+      if (mounted) setState(() => loading = true);
+      final result = await sdk.client.executeAdvice({
+        'kind': 'mpRebalance',
+        'clientAdviceId': clientAdviceId,
+        'brokerName': connectedBroker.broker,
+        'modelId': modelId,
+        'modelName': widget.portfolio.modelName,
+        'uniqueId': uniqueId,
+        'advisor': widget.portfolio.advisor,
+        if (_calculatedPlanId?.isNotEmpty == true) 'planId': _calculatedPlanId,
+        'trades': trades,
+      });
+
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ExecutionStatusPage(
+            portfolio: widget.portfolio,
+            email: widget.email,
+            orders: orders,
+            modelId: modelId,
+            modelName: widget.portfolio.modelName,
+            advisor: widget.portfolio.advisor,
+            caPendingInfo: _caPendingInfo,
+            frozenUniqueId: _calculatedUniqueId,
+            frozenPlanId: _calculatedPlanId,
+            frozenPlanVersion: _calculatedPlanVersion,
+            sdkResult: result,
+          ),
+        ),
+      );
+    } on OrchestrationError catch (error) {
+      if (!mounted) return;
+      if (error.code != 'user_cancelled') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error.message),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+      setState(() => loading = false);
+    } on SdkRequestError catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.detail ?? 'Broker execution failed (${error.code}).',
+          ),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+      setState(() => loading = false);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Broker execution could not start: $error'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+      setState(() => loading = false);
+    }
   }
 
   /// Check broker connection before execution. Returns a connected broker or null.

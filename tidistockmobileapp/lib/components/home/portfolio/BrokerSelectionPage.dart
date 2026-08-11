@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
@@ -12,6 +13,12 @@ import 'BrokerAuthPage.dart';
 import 'BrokerCredentialPage.dart';
 import 'InvestmentModal.dart';
 import 'ManageBrokersPage.dart';
+import 'Phase3SdkConnectScreen.dart';
+
+bool get _useSdkBrokerFlow {
+  final value = (dotenv.env['USE_SDK_BROKER_FLOW'] ?? '').trim().toLowerCase();
+  return value == 'true' || value == '1' || value == 'yes';
+}
 
 class BrokerSelectionPage extends StatefulWidget {
   final String email;
@@ -142,7 +149,17 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     // Do NOT pop the modal first: the caller awaits BrokerSelectionPage.show()
     // and needs a BrokerConnection result to continue the rebalance flow.
     bool? result;
-    if (brokerConfig.authType == BrokerAuthType.oauth) {
+    if (_useSdkBrokerFlow) {
+      result = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => Phase3SdkConnectScreen(
+            email: widget.email,
+            brokerConfig: brokerConfig,
+          ),
+        ),
+      );
+    } else if (brokerConfig.authType == BrokerAuthType.oauth) {
       result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
@@ -9,6 +10,12 @@ import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'BrokerAuthPage.dart';
 import 'BrokerCredentialPage.dart';
+import 'Phase3SdkConnectScreen.dart';
+
+bool get _useSdkBrokerFlow {
+  final value = (dotenv.env['USE_SDK_BROKER_FLOW'] ?? '').trim().toLowerCase();
+  return value == 'true' || value == '1' || value == 'yes';
+}
 
 class ManageBrokersPage extends StatefulWidget {
   final String email;
@@ -180,7 +187,15 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
   /// Shared navigation to broker auth/credential page
   Future<void> _navigateToBrokerAuth(BrokerConfig config) async {
     bool? result;
-    if (config.authType == BrokerAuthType.oauth) {
+    if (_useSdkBrokerFlow) {
+      result = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              Phase3SdkConnectScreen(email: widget.email, brokerConfig: config),
+        ),
+      );
+    } else if (config.authType == BrokerAuthType.oauth) {
       result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(

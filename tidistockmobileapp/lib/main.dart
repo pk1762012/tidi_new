@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:tidistockmobileapp/components/login/splash.dart';
 import 'package:tidistockmobileapp/service/AdvisorConfigService.dart';
+import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/AqSdkService.dart';
 import 'package:tidistockmobileapp/service/AuthTokenHttpClient.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/ScreenProtectionService.dart';
@@ -9,10 +11,12 @@ import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:tidistockmobileapp/widgets/FCMHandler.dart';
 import 'package:tidistockmobileapp/firebase_options.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:aq_mobile_sdk/aq_mobile_sdk.dart';
 
 final RouteObserver<ModalRoute<void>> routeObserver = RouteObserver<ModalRoute<void>>();
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -63,7 +67,78 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'TIDI Wealth',
       theme: lightMode,
+      builder: (context, child) =>
+          _AqSdkHost(child: child ?? const SizedBox.shrink()),
       home: const SplashScreen(),
+    );
+  }
+}
+
+/// Places the SDK scope above the Navigator so every pushed broker route and
+/// the global execution overlay share one user-bound SDK session.
+class _AqSdkHost extends StatefulWidget {
+  final Widget child;
+
+  const _AqSdkHost({required this.child});
+
+  @override
+  State<_AqSdkHost> createState() => _AqSdkHostState();
+}
+
+class _AqSdkHostState extends State<_AqSdkHost> {
+  String? _userRef;
+  StreamSubscription<User?>? _authSubscription;
+  Timer? _identityTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveIdentity();
+    if (Firebase.apps.isNotEmpty) {
+      _authSubscription = FirebaseAuth.instance.userChanges().listen(
+        (_) => _resolveIdentity(),
+      );
+    }
+    // Phone-login profiles can write the canonical AQ email shortly after
+    // Firebase auth completes. Re-resolve briefly and retain a low-cost
+    // heartbeat for account switches.
+    _identityTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => _resolveIdentity(),
+    );
+  }
+
+  Future<void> _resolveIdentity() async {
+    final resolved = await AqApiService.resolveUserEmail();
+    if (!mounted || resolved == _userRef) return;
+    setState(() => _userRef = resolved);
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    _identityTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final client = AqSdkService.instance.client;
+    if (client == null) return widget.child;
+
+    return AqSdkScope(
+      client: client,
+      userRef: _userRef,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          // The SDK owns Kite Publisher, sell/funds decisions, and progress.
+          // Legacy status UI displays the returned rows, so suppress only the
+          // duplicate SDK result modal.
+          const ExecuteAdviceOverlay(presentResult: false),
+        ],
+      ),
     );
   }
 }

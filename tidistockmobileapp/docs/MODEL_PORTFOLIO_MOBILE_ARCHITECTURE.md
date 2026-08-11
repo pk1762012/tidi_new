@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-07-24
+> **Last updated**: 2026-08-12
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-08-12 | **Guarded Flutter Zerodha Publisher execution** — current calculated legs and frozen identity flow into AqSdkClient.executeAdvice; the SDK records an exact-tag intent, runs sells first, confirms fills, refreshes buying power, presents the settlement-risk decision, submits buys, and finalizes server reconciliation. SDK results cannot use legacy direct Retry/Confirm buttons; remaining quantities go through Repair. Production remains flag-off pending TestFlight validation. | RebalanceReviewPage, ExecutionStatusPage, main, AqSdkService, aq_mobile_sdk |
 | 2026-04-13 | **Modify Investment now unblocks the next rebalance** — `InvestmentModal._confirmModifyAllocation` used to only call `insertUserDoc` (appending the new amount to `subscription_amount_raw`) and explicitly skipped resetting `subscriberExecution.status`, matching web `ModifyInvestmentModal.js` on the assumption that the subsequent `/rebalance/calculate` call would reset the status server-side. That assumption holds on web (web's rebalance card unconditionally re-calculates on open) but not on mobile — `RebalanceReviewPage._initRebalance` fetches status BEFORE calling calculate and bails out early when `_alreadyExecuted == true`, so calculate never runs and modify-investment silently became a no-op (Bugs-Prod #15). Fix: explicitly call `resetExecutionToExecute` right after `insertUserDoc` (per-broker, matching our per-broker execution isolation). Also invalidate `aq/subscription-raw` and `aq/rebalance-status` caches so downstream screens read the fresh values | `InvestmentModal.dart:682-740` |
 | 2026-03-27 | Per-broker execution isolation — each broker has independent status in subscriberExecutions | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart` |
 | 2026-03-27 | Broker resolution priority: user_broker → primary_broker → connected_brokers[] | `RebalanceStatusService.dart` |
@@ -75,7 +76,8 @@ Step 3: Final Rebalance (RebalanceReviewPage)
     │  API: POST /rebalance/calculate
     │  Shows buy/sell orders with prices
     │  DummyBroker → editable quantities, manual confirmation
-    │  Real broker → auto-execute via process-trade
+    │  Non-Zerodha → existing process-trade flow
+    │  Zerodha + SDK flag → guarded Publisher using this frozen calculation
 ```
 
 ---
@@ -322,7 +324,40 @@ blindly resubmits a dead repair plan.
 
 ---
 
-## 10. File Reference
+## 10. Guarded Zerodha Publisher
+
+The SDK execution lane is deliberately downstream of calculation and all existing
+pre-flight checks. It does not call /rebalance/calculate again.
+
+    calculate
+      → capture uniqueId / plan_id / plan_version and exact integer legs
+      → holdings validation + EDIS/DDPI
+      → executeAdvice(kind=mpRebalance)
+      → record protected Publisher intent
+      → open SELL baskets
+      → poll exact Zerodha tags until every sell quantity is filled
+      → fetch live Zerodha buying power
+         → ready: open BUY baskets
+         → short: explain settlement risk; Stop/Retry/Continue
+         → unverified: stop before opening buys
+      → finalize exact-tag reconciliation
+      → success/partial/paused result
+      → any remainder is handled by Repair, never blind direct retry
+
+The customer may choose to continue when sells are confirmed but settlement buying
+power is still short. This can produce broker rejections; the UI states why and sends
+the remaining exact quantity to the normal Repair workflow. The system does not claim
+that T+1 proceeds are guaranteed immediately.
+
+Rollout controls:
+
+- USE_SDK_BROKER_FLOW=true routes connect/reconnect through SDK widgets.
+- USE_SDK_EXECUTE_ADVICE=true affects only Zerodha model-portfolio execution.
+- Test configuration enables both.
+- Production execution remains disabled until TestFlight validates login, sells-first,
+  exact-tag polling, funds refresh, informed continuation, cancellation, and Repair.
+
+## 11. File Reference
 
 | File | Purpose |
 |------|---------|
@@ -335,6 +370,8 @@ blindly resubmits a dead repair plan.
 | `lib/components/home/portfolio/InvestmentModal.dart` | New subscription + modify investment |
 | `lib/components/home/portfolio/BrokerSelectionPage.dart` | Broker connection palette |
 | `lib/components/home/portfolio/BrokerAuthPage.dart` | Broker OAuth/credential auth |
+| `lib/components/home/portfolio/Phase3SdkConnectScreen.dart` | SDK broker credential/OAuth connection and reconnection |
+| `lib/service/AqSdkService.dart` | Firebase-authenticated tenant session mint and shared SDK client |
 | `lib/service/OrderExecutionService.dart` | Order execution (real broker + DummyBroker) |
 | `lib/widgets/PortfolioSummaryCard.dart` | Market page portfolio cards with status |
 | `lib/models/model_portfolio.dart` | Portfolio data model |

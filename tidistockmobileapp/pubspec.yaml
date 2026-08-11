@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.9.10+95
+version: 2.9.11+96
 
 environment:
   sdk: ^3.9.2
@@ -37,6 +37,8 @@ dependencies:
 
   icons_plus: ^5.0.0
   http: ^1.2.2
+  aq_mobile_sdk:
+    path: ../../alphaquark-mobile-sdk/packages/flutter
   xml: ^6.3.0
   url_launcher: ^6.2.5
   flutter_secure_storage: ^9.0.0
@@ -123,5 +125,3 @@ flutter_launcher_icons:
   adaptive_icon_background: "#FFFFFF"  # Background color or image
   remove_alpha_ios: true                # Remove transparency for iOS
   min_sdk_android: 21                   # Adaptive icon support
-
-
