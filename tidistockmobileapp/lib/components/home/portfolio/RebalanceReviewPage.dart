@@ -112,6 +112,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   String? _calculatedPlanId;
   Object? _calculatedPlanVersion;
 
+  // Backend-authoritative decision contract. When present, no client-side
+  // funding/error derivation or fallback calculation is allowed.
+  String? _contractActionCode;
+  String? _contractActionLabel;
+  String? _contractTitle;
+  bool _contractBlocking = false;
+  bool _noActionRequired = false;
+
   // Connected broker (cached after initial check)
   BrokerConnection? _connectedBroker;
 
@@ -446,7 +454,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // 0 trades = portfolio already aligned. Matching prod
         // UpdateRebalanceModal.js markAsExecuted(): auto-mark as executed
         // so the card greys out with "Already Aligned".
-        debugPrint('[RebalanceReview] Server returned 0 actions — portfolio already aligned');
+        debugPrint(_noActionRequired
+            ? '[RebalanceReview] Server returned canonical NONE action — no orders needed today'
+            : '[RebalanceReview] Server returned 0 actions — portfolio already aligned');
         await _markAsAlreadyAligned();
         setState(() {
           actions = [];
@@ -482,7 +492,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // Override _alreadyExecuted so the error UI takes priority (matching prod:
     // RebalanceCard.js intercepts subscription amount error before showing any
     // execution state).
-    if (_subscriptionAmountNotSet || _lowAllowedBalance) {
+    if (_subscriptionAmountNotSet || _lowAllowedBalance || _contractBlocking) {
       setState(() {
         actions = [];
         loading = false;
@@ -730,7 +740,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final data = jsonDecode(resp.body);
 
-        // ── Error states from server (matching prod UpdateRebalanceModal.js) ──
+        _applyRebalanceContract(data);
+        if (_contractBlocking) return null;
+
+        // ── Legacy fallback for responses without the canonical contract ──
         final serverStatus = data['status'];
         final serverMessage = (data['message'] ?? '').toString();
 
@@ -839,8 +852,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Rebalance plan freeze: additive plan_id/plan_version (present only
         // when the server-side pilot flag is on for a real broker — absent
         // for DummyBroker probes and 0-action "already aligned" responses).
-        _calculatedPlanId = data['plan_id']?.toString();
-        _calculatedPlanVersion = data['plan_version'];
+        _calculatedPlanId ??= data['plan_id']?.toString();
+        _calculatedPlanVersion ??= data['plan_version'];
 
         final result = _parseServerActions(data);
         if (result.isNotEmpty) return result;
@@ -900,8 +913,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // must not be reused — see the [frozenUniqueId] doc comment on
         // OrderExecutionService.executeOrders).
         _calculatedUniqueId = data['uniqueId']?.toString() ?? _calculatedUniqueId;
-        _calculatedPlanId = data['plan_id']?.toString();
-        _calculatedPlanVersion = data['plan_version'];
+        _applyRebalanceContract(data);
+        _calculatedPlanId ??= data['plan_id']?.toString();
+        _calculatedPlanVersion ??= data['plan_version'];
+        if (_contractBlocking) return null;
 
         final result = _parseServerActions(data);
         if (result.isNotEmpty) return result;
@@ -912,6 +927,33 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     return null;
   }
 
+  void _applyRebalanceContract(Map<String, dynamic> data) {
+    final raw = data['rebalanceContract'];
+    if (raw is! Map || raw['schemaVersion'] != 1) return;
+    final contract = Map<String, dynamic>.from(raw);
+    final plan = contract['plan'] is Map
+        ? Map<String, dynamic>.from(contract['plan'])
+        : <String, dynamic>{};
+    final action = contract['customerAction'] is Map
+        ? Map<String, dynamic>.from(contract['customerAction'])
+        : <String, dynamic>{};
+    final presentation = contract['presentation'] is Map
+        ? Map<String, dynamic>.from(contract['presentation'])
+        : <String, dynamic>{};
+    _contractActionCode = action['code']?.toString();
+    _contractActionLabel = action['label']?.toString();
+    _contractTitle = presentation['title']?.toString();
+    _contractBlocking = action['blocking'] == true;
+    _noActionRequired = _contractActionCode == 'NONE';
+    _calculatedPlanId = plan['id']?.toString();
+    _calculatedPlanVersion = plan['version'];
+    if (_contractBlocking) {
+      _serverErrorMessage = presentation['message']?.toString().isNotEmpty == true
+          ? presentation['message'].toString()
+          : _contractTitle ?? 'This rebalance needs verification.';
+    }
+  }
+
   /// Parse server response from POST /rebalance/calculate.
   /// Handles two formats returned by the CCXT server:
   ///   Array format: { buy: [{symbol, quantity, exchange, price}], sell: [...] }
@@ -919,14 +961,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Filters out CASH-EQ (not a real tradeable stock, per rgx_app).
   List<_RebalanceAction> _parseServerActions(Map<String, dynamic> data) {
     final List<_RebalanceAction> result = [];
-    final rawBuy = data['buy'];
-    final rawSell = data['sell'];
+    final contractLegs = data['rebalanceContract'] is Map
+        ? (data['rebalanceContract']['plan']?['legs'] as List?)
+        : null;
+    final rawBuy = contractLegs == null
+        ? data['buy']
+        : contractLegs.where((row) => row is Map &&
+            row['transactionType']?.toString().toUpperCase() == 'BUY').toList();
+    final rawSell = contractLegs == null
+        ? data['sell']
+        : contractLegs.where((row) => row is Map &&
+            row['transactionType']?.toString().toUpperCase() == 'SELL').toList();
 
     void addActions(dynamic raw, _ActionType type) {
       if (raw is List) {
         for (final item in raw) {
           if (item is! Map) continue;
-          final symbol = (item['symbol'] ?? '').toString();
+          final symbol = (item['tradingSymbol'] ?? item['symbol'] ?? '').toString();
           if (symbol.isEmpty || symbol.contains('CASH-EQ')) continue;
           result.add(_RebalanceAction(
             symbol: symbol,
@@ -1172,6 +1223,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   Future<void> _executeRebalance() async {
     if (!termsAccepted || _alreadyExecuted) return;
+    if (_contractActionCode != null && _contractActionCode != 'EXECUTE') {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_contractActionLabel ?? 'This rebalance needs attention.'),
+        ));
+      }
+      return;
+    }
 
     // --- DummyBroker mode: skip broker check, go directly to confirmation ---
     if (_isDummyBrokerMode) {
@@ -2197,7 +2256,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: (_alreadyExecuted || _subscriptionAmountNotSet || _lowAllowedBalance)
+                        onPressed: (_alreadyExecuted || _subscriptionAmountNotSet ||
+                                _lowAllowedBalance || _contractBlocking)
                             ? null
                             : () {
                                 if (!termsAccepted) {
@@ -2207,7 +2267,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                                 _executeRebalance();
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: (_alreadyExecuted || _subscriptionAmountNotSet || _lowAllowedBalance)
+                          backgroundColor: (_alreadyExecuted || _subscriptionAmountNotSet ||
+                                  _lowAllowedBalance || _contractBlocking)
                               ? Colors.grey.shade400
                               : termsAccepted ? const Color(0xFF2E7D32) : Colors.black,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -2215,7 +2276,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                         ),
                         child: Text(
                           _alreadyExecuted
-                              ? "Already Executed"
+                              ? (_noActionRequired ? "No Action Required" : "Already Executed")
+                              : _contractBlocking
+                                  ? (_contractActionLabel ?? "Action Required")
                               : _partiallyExecuted
                                   ? "Resume Execution"
                                   : _isDummyBrokerMode
