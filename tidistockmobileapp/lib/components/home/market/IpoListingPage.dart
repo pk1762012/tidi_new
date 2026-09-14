@@ -12,6 +12,7 @@ import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/utils/ipo_gmp_merge.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -34,10 +35,15 @@ class _IpoListingPageState extends State<IpoListingPage>
   List<dynamic> openIpos = [];
   List<dynamic> upcomingIpos = [];
   List<dynamic> recentlyClosedIpos = [];
+  List<dynamic> _officialOpenIpos = [];
+  List<dynamic> _officialUpcomingIpos = [];
+  List<dynamic> _officialRecentlyClosedIpos = [];
+  List<dynamic> _officialIpos = [];
   int totalFromApi = -1; // -1 = not yet loaded, 0 = server returned empty
 
   // GMP data from scraped source (fallback until ipoalerts GMP addon is active)
   Map<String, dynamic> _gmpByName = {};
+  List<dynamic> _gmpRows = [];
 
   // Precomputed GMP lookup: ipo name → gmp value (built once when GMP data loads)
   final Map<String, dynamic> _gmpCache = {};
@@ -51,7 +57,9 @@ class _IpoListingPageState extends State<IpoListingPage>
   List<dynamic> _smeRecent = [];
 
   int get _mainboardCount =>
-      _mainboardOpen.length + _mainboardUpcoming.length + _mainboardRecent.length;
+      _mainboardOpen.length +
+      _mainboardUpcoming.length +
+      _mainboardRecent.length;
   int get _smeCount =>
       _smeOpen.length + _smeUpcoming.length + _smeRecent.length;
 
@@ -82,8 +90,12 @@ class _IpoListingPageState extends State<IpoListingPage>
   /// Recompute filtered/sorted lists. Call once when data changes.
   void _recomputeFilteredLists() {
     _mainboardOpen = _sortByDataScore(openIpos.where(_isMainboard).toList());
-    _mainboardUpcoming = _sortByDataScore(upcomingIpos.where(_isMainboard).toList());
-    _mainboardRecent = _sortByDataScore(recentlyClosedIpos.where(_isMainboard).toList());
+    _mainboardUpcoming = _sortByDataScore(
+      upcomingIpos.where(_isMainboard).toList(),
+    );
+    _mainboardRecent = _sortByDataScore(
+      recentlyClosedIpos.where(_isMainboard).toList(),
+    );
     _smeOpen = _sortByDataScore(openIpos.where(_isSme).toList());
     _smeUpcoming = _sortByDataScore(upcomingIpos.where(_isSme).toList());
     _smeRecent = _sortByDataScore(recentlyClosedIpos.where(_isSme).toList());
@@ -96,9 +108,11 @@ class _IpoListingPageState extends State<IpoListingPage>
   int _dataScore(dynamic ipo) {
     int score = 0;
     if (ipo['about'] != null && ipo['about'].toString().isNotEmpty) score++;
-    if (ipo['strengths'] != null && (ipo['strengths'] as List).isNotEmpty) score++;
+    if (ipo['strengths'] != null && (ipo['strengths'] as List).isNotEmpty)
+      score++;
     if (ipo['risks'] != null && (ipo['risks'] as List).isNotEmpty) score++;
-    if (ipo['schedule'] != null && (ipo['schedule'] as List).isNotEmpty) score++;
+    if (ipo['schedule'] != null && (ipo['schedule'] as List).isNotEmpty)
+      score++;
     if (ipo['issueSize'] != null) score++;
     if (ipo['priceRange'] != null) score++;
     if (ipo['logo'] != null) score++;
@@ -111,6 +125,21 @@ class _IpoListingPageState extends State<IpoListingPage>
     return list;
   }
 
+  void _rebuildDisplayLists() {
+    final unmatched = buildUnmatchedGmpIpos(_officialIpos, _gmpRows);
+    openIpos = [
+      ..._officialOpenIpos,
+      ...unmatched.where((row) => row['status'] == 'open'),
+    ];
+    upcomingIpos = [
+      ..._officialUpcomingIpos,
+      ...unmatched.where((row) => row['status'] == 'upcoming'),
+    ];
+    recentlyClosedIpos = [..._officialRecentlyClosedIpos];
+    _gmpCache.clear();
+    _recomputeFilteredLists();
+  }
+
   // ==========================================================
   // Refresh all data
   // ==========================================================
@@ -118,6 +147,7 @@ class _IpoListingPageState extends State<IpoListingPage>
   Future<void> _refreshAll({bool forceRefresh = false}) async {
     if (forceRefresh) {
       CacheService.instance.invalidate('api/ipo');
+      CacheService.instance.invalidate('api/ipo/gmp');
     }
     await Future.wait([fetchIpos(), fetchGmp()]);
   }
@@ -128,7 +158,9 @@ class _IpoListingPageState extends State<IpoListingPage>
 
   Future<void> fetchIpos() async {
     // Only show loading spinner on first load (no cached data yet)
-    if (openIpos.isEmpty && upcomingIpos.isEmpty && recentlyClosedIpos.isEmpty) {
+    if (openIpos.isEmpty &&
+        upcomingIpos.isEmpty &&
+        recentlyClosedIpos.isEmpty) {
       setState(() => loading = true);
     }
 
@@ -140,7 +172,8 @@ class _IpoListingPageState extends State<IpoListingPage>
           // Filter out rights issues — only show actual IPOs
           final List list = rawList.where((e) {
             final name = (e['name'] ?? '').toString().toLowerCase();
-            if (name.contains('rights issue') || name.contains('rights iss')) return false;
+            if (name.contains('rights issue') || name.contains('rights iss'))
+              return false;
             return true;
           }).toList();
           final now = DateTime.now();
@@ -200,16 +233,17 @@ class _IpoListingPageState extends State<IpoListingPage>
             final endDateStr = e['endDate'] ?? e['listingDate'];
             if (endDateStr != null) {
               final endDate = DateTime.tryParse(endDateStr);
-              if (endDate != null && endDate.isBefore(recentCutoff)) return false;
+              if (endDate != null && endDate.isBefore(recentCutoff))
+                return false;
             }
             return true;
           }).toList();
 
-          openIpos = filteredOpen;
-          upcomingIpos = filteredUpcoming;
-          recentlyClosedIpos = filteredClosed;
-          _gmpCache.clear();
-          _recomputeFilteredLists();
+          _officialIpos = list;
+          _officialOpenIpos = filteredOpen;
+          _officialUpcomingIpos = filteredUpcoming;
+          _officialRecentlyClosedIpos = filteredClosed;
+          _rebuildDisplayLists();
 
           setState(() {
             errorMsg = null;
@@ -217,7 +251,9 @@ class _IpoListingPageState extends State<IpoListingPage>
             loading = false;
           });
 
-          debugPrint('[IPO] Open: ${openIpos.length}, Upcoming: ${upcomingIpos.length}, RecentlyClosed: ${recentlyClosedIpos.length}');
+          debugPrint(
+            '[IPO] Open: ${openIpos.length}, Upcoming: ${upcomingIpos.length}, RecentlyClosed: ${recentlyClosedIpos.length}',
+          );
         },
       );
     } catch (e) {
@@ -251,16 +287,19 @@ class _IpoListingPageState extends State<IpoListingPage>
 
       final Map<String, dynamic> map = {};
       for (final item in list) {
-        final name = (item['companyName'] ?? '').toString().trim().toLowerCase();
+        final name = (item['companyName'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
         if (name.isNotEmpty) {
           map[name] = item;
         }
       }
 
       if (!mounted) return;
+      _gmpRows = list;
       _gmpByName = map;
-      _gmpCache.clear();
-      _recomputeFilteredLists();
+      _rebuildDisplayLists();
       setState(() {});
       debugPrint('[GMP] Stored ${map.length} GMP entries');
     } catch (e) {
@@ -274,7 +313,15 @@ class _IpoListingPageState extends State<IpoListingPage>
 
   String _normalizeName(String name) {
     String n = name.toLowerCase().trim();
-    for (final suffix in [' limited', ' ltd', ' pvt', ' private', ' india', ' corporation', ' company']) {
+    for (final suffix in [
+      ' limited',
+      ' ltd',
+      ' pvt',
+      ' private',
+      ' india',
+      ' corporation',
+      ' company',
+    ]) {
       n = n.replaceAll(suffix, '');
     }
     return n.replaceAll(_whitespaceRe, ' ').trim();
@@ -283,6 +330,11 @@ class _IpoListingPageState extends State<IpoListingPage>
   /// Try to get GMP value — first from ipoalerts embedded data, then from scraped data.
   /// Results are cached per IPO name to avoid repeated fuzzy matching.
   dynamic _getGmpValue(dynamic ipo) {
+    final sourceEntry = ipo['gmpSourceEntry'];
+    if (sourceEntry is Map && sourceEntry['gmpValue'] != null) {
+      return sourceEntry['gmpValue'];
+    }
+
     // 1. From ipoalerts GMP addon (when enabled)
     final apiGmp = ipo['gmp']?['aggregations']?['mean'];
     if (apiGmp != null) return apiGmp;
@@ -313,7 +365,9 @@ class _IpoListingPageState extends State<IpoListingPage>
         if (normName.isNotEmpty) {
           for (final entry in _gmpByName.entries) {
             final normGmp = _normalizeName(entry.key);
-            if (normGmp == normName || normGmp.contains(normName) || normName.contains(normGmp)) {
+            if (normGmp == normName ||
+                normGmp.contains(normName) ||
+                normName.contains(normGmp)) {
               result = entry.value['gmpValue'];
               break;
             }
@@ -327,6 +381,12 @@ class _IpoListingPageState extends State<IpoListingPage>
   }
 
   String _getGmpDisplay(dynamic ipo) {
+    final sourceEntry = ipo['gmpSourceEntry'];
+    if (sourceEntry is Map && sourceEntry['estimatedListing'] != null) {
+      final value = sourceEntry['estimatedListing'].toString().trim();
+      if (value.isNotEmpty && value != '-') return value;
+    }
+
     final gmpVal = _getGmpValue(ipo);
     if (gmpVal == null) return "-";
 
@@ -334,7 +394,9 @@ class _IpoListingPageState extends State<IpoListingPage>
     double? upper;
     if (priceRange != null) {
       final parts = priceRange.toString().split("-");
-      upper = double.tryParse(parts.last.trim());
+      upper = double.tryParse(
+        parts.last.replaceAll('₹', '').replaceAll(',', '').trim(),
+      );
     }
 
     // If from API (numeric), show expected listing price
@@ -390,11 +452,11 @@ class _IpoListingPageState extends State<IpoListingPage>
       child: loading
           ? const Center(child: CircularProgressIndicator())
           : errorMsg != null && openIpos.isEmpty && upcomingIpos.isEmpty
-              ? RefreshIndicator(
-                  onRefresh: () => _refreshAll(forceRefresh: true),
-                  child: _buildErrorState(),
-                )
-              : _buildTabbedLayout(),
+          ? RefreshIndicator(
+              onRefresh: () => _refreshAll(forceRefresh: true),
+              child: _buildErrorState(),
+            )
+          : _buildTabbedLayout(),
     );
   }
 
@@ -418,7 +480,9 @@ class _IpoListingPageState extends State<IpoListingPage>
             label: const Text("Retry"),
             style: ElevatedButton.styleFrom(
               backgroundColor: lightColorScheme.primary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             ),
           ),
@@ -445,7 +509,11 @@ class _IpoListingPageState extends State<IpoListingPage>
             Text(
               "IPO data unavailable",
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.grey.shade700),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade700,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
@@ -484,16 +552,18 @@ class _IpoListingPageState extends State<IpoListingPage>
             indicatorPadding: const EdgeInsets.all(4),
             labelColor: Colors.black87,
             unselectedLabelColor: Colors.grey.shade500,
-            labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            labelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
             dividerColor: Colors.transparent,
             tabs: [
-              Tab(
-                child: Text('Mainboard ($_mainboardCount)'),
-              ),
-              Tab(
-                child: Text('SME ($_smeCount)'),
-              ),
+              Tab(child: Text('Mainboard ($_mainboardCount)')),
+              Tab(child: Text('SME ($_smeCount)')),
             ],
           ),
         ),
@@ -559,18 +629,22 @@ class _IpoListingPageState extends State<IpoListingPage>
     final sections = <Widget>[];
 
     // Open IPOs
-    sections.add(Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: _sectionTitle("Open IPOs"),
-    ));
+    sections.add(
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: _sectionTitle("Open IPOs"),
+      ),
+    );
     if (open.isEmpty) {
-      sections.add(Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          "No open $category IPOs right now",
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            "No open $category IPOs right now",
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+          ),
         ),
-      ));
+      );
     } else {
       for (final ipo in open) {
         sections.add(_ipoCard(ipo));
@@ -580,18 +654,22 @@ class _IpoListingPageState extends State<IpoListingPage>
     sections.add(const SizedBox(height: 32));
 
     // Upcoming IPOs
-    sections.add(Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: _sectionTitle("Upcoming IPOs"),
-    ));
+    sections.add(
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: _sectionTitle("Upcoming IPOs"),
+      ),
+    );
     if (upcoming.isEmpty) {
-      sections.add(Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          "No upcoming $category IPOs right now",
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            "No upcoming $category IPOs right now",
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+          ),
         ),
-      ));
+      );
     } else {
       for (final ipo in upcoming) {
         sections.add(_ipoCard(ipo));
@@ -601,19 +679,18 @@ class _IpoListingPageState extends State<IpoListingPage>
     // Recently Closed/Listed IPOs
     if (recent.isNotEmpty) {
       sections.add(const SizedBox(height: 32));
-      sections.add(Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: _sectionTitle("Recently Listed"),
-      ));
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _sectionTitle("Recently Listed"),
+        ),
+      );
       for (final ipo in recent) {
         sections.add(_ipoCard(ipo));
       }
     }
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: sections,
-    );
+    return ListView(padding: const EdgeInsets.all(16), children: sections);
   }
 
   // ==========================================================
@@ -621,6 +698,7 @@ class _IpoListingPageState extends State<IpoListingPage>
   // ==========================================================
 
   Widget _ipoCard(dynamic ipo) {
+    final isGmpOnly = ipo['isGmpOnly'] == true;
     // Build symbol/type subtitle — handle null symbol gracefully
     final subtitleParts = <String>[
       if (ipo['symbol'] != null) ipo['symbol'],
@@ -650,11 +728,7 @@ class _IpoListingPageState extends State<IpoListingPage>
             ),
 
             /// GLASS OVERLAY
-            Positioned.fill(
-              child: Container(
-                color: Colors.transparent,
-              ),
-            ),
+            Positioned.fill(child: Container(color: Colors.transparent)),
 
             /// CONTENT
             Padding(
@@ -674,14 +748,24 @@ class _IpoListingPageState extends State<IpoListingPage>
                             height: 44,
                             fit: BoxFit.cover,
                             placeholder: (context, url) => Container(
-                              width: 44, height: 44,
+                              width: 44,
+                              height: 44,
                               color: Colors.grey.shade200,
-                              child: const Icon(Icons.image, size: 20, color: Colors.grey),
+                              child: const Icon(
+                                Icons.image,
+                                size: 20,
+                                color: Colors.grey,
+                              ),
                             ),
                             errorWidget: (context, url, error) => Container(
-                              width: 44, height: 44,
+                              width: 44,
+                              height: 44,
                               color: Colors.grey.shade200,
-                              child: const Icon(Icons.broken_image, size: 20, color: Colors.grey),
+                              child: const Icon(
+                                Icons.broken_image,
+                                size: 20,
+                                color: Colors.grey,
+                              ),
                             ),
                           ),
                         ),
@@ -698,7 +782,8 @@ class _IpoListingPageState extends State<IpoListingPage>
 
                       if (ipo['type'] == 'SME')
                         Tooltip(
-                          message: "SME IPO \u2013 Higher risk & lower liquidity",
+                          message:
+                              "SME IPO \u2013 Higher risk & lower liquidity",
                           child: Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: Icon(
@@ -724,11 +809,25 @@ class _IpoListingPageState extends State<IpoListingPage>
                       ),
                     ),
 
+                  if (isGmpOnly) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      "Unofficial grey-market indication · ${ipo['gmpSource'] ?? 'Third-party source'}",
+                      style: TextStyle(
+                        color: Colors.orange.shade900,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+
                   const SizedBox(height: 12),
 
                   Row(
                     children: [
-                      Expanded(child: _infoBox("Price", ipo['priceRange'] ?? "-")),
+                      Expanded(
+                        child: _infoBox("Price", ipo['priceRange'] ?? "-"),
+                      ),
                       Expanded(child: _gmpBox(ipo)),
                     ],
                   ),
@@ -736,7 +835,9 @@ class _IpoListingPageState extends State<IpoListingPage>
                   const SizedBox(height: 10),
 
                   Text(
-                    "Issue: ${_fmt(ipo['startDate'])} \u2192 ${_fmt(ipo['endDate'])}",
+                    isGmpOnly
+                        ? "Indicative window: ${ipo['gmpIssueWindow'] ?? 'Not published'}"
+                        : "Issue: ${_fmt(ipo['startDate'])} \u2192 ${_fmt(ipo['endDate'])}",
                     style: TextStyle(
                       color: Colors.black.withOpacity(0.7),
                       fontSize: 13,
@@ -836,8 +937,7 @@ class _IpoListingPageState extends State<IpoListingPage>
                       padding: const EdgeInsets.all(16),
                       children: [
                         // --- Key Metrics ---
-                        if (ipo['type'] != null)
-                          _infoRow("Type", ipo['type']),
+                        if (ipo['type'] != null) _infoRow("Type", ipo['type']),
                         if (ipo['symbol'] != null)
                           _infoRow("Symbol", ipo['symbol']),
                         _infoRow("Price Range", ipo['priceRange'] ?? "-"),
@@ -845,14 +945,51 @@ class _IpoListingPageState extends State<IpoListingPage>
                         // Expected Listing Price & GMP
                         if (gmpDisplay != "-") ...[
                           _infoRow("Est. Listing Price", gmpDisplay),
-                          Builder(builder: (_) {
-                            final gmpVal = _getGmpValue(ipo);
-                            if (gmpVal == null) return const SizedBox.shrink();
-                            final gmpNum = gmpVal is num ? gmpVal : double.tryParse(gmpVal.toString().replaceAll('\u20B9', '').trim());
-                            if (gmpNum == null) return _infoRow("GMP", gmpVal.toString());
-                            final sign = gmpNum >= 0 ? "+" : "";
-                            return _infoRow("GMP (Premium)", "$sign\u20B9${gmpNum.round()}");
-                          }),
+                          Builder(
+                            builder: (_) {
+                              final gmpVal = _getGmpValue(ipo);
+                              if (gmpVal == null)
+                                return const SizedBox.shrink();
+                              final gmpNum = gmpVal is num
+                                  ? gmpVal
+                                  : double.tryParse(
+                                      gmpVal
+                                          .toString()
+                                          .replaceAll('\u20B9', '')
+                                          .trim(),
+                                    );
+                              if (gmpNum == null)
+                                return _infoRow("GMP", gmpVal.toString());
+                              final sign = gmpNum >= 0 ? "+" : "";
+                              return _infoRow(
+                                "GMP (Premium)",
+                                "$sign\u20B9${gmpNum.round()}",
+                              );
+                            },
+                          ),
+                        ],
+
+                        if (ipo['isGmpOnly'] == true) ...[
+                          _infoRow(
+                            "GMP source",
+                            ipo['gmpSource'] ?? 'IPO Watch',
+                          ),
+                          if (ipo['gmpSourceUpdatedAt'] != null)
+                            _infoRow(
+                              "Source updated",
+                              ipo['gmpSourceUpdatedAt'],
+                            ),
+                          if (ipo['gmpFetchedAt'] != null)
+                            _infoRow("Fetched", ipo['gmpFetchedAt']),
+                          const SizedBox(height: 8),
+                          Text(
+                            "Unofficial grey-market information. This is not an official NSE IPO record or investment advice.",
+                            style: TextStyle(
+                              color: Colors.orange.shade900,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ],
 
                         if (ipo['issueSize'] != null)
@@ -871,17 +1008,26 @@ class _IpoListingPageState extends State<IpoListingPage>
                         if (ipo['listingDate'] != null)
                           _infoRow("Listing Date", _fmt(ipo['listingDate'])),
                         if (ipo['allotmentDate'] != null)
-                          _infoRow("Allotment Date", _fmt(ipo['allotmentDate'])),
+                          _infoRow(
+                            "Allotment Date",
+                            _fmt(ipo['allotmentDate']),
+                          ),
 
                         // --- Listing Performance (for listed IPOs) ---
                         if (ipo['listingPrice'] != null)
-                          _infoRow("Listing Price", "\u20B9${ipo['listingPrice']}"),
+                          _infoRow(
+                            "Listing Price",
+                            "\u20B9${ipo['listingPrice']}",
+                          ),
                         if (ipo['listingGain'] != null)
                           _infoRow("Listing Gain", "${ipo['listingGain']}"),
 
                         // --- Subscription Data ---
                         if (ipo['subscriptionStatus'] != null)
-                          _infoRow("Subscription", ipo['subscriptionStatus'].toString()),
+                          _infoRow(
+                            "Subscription",
+                            ipo['subscriptionStatus'].toString(),
+                          ),
 
                         const SizedBox(height: 8),
 
@@ -933,16 +1079,10 @@ class _IpoListingPageState extends State<IpoListingPage>
     children: [
       Text(
         label,
-        style: TextStyle(
-          fontSize: 12,
-          color: Colors.black.withOpacity(0.6),
-        ),
+        style: TextStyle(fontSize: 12, color: Colors.black.withOpacity(0.6)),
       ),
       const SizedBox(height: 4),
-      Text(
-        value,
-        style: const TextStyle(fontWeight: FontWeight.bold),
-      ),
+      Text(value, style: const TextStyle(fontWeight: FontWeight.bold)),
     ],
   );
 
@@ -1003,7 +1143,9 @@ class _IpoListingPageState extends State<IpoListingPage>
             launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
         style: ElevatedButton.styleFrom(
           backgroundColor: lightColorScheme.primary,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
         child: Text(label),
@@ -1013,67 +1155,65 @@ class _IpoListingPageState extends State<IpoListingPage>
 
   Widget _textSection(String title, String? content) =>
       content == null || content.isEmpty
-          ? const SizedBox()
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: lightColorScheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(content),
-                const SizedBox(height: 16),
-              ],
-            );
+      ? const SizedBox()
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: lightColorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(content),
+            const SizedBox(height: 16),
+          ],
+        );
 
   Widget _listSection(String title, List? items) =>
       items == null || items.isEmpty
-          ? const SizedBox()
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: lightColorScheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                ...items.map((e) => Text("\u2022 $e")),
-                const SizedBox(height: 16),
-              ],
-            );
+      ? const SizedBox()
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: lightColorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...items.map((e) => Text("\u2022 $e")),
+            const SizedBox(height: 16),
+          ],
+        );
 
   Widget _scheduleSection(List? schedule) =>
       schedule == null || schedule.isEmpty
-          ? const SizedBox()
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "IPO Schedule",
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: lightColorScheme.primary,
-                  ),
-                ),
-                ...schedule.map(
-                  (e) => ListTile(
-                    title: Text(e['event']),
-                    trailing: Text(_fmt(e['date'])),
-                  ),
-                ),
-              ],
-            );
+      ? const SizedBox()
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "IPO Schedule",
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: lightColorScheme.primary,
+              ),
+            ),
+            ...schedule.map(
+              (e) => ListTile(
+                title: Text(e['event']),
+                trailing: Text(_fmt(e['date'])),
+              ),
+            ),
+          ],
+        );
 
-  String _fmt(String? date) =>
-      date == null
-          ? "-"
-          : DateFormat('dd MMM yyyy')
-              .format(DateTime.parse(date));
+  String _fmt(String? date) => date == null
+      ? "-"
+      : DateFormat('dd MMM yyyy').format(DateTime.parse(date));
 }
