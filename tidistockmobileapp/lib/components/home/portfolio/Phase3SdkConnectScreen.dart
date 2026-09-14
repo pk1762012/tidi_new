@@ -4,8 +4,8 @@
 /// when `USE_SDK_BROKER_FLOW=true` in dotenv. Mounted from
 /// `BrokerSelectionPage._connect()` and `ManageBrokersPage` behind the same
 /// flag, so flipping it to false reverts to the legacy entry without a code
-/// change. Production broker connection is enabled independently from the
-/// money-moving `USE_SDK_EXECUTE_ADVICE` gate.
+/// change. This controls broker-connection UI only; Release A Zerodha
+/// model-portfolio execution always uses the guarded SDK execution lane.
 ///
 /// What this screen does, per broker flow kind from the SDK schema
 /// (see `aq_mobile_sdk/packages/flutter/lib/src/widgets/broker_form_schema.dart`):

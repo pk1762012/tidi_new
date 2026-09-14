@@ -105,7 +105,6 @@ jobs:
           grep -q '^AQ_BACKEND_URL=' .env.production
           grep -q '^AQ_SDK_MINT_URL=' .env.production
           grep -q '^USE_SDK_BROKER_FLOW=' .env.production
-          grep -q '^USE_SDK_EXECUTE_ADVICE=' .env.production
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

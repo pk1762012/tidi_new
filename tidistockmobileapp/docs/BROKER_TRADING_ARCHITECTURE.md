@@ -10,7 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
-| 2026-09-14 | **Release A Publisher safety parity** — Zerodha MP execution always uses the pinned SDK, with prepare-only intent, fresh customer authorization and atomic exact-leg dispatch grant for every SELL/BUY batch; backend reconciliation owns completion and legacy handoffs fail closed. | §10–11, §17, §19 |
+| 2026-09-14 | **Release A Publisher safety parity** — Zerodha MP execution always uses the pinned SDK, with prepare-only intent, fresh customer authorization and atomic exact-leg dispatch grant for every SELL/BUY batch; backend reconciliation owns completion and legacy handoffs fail closed. The obsolete execution flag is not a runtime or CI prerequisite. | §10–11, §17, §19 |
 | 2026-08-12 | **Flutter SDK broker + guarded Zerodha Publisher port** — connection and reconnection can now use the common Flutter SDK; the SDK scope is bound to the canonical AQ email through the mint service; broker-specific help, OAuth redirects, credential prefill, and dedicated-IP claims were ported. A separately gated model-portfolio lane uses exact-tag Kite Publisher reconciliation and never falls into the legacy direct-retry path. | §3–5, §10–11, §17–18 |
 | 2026-07-24 | **Corrected stale "EDIS/DDPI is Web Only" claim** — `DdpiAuthPage.dart` (905 lines, pre-existing) actually implements a unified EDIS/DDPI/TPIN flow for Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual fallback for other brokers. No code change; corrected the section heading, ToC entry, and "### Mobile" content to match reality. | §16 |
 
@@ -737,8 +737,10 @@ Frozen /rebalance/calculate result
 
 The Publisher lane never recalculates quantities and never uses the legacy direct-retry
 button. NOT_SUBMITTED rows are displayed as failed/action-required; the user returns
-to the portfolio and uses Repair. USE_SDK_EXECUTE_ADVICE is true in test configuration
-and remains false in production until the TestFlight execution checklist is signed off.
+to the portfolio and uses Repair. As of Release A, Zerodha model-portfolio execution
+always uses this guarded SDK lane; there is no production execution flag that can
+silently restore the legacy Publisher handoff. `USE_SDK_BROKER_FLOW` remains a
+separate connection-UI rollout control.
 
 ---
 
