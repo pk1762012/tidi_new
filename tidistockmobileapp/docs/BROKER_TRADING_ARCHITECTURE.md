@@ -10,7 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
-| 2026-09-14 | **Release A Publisher safety parity** — Zerodha MP execution always uses the pinned SDK, with prepare-only intent, fresh customer authorization and atomic exact-leg dispatch grant for every SELL/BUY batch; backend reconciliation owns completion and legacy handoffs fail closed. The obsolete execution flag is not a runtime or CI prerequisite. | §10–11, §17, §19 |
+| 2026-09-14 | **Release A Publisher safety parity (`2.9.12+98`)** — Zerodha MP execution always uses the pinned SDK, with prepare-only intent, fresh customer authorization and atomic exact-leg dispatch grant for every SELL/BUY batch; backend reconciliation owns completion and legacy handoffs fail closed. The obsolete execution flag is not a runtime or CI prerequisite. | §10–11, §17, §19 |
 | 2026-08-12 | **Flutter SDK broker + guarded Zerodha Publisher port** — connection and reconnection can now use the common Flutter SDK; the SDK scope is bound to the canonical AQ email through the mint service; broker-specific help, OAuth redirects, credential prefill, and dedicated-IP claims were ported. A separately gated model-portfolio lane uses exact-tag Kite Publisher reconciliation and never falls into the legacy direct-retry path. | §3–5, §10–11, §17–18 |
 | 2026-07-24 | **Corrected stale "EDIS/DDPI is Web Only" claim** — `DdpiAuthPage.dart` (905 lines, pre-existing) actually implements a unified EDIS/DDPI/TPIN flow for Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual fallback for other brokers. No code change; corrected the section heading, ToC entry, and "### Mobile" content to match reality. | §16 |
 
