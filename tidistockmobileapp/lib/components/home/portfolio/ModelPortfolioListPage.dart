@@ -53,6 +53,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
   // Repair trades (matching alphab2b ModalPFCard.js repair badge)
   List<Map<String, dynamic>> _repairTrades = [];
+  Set<String> _bookVerificationModels = {};
 
   late TabController _tabController;
 
@@ -263,6 +264,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
       if (userBroker.isEmpty) return;
 
       final repairs = <Map<String, dynamic>>[];
+      final verificationModels = <String>{};
       final byAdvisor = <String, List<ModelPortfolio>>{};
       for (final portfolio in subscribed) {
         if (portfolio.advisor.isNotEmpty) {
@@ -277,6 +279,18 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
           advisor: entry.key,
           userBroker: userBroker,
         );
+        if (resp.statusCode == 409) {
+          final blocked = jsonDecode(resp.body);
+          if (blocked is Map && blocked['code'] == 'BOOK_VERIFICATION_REQUIRED') {
+            final rows = blocked['bookVerification'];
+            if (rows is List) {
+              verificationModels.addAll(rows.whereType<Map>().map(
+                (row) => (row['model_name'] ?? '').toString().trim().toLowerCase(),
+              ).where((name) => name.isNotEmpty));
+            }
+          }
+          continue;
+        }
         if (resp.statusCode != 200) continue;
         final data = jsonDecode(resp.body);
         final items = data is Map && data['models'] is List ? data['models'] : const [];
@@ -287,7 +301,10 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             .map((item) => Map<String, dynamic>.from(item)));
       }
 
-      if (mounted) setState(() => _repairTrades = repairs);
+      if (mounted) setState(() {
+        _repairTrades = repairs;
+        _bookVerificationModels = verificationModels;
+      });
     } catch (e) {
       debugPrint('[ModelPortfolio] _fetchRepairTrades error: $e');
     }
@@ -1564,6 +1581,19 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                                         ),
                                         child: Text("Repair",
                                           style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.red.shade700)),
+                                      ),
+                                    if (_bookVerificationModels.contains(
+                                      portfolio.modelName.trim().toLowerCase(),
+                                    ))
+                                      Container(
+                                        margin: const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.amber.shade100,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text("Verify",
+                                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
                                       ),
                                   ],
                                 ),

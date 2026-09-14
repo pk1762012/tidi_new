@@ -81,6 +81,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   // Repair trades (matching web master RebalanceCard.js repair flow)
   List<Map<String, dynamic>> _repairTrades = [];
+  String? _bookVerificationMessage;
 
   static const Map<String, String> _indexSymbols = {
     'Nifty 50': '^NSEI',
@@ -333,6 +334,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         advisor: portfolio.advisor,
         userBroker: userBroker,
       );
+      if (resp.statusCode == 409 && mounted) {
+        final data = jsonDecode(resp.body);
+        if (data is Map && data['code'] == 'BOOK_VERIFICATION_REQUIRED') {
+          setState(() {
+            _repairTrades = [];
+            _bookVerificationMessage = (data['message'] ??
+                    'Portfolio ownership needs verification before trading.')
+                .toString();
+          });
+          return;
+        }
+      }
       if (resp.statusCode == 200 && mounted) {
         final data = jsonDecode(resp.body);
         final List<dynamic> items = data is List
@@ -352,7 +365,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             })
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        if (mounted) setState(() {});
+        if (mounted) setState(() => _bookVerificationMessage = null);
       }
     } catch (e) {
       debugPrint('[DetailPage] _fetchRepairTrades error: $e');
@@ -1011,6 +1024,29 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               ),
             ],
           ),
+          if (_bookVerificationMessage != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                border: Border.all(color: Colors.amber.shade700),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.verified_user_outlined, color: Colors.amber.shade900),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(
+                    _bookVerificationMessage!,
+                    style: TextStyle(color: Colors.amber.shade900, height: 1.35),
+                  )),
+                ],
+              ),
+            ),
+          ],
           // Repair button (matching web master's repair flow for CA-pending failed trades)
           if (_repairTrades.isNotEmpty) ...[
             const SizedBox(height: 10),
