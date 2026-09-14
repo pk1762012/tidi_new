@@ -25,6 +25,11 @@ class PortfolioRebalanceStatus {
   final String? executionBroker;
   final String advisor;
   final RebalanceCardState cardState;
+  final String? deploymentStatus;
+  final String? repairStatus;
+  final bool reconciliationPending;
+  final bool requiresFreshRebalance;
+  final String? message;
 
   PortfolioRebalanceStatus({
     required this.modelName,
@@ -35,6 +40,11 @@ class PortfolioRebalanceStatus {
     this.executionBroker,
     required this.advisor,
     required this.cardState,
+    this.deploymentStatus,
+    this.repairStatus,
+    this.reconciliationPending = false,
+    this.requiresFreshRebalance = false,
+    this.message,
   });
 
   /// Determine card state from raw execution status string.
@@ -53,6 +63,29 @@ class PortfolioRebalanceStatus {
         return RebalanceCardState.pending;
       default:
         return RebalanceCardState.pending;
+    }
+  }
+
+  static RebalanceCardState cardStateFromDeploymentStatus(
+    String? deploymentStatus,
+    String executionStatus,
+  ) {
+    switch ((deploymentStatus ?? '').trim().toLowerCase()) {
+      case 'complete':
+        return RebalanceCardState.executed;
+      case 'repair_required':
+      case 'allocation_review_ready':
+        return RebalanceCardState.partiallyExecuted;
+      case 'verification_pending':
+      case 'reconciling':
+        return RebalanceCardState.pendingVerification;
+      case 'fresh_rebalance_required':
+      case 'action_required':
+        return RebalanceCardState.failed;
+      case 'not_started':
+        return RebalanceCardState.pending;
+      default:
+        return cardStateFromStatus(executionStatus);
     }
   }
 
@@ -122,16 +155,52 @@ class RebalanceStatusService {
     return [];
   }
 
-  /// 3-tier execution matching — mirrors prod StockRecommendation.js (lines 3051-3065):
-  ///   1. Match by (user_email, user_broker) for the connected broker
-  ///   2. Fallback to DummyBroker record (markAsExecuted always writes DummyBroker)
-  ///   3. If no broker at all, use first matching email record
-  ///
-  /// Special case: if the current broker's entry is `toExecute` but DummyBroker
-  /// shows `executed`, return the DummyBroker entry. This handles the scenario
-  /// where a user executed via DummyBroker first, then connected a real broker
-  /// (which creates a fresh `toExecute` entry). The portfolio is already
-  /// aligned from the DummyBroker execution — the new broker entry is stale.
+  static Future<Map<String, Map<String, dynamic>>> _fetchCanonicalDeployments(
+    String email,
+    String broker,
+    List<dynamic> subscriptions,
+  ) async {
+    if (broker.isEmpty || broker.toLowerCase() == 'dummybroker') return {};
+    final grouped = <String, Set<String>>{};
+    for (final raw in subscriptions.whereType<Map>()) {
+      final model = raw['model'] is Map ? raw['model'] as Map : raw;
+      final advisor = (model['advisor'] ?? raw['advisor'] ?? '').toString();
+      final name = (raw['model_name'] ?? raw['modelName'] ??
+              model['model_name'] ?? model['modelName'] ?? '')
+          .toString();
+      if (advisor.isNotEmpty && name.isNotEmpty) {
+        grouped.putIfAbsent(advisor, () => <String>{}).add(name);
+      }
+    }
+    final canonical = <String, Map<String, dynamic>>{};
+    await Future.wait(grouped.entries.map((entry) async {
+      try {
+        final response = await AqApiService.instance.getRepairTrades(
+          email: email,
+          modelNames: entry.value.toList(),
+          advisor: entry.key,
+          userBroker: broker,
+        );
+        if (response.statusCode != 200) return;
+        final body = json.decode(response.body);
+        final rows = body is Map && body['models'] is List
+            ? body['models'] as List
+            : const [];
+        for (final row in rows.whereType<Map>()) {
+          final item = Map<String, dynamic>.from(row);
+          item['_advisor'] = entry.key;
+          final name = (item['modelName'] ?? '').toString().trim().toLowerCase();
+          if (name.isNotEmpty) canonical[name] = item;
+        }
+      } catch (error) {
+        debugPrint('[RebalanceStatusService] canonical deployment unavailable for ${entry.key}: $error');
+      }
+    }));
+    return canonical;
+  }
+
+  /// Exact account-scoped execution matching. A DummyBroker projection must
+  /// never hide a real broker's toExecute/Repair state.
   static Map<String, dynamic>? _matchExecution(
     dynamic rawExec,
     String email,
@@ -142,7 +211,6 @@ class RebalanceStatusService {
 
       // Tier 1: exact broker match
       Map<String, dynamic>? brokerMatch;
-      Map<String, dynamic>? dummyMatch;
       Map<String, dynamic>? anyEmailMatch;
 
       for (final item in rawExec) {
@@ -156,31 +224,10 @@ class RebalanceStatusService {
         if (execBroker == connectedBroker.toLowerCase()) {
           brokerMatch ??= Map<String, dynamic>.from(item);
         }
-        // Tier 2: DummyBroker fallback
-        if (execBroker == 'dummybroker') {
-          dummyMatch ??= Map<String, dynamic>.from(item);
-        }
-        // Tier 3: any email match
         anyEmailMatch ??= Map<String, dynamic>.from(item);
       }
 
-      // If current broker has an entry, check if DummyBroker is already executed.
-      // When DummyBroker is executed but the current broker is still toExecute,
-      // the portfolio is already aligned — use the DummyBroker status.
-      if (brokerMatch != null) {
-        final brokerStatus = (brokerMatch['executionStatus'] ?? brokerMatch['status'] ?? '').toString().toLowerCase();
-        if (brokerStatus == 'toexecute' || brokerStatus.isEmpty) {
-          final dummyStatus = (dummyMatch?['executionStatus'] ?? dummyMatch?['status'] ?? '').toString().toLowerCase();
-          if (dummyStatus == 'executed' && dummyMatch != null) {
-            return dummyMatch;
-          }
-        }
-        return brokerMatch;
-      }
-
-      // Tier 2
-      if (dummyMatch != null) return dummyMatch;
-      // Tier 3: only when no broker specified
+      if (brokerMatch != null) return brokerMatch;
       if (connectedBroker.toLowerCase() == 'dummybroker' && anyEmailMatch != null) {
         return anyEmailMatch;
       }
@@ -190,8 +237,7 @@ class RebalanceStatusService {
     } else if (rawExec is Map) {
       final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
       if (execBroker.isEmpty ||
-          execBroker == connectedBroker.toLowerCase() ||
-          execBroker == 'dummybroker') {
+          execBroker == connectedBroker.toLowerCase()) {
         return Map<String, dynamic>.from(rawExec);
       }
       return {'executionStatus': 'toExecute'};
@@ -212,55 +258,21 @@ class RebalanceStatusService {
     connectedBroker ??= 'DummyBroker';
 
     try {
-      final subscriptions = await _fetchSubscriptions(email);
-      if (subscriptions.isEmpty) return [];
-
-      final pending = <PendingRebalance>[];
-
-      for (final sub in subscriptions) {
-        if (sub is! Map) continue;
-
-        final modelName = sub['model_name']?.toString() ?? sub['modelName']?.toString() ?? '';
-        final model = sub['model'] as Map<String, dynamic>?;
-        if (model == null) continue;
-
-        final rebalanceHistory = model['rebalanceHistory'] as List<dynamic>? ?? [];
-
-        // Find the latest rebalance with execution status
-        for (final rebalance in rebalanceHistory.reversed) {
-          final rawExec = rebalance['execution'] ??
-              rebalance['subscriberExecutions'] ??
-              rebalance;
-
-          // 3-tier execution matching (prod StockRecommendation.js pattern)
-          final execData = _matchExecution(rawExec, email, connectedBroker);
-          if (execData == null) continue;
-
-          final status = (execData['executionStatus'] ??
-                  execData['status'] ??
-                  execData['userExecution']?['status'] ??
-                  '')
-              .toString()
-              .toLowerCase();
-
-          // Check for pending/toExecute/partial statuses
-          if (status == 'toexecute' ||
-              status == 'pending' ||
-              status == 'partial' ||
-              status == '') {
-            pending.add(PendingRebalance(
-              modelName: modelName,
-              modelId: sub['_id']?.toString() ?? sub['id']?.toString() ?? sub['model_id']?.toString() ?? '',
-              rebalanceDate: (rebalance['rebalanceDate'] ?? rebalance['date'])?.toString(),
-              executionStatus: status,
-              broker: (execData['user_broker'] ?? execData['broker'] ?? connectedBroker ?? 'DummyBroker').toString(),
-              advisor: (model['advisor'] ?? sub['advisor'] ?? '').toString(),
-            ));
-            break;
-          }
-        }
-      }
-
+      final statuses = await fetchAllRebalanceStatuses(
+        email,
+        connectedBroker: connectedBroker,
+      );
+      final pending = statuses.values
+          .where((status) => status.cardState != RebalanceCardState.executed)
+          .map((status) => PendingRebalance(
+                modelName: status.modelName,
+                modelId: status.modelId,
+                rebalanceDate: status.rebalanceDate,
+                executionStatus: status.executionStatus,
+                broker: status.broker,
+                advisor: status.advisor,
+              ))
+          .toList();
       debugPrint('[RebalanceStatusService] pending rebalances: ${pending.length}');
       return pending;
     } catch (e) {
@@ -287,6 +299,11 @@ class RebalanceStatusService {
     try {
       final subscriptions = await _fetchSubscriptions(email);
       if (subscriptions.isEmpty) return {};
+      final canonicalDeployments = await _fetchCanonicalDeployments(
+        email,
+        connectedBroker,
+        subscriptions,
+      );
 
       final statuses = <String, PortfolioRebalanceStatus>{};
 
@@ -315,7 +332,7 @@ class RebalanceStatusService {
               rebalance['subscriberExecutions'] ??
               rebalance;
 
-          // 3-tier execution matching (prod StockRecommendation.js pattern)
+          // Exact account projection; canonical deployment state is overlaid below.
           final execData = _matchExecution(rawExec, email, connectedBroker);
           if (execData == null) continue;
 
@@ -346,6 +363,39 @@ class RebalanceStatusService {
           );
           break; // only latest rebalance
         }
+      }
+
+      // The versioned execution row is a projection; get-repair's canonical
+      // deployment decision owns completion/Repair/verification presentation.
+      for (final entry in canonicalDeployments.entries) {
+        final existingKey = statuses.keys.cast<String?>().firstWhere(
+              (key) => key?.trim().toLowerCase() == entry.key,
+              orElse: () => null,
+            );
+        final current = existingKey == null ? null : statuses[existingKey];
+        final item = entry.value;
+        final modelName = item['modelName']?.toString() ?? current?.modelName ?? entry.key;
+        final executionStatus = item['executionStatus']?.toString() ??
+            current?.executionStatus ?? 'toExecute';
+        final deploymentStatus = item['deploymentStatus']?.toString();
+        statuses[existingKey ?? modelName] = PortfolioRebalanceStatus(
+          modelName: modelName,
+          modelId: item['modelId']?.toString() ?? current?.modelId ?? '',
+          rebalanceDate: current?.rebalanceDate,
+          executionStatus: executionStatus,
+          broker: item['userBroker']?.toString() ?? current?.broker ?? connectedBroker,
+          executionBroker: item['userBroker']?.toString() ?? current?.executionBroker,
+          advisor: current?.advisor ?? item['_advisor']?.toString() ?? '',
+          cardState: PortfolioRebalanceStatus.cardStateFromDeploymentStatus(
+            deploymentStatus,
+            executionStatus,
+          ),
+          deploymentStatus: deploymentStatus,
+          repairStatus: item['repairStatus']?.toString(),
+          reconciliationPending: item['reconciliationPending'] == true,
+          requiresFreshRebalance: item['requiresFreshRebalance'] == true,
+          message: item['message']?.toString(),
+        );
       }
 
       debugPrint('[RebalanceStatusService] fetchAll statuses: ${statuses.length}');

@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-08-12
+> **Last updated**: 2026-09-14
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -9,6 +9,7 @@
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-09-14 | **Model Portfolio Release A** — Tidi now consumes canonical calculate/deployment decisions, removes client-side quantity and DummyBroker completion authority, always routes Zerodha MP execution through the pinned SDK, and requires one customer gesture plus one atomic server grant per immutable Publisher batch. Legacy Zerodha placement fails closed. | model portfolio review/status/card services, aq_mobile_sdk pin, CI workflows |
 | 2026-08-12 | **Flutter broker SDK parity port** — added a Firebase-authenticated, user-bound AQ SDK scope above the Navigator; SDK-native connect/reconnect UI with broker help, redirect URL, credential prefill, and dedicated-IP attribution; and a guarded Zerodha Kite Publisher execution lane that consumes the already-frozen rebalance plan. Test builds enable the guarded lane; production execution remains behind USE_SDK_EXECUTE_ADVICE=false pending TestFlight validation. | pubspec, main, AqSdkService, broker pages/widgets, rebalance/status pages |
 | 2026-04-07 | Fix: `_validate_and_fix_subscription_expiry()` in `client_adder.py` now uses existing DB expiry as extension base instead of always recalculating from `start_date + duration`. Prevents repurchase-extended expiry from being silently shortened. | `ccxt-india/client_adder/client_adder.py` |
 | 2026-04-12 | **App renamed** from `tidistockmobileapp` to `Tidi Wealth` (Android `android:label`, iOS `CFBundleDisplayName` + `CFBundleName`) | `android/app/src/main/AndroidManifest.xml`, `ios/Runner/Info.plist` |
@@ -744,8 +745,8 @@ ccxt-india (Socket.IO client)
 | **Preference selection** | Bottom sheet (full vs 2% threshold) | Inline in UpdateRebalanceModal |
 | **Current holdings** | Dedicated page (Step 2) | Section within modal |
 | **Rebalance review** | Dedicated page (Step 3) | Section within modal |
-| **Order execution** | API call; guarded SDK Publisher for Zerodha when enabled | API call OR Publisher SDK popup |
-| **Status tracking** | Card label update (poll-based) | MPStatusModal (poll-based) |
+| **Order execution** | API call; always-guarded SDK Publisher for Zerodha | API call OR Publisher SDK popup |
+| **Status tracking** | Canonical deployment/Repair decision with poll refresh | Canonical deployment/Repair decision with poll refresh |
 | **Broker selection** | Full-screen BrokerSelectionPage | AllBrokerList modal |
 | **Investment modify** | InvestmentModal (bottom sheet) | ModifyInvestmentModal (dialog) |
 
@@ -772,10 +773,12 @@ Dashboard → Model PF Card → "Rebalance"
 ```
 
 **Key logic differences**:
-1. Flutter now supports the guarded **Zerodha Kite Publisher** workflow through aq_mobile_sdk. It preserves the calculate-returned uniqueId/planId, submits SELL baskets first, waits for exact tagged sell fills, refreshes live buying power, and then opens BUY baskets. A verified settlement shortfall is explained and may be knowingly continued so rejected quantities can be repaired later. Fyers remains on the existing native/API lane.
+1. Flutter uses the guarded **Zerodha Kite Publisher** workflow through aq_mobile_sdk. It preserves the calculate-returned uniqueId/planId/version/hash, prepares without dispatch authority, requires a fresh customer tap and atomic exact-leg grant for every SELL/BUY batch, waits for exact tagged sell fills, refreshes live buying power, and then offers the BUY batch. A verified settlement shortfall is explained and may be knowingly continued so rejected quantities can be repaired later. Fyers remains on the existing native/API lane.
 2. Web has **EDIS/DDPI authorization** for SELL orders (required by SEBI for delivery sells). Mobile ALSO implements this — `DdpiAuthPage.dart` handles Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual-instructions fallback for other brokers, invoked from `RebalanceReviewPage._executeRebalance()` when the broker requires sell authorization. (Corrected 2026-07-24 — this line previously claimed mobile skipped EDIS/DDPI entirely.)
 3. Web supports **multi-broker simultaneous view** (aggregated holdings across brokers). Mobile shows one broker at a time.
-4. Core rebalance calculation logic is identical — same ccxt-india `/rebalance/calculate` endpoint, same `finalQty = min(model, broker)` capping.
+4. Core rebalance calculation and quantities are server-authoritative through
+   ccxt-india `/rebalance/calculate`; mobile does not recalculate or remove
+   canonical SELL legs using cached device holdings.
 
 ---
 

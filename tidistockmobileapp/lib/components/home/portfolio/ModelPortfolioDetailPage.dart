@@ -343,7 +343,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         _repairTrades = items
             .where((t) {
               final mId = t['modelId']?.toString();
-              return (mId == portfolio.id || mId == portfolio.strategyId) &&
+              final modelName =
+                  (t['modelName'] ?? '').toString().trim().toLowerCase();
+              return (mId == portfolio.id ||
+                      mId == portfolio.strategyId ||
+                      modelName == portfolio.modelName.trim().toLowerCase()) &&
                   t['failedTrades'] is List && (t['failedTrades'] as List).isNotEmpty;
             })
             .map((e) => Map<String, dynamic>.from(e))
@@ -1190,7 +1194,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         subtitleColor = Colors.orange.shade600;
         icon = Icons.warning_rounded;
         title = "Partially Executed";
-        subtitle = "Some orders failed. Tap to retry.";
+        subtitle = _rebalanceStatus!.message ??
+            "Broker-verified remaining orders are ready for Repair.";
         break;
       case RebalanceCardState.pendingVerification:
         bgColor = Colors.amber.shade50;
@@ -1199,7 +1204,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         subtitleColor = Colors.amber.shade700;
         icon = Icons.hourglass_top;
         title = "Verifying Order Status...";
-        subtitle = "Orders are being processed.";
+        subtitle = _rebalanceStatus!.message ??
+            "Broker confirmation is still being checked. Do not resubmit.";
         break;
       case RebalanceCardState.failed:
         bgColor = Colors.red.shade50;
@@ -1208,7 +1214,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         subtitleColor = Colors.red.shade600;
         icon = Icons.error_outline;
         title = "Action Required";
-        subtitle = "Execution failed. Tap to review.";
+        subtitle = _rebalanceStatus!.requiresFreshRebalance
+            ? "Holdings changed. Review a fresh broker-verified rebalance."
+            : (_rebalanceStatus!.message ?? "Execution needs review.");
         break;
     }
 

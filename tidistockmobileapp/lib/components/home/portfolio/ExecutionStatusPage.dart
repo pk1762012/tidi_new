@@ -342,13 +342,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       });
       return;
     } on ZerodhaBasketRequiredException catch (e) {
-      _zerodhaStockDetails = e.stockDetails;
-      _zerodhaApiKey = e.apiKey;
-      _zerodhaBatches = e.batches;
-      _zerodhaStockDetailsBatches = e.stockDetailsBatches;
-      _currentBatchIndex = 0;
-      debugPrint('[ExecutionStatus:Zerodha] ${e.batches.length} batches of basket items');
-      _setupZerodhaWebView(e.apiKey, e.batches.first);
+      debugPrint('[ExecutionStatus:Zerodha] blocked legacy Publisher handoff (${e.batches.length} batches)');
+      if (!mounted) return;
+      setState(() {
+        _state = 'error';
+        hasError = true;
+        isBrokerError = false;
+        _recomputeRequired = true;
+        errorMessage =
+            'This Zerodha rebalance needs a fresh protected review. Return to the portfolio and calculate again; no Kite basket was opened.';
+      });
       return;
     } on FyersBasketRequiredException catch (e) {
       // Fyers WebView basket flow — matching web's Fyers Publisher SDK
@@ -1314,12 +1317,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         errorMessage = e.message;
       });
     } on ZerodhaBasketRequiredException catch (e) {
-      _zerodhaStockDetails = e.stockDetails;
-      _zerodhaApiKey = e.apiKey;
-      _zerodhaBatches = e.batches;
-      _zerodhaStockDetailsBatches = e.stockDetailsBatches;
-      _currentBatchIndex = 0;
-      _setupZerodhaWebView(e.apiKey, e.batches.first);
+      debugPrint('[ExecutionStatus:Zerodha] blocked legacy retry (${e.batches.length} batches)');
+      if (!mounted) return;
+      setState(() {
+        _state = 'error';
+        hasError = true;
+        _recomputeRequired = true;
+        errorMessage =
+            'Repair must use a fresh broker-verified plan. Return to the portfolio and choose Repair again; no Kite basket was opened.';
+      });
     } catch (e) {
       setState(() {
         _state = 'error';

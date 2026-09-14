@@ -297,9 +297,13 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
   bool _hasRepairTrades(ModelPortfolio portfolio) {
     return _repairTrades.any((trade) {
       final modelId = trade['modelId']?.toString();
-      return modelId == portfolio.id ||
+      final modelName = (trade['modelName'] ?? '').toString().trim().toLowerCase();
+      final sameModel = modelId == portfolio.id ||
           modelId == portfolio.strategyId ||
-          (trade['failedTrades'] is List && (trade['failedTrades'] as List).isNotEmpty);
+          modelName == portfolio.modelName.trim().toLowerCase();
+      return sameModel &&
+          trade['failedTrades'] is List &&
+          (trade['failedTrades'] as List).isNotEmpty;
     });
   }
 

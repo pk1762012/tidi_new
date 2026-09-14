@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-08-12
+> **Last updated**: 2026-09-14
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-14 | **Release A safety parity** — Zerodha always uses the guarded SDK lane; every SELL/BUY batch needs a fresh customer tap and exact server dispatch grant. Canonical calculate legs are never replaced by client calculation or filtered by cached holdings. Cards consume the canonical deployment/Repair decision, DummyBroker cannot mask a real account, and legacy Zerodha handoffs fail closed into a fresh review. | RebalanceReviewPage, ExecutionStatusPage, RebalanceStatusService, model portfolio cards, aq_mobile_sdk |
 | 2026-08-12 | **Guarded Flutter Zerodha Publisher execution** — current calculated legs and frozen identity flow into AqSdkClient.executeAdvice; the SDK records an exact-tag intent, runs sells first, confirms fills, refreshes buying power, presents the settlement-risk decision, submits buys, and finalizes server reconciliation. SDK results cannot use legacy direct Retry/Confirm buttons; remaining quantities go through Repair. Production remains flag-off pending TestFlight validation. | RebalanceReviewPage, ExecutionStatusPage, main, AqSdkService, aq_mobile_sdk |
 | 2026-04-13 | **Modify Investment now unblocks the next rebalance** — `InvestmentModal._confirmModifyAllocation` used to only call `insertUserDoc` (appending the new amount to `subscription_amount_raw`) and explicitly skipped resetting `subscriberExecution.status`, matching web `ModifyInvestmentModal.js` on the assumption that the subsequent `/rebalance/calculate` call would reset the status server-side. That assumption holds on web (web's rebalance card unconditionally re-calculates on open) but not on mobile — `RebalanceReviewPage._initRebalance` fetches status BEFORE calling calculate and bails out early when `_alreadyExecuted == true`, so calculate never runs and modify-investment silently became a no-op (Bugs-Prod #15). Fix: explicitly call `resetExecutionToExecute` right after `insertUserDoc` (per-broker, matching our per-broker execution isolation). Also invalidate `aq/subscription-raw` and `aq/rebalance-status` caches so downstream screens read the fresh values | `InvestmentModal.dart:682-740` |
 | 2026-03-27 | Per-broker execution isolation — each broker has independent status in subscriberExecutions | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart` |
@@ -77,7 +78,7 @@ Step 3: Final Rebalance (RebalanceReviewPage)
     │  Shows buy/sell orders with prices
     │  DummyBroker → editable quantities, manual confirmation
     │  Non-Zerodha → existing process-trade flow
-    │  Zerodha + SDK flag → guarded Publisher using this frozen calculation
+    │  Zerodha → guarded Publisher using this frozen calculation
 ```
 
 ---
@@ -333,11 +334,12 @@ pre-flight checks. It does not call /rebalance/calculate again.
       → capture uniqueId / plan_id / plan_version and exact integer legs
       → holdings validation + EDIS/DDPI
       → executeAdvice(kind=mpRebalance)
-      → record protected Publisher intent
-      → open SELL baskets
+      → prepare protected Publisher intent (no dispatch authority)
+      → fresh customer tap + exact atomic grant for each SELL batch
+      → open granted SELL basket
       → poll exact Zerodha tags until every sell quantity is filled
       → fetch live Zerodha buying power
-         → ready: open BUY baskets
+         → ready: fresh customer tap + grant, then open BUY basket
          → short: explain settlement risk; Stop/Retry/Continue
          → unverified: stop before opening buys
       → finalize exact-tag reconciliation
@@ -352,10 +354,10 @@ that T+1 proceeds are guaranteed immediately.
 Rollout controls:
 
 - USE_SDK_BROKER_FLOW=true routes connect/reconnect through SDK widgets.
-- USE_SDK_EXECUTE_ADVICE=true affects only Zerodha model-portfolio execution.
-- Test configuration enables both.
-- Production execution remains disabled until TestFlight validates login, sells-first,
-  exact-tag polling, funds refresh, informed continuation, cancellation, and Repair.
+- Zerodha model-portfolio execution is no longer flag-selectable: Release A
+  always uses the SDK and fails closed if its protected identity is missing.
+- Store rollout remains staged; backend activation support is deployed before
+  the mobile build, and no minimum-version hard block is raised during soak.
 
 ## 11. File Reference
 

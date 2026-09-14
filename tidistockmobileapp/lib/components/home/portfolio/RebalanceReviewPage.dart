@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
     show AqSdkScope, OrchestrationError, SdkRequestError;
 import 'package:intl/intl.dart';
@@ -18,13 +17,6 @@ import 'BrokerSelectionPage.dart';
 import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
 import 'InvestmentModal.dart';
-
-bool get _useSdkExecuteAdvice {
-  final value = (dotenv.env['USE_SDK_EXECUTE_ADVICE'] ?? '')
-      .trim()
-      .toLowerCase();
-  return value == 'true' || value == '1' || value == 'yes';
-}
 
 class RebalanceReviewPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -111,6 +103,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // minting), or when the calculate response simply didn't mint one.
   String? _calculatedPlanId;
   Object? _calculatedPlanVersion;
+  String? _calculatedPlanHash;
 
   // Backend-authoritative decision contract. When present, no client-side
   // funding/error derivation or fallback calculation is allowed.
@@ -268,13 +261,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // otherwise show the preference modal (matching prod RebalanceCard.js step order).
     if (widget.rebalanceFlag != null) {
       _rebalanceFlag = widget.rebalanceFlag!;
-    } else if (mounted && !_alreadyExecuted) {
+    } else if (mounted && !_alreadyExecuted && !_partiallyExecuted) {
       await _showRebalancePreferenceModal();
     }
 
     // If already executed with the SAME broker context, skip calculate.
     if (_alreadyExecuted) {
       setState(() => loading = false);
+      return;
+    }
+    if (_partiallyExecuted) {
+      setState(() {
+        _serverErrorMessage =
+            'Broker-verified orders still need Repair. Return to the portfolio and choose Repair; a fresh rebalance was not calculated.';
+        loading = false;
+      });
       return;
     }
 
@@ -477,10 +478,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       // Check for upcoming corporate actions (matching alphab2b)
       await _checkUpcomingCorporateActions(serverActions);
 
-      // Filter sell actions for stocks user doesn't hold (matching prod flow
-      // where handleCheckStatus validates holdings before rebalance/calculate)
-      _filterSellsAgainstHoldings(serverActions);
-
       setState(() {
         actions = serverActions;
         loading = false;
@@ -501,15 +498,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       return;
     }
 
-    // ── CLIENT-SIDE FALLBACK ──
-    debugPrint('[RebalanceReview] Server-side calculation unavailable, using client-side fallback');
-    final computed = _computeClientSideActions(history);
-
-    // Filter sell actions for stocks user doesn't hold
-    _filterSellsAgainstHoldings(computed);
-
+    // Canonical calculation is mandatory. Client-side holdings can be stale
+    // and must never manufacture quantities or hide a server-authorized SELL.
+    debugPrint('[RebalanceReview] Canonical server calculation unavailable; execution is blocked');
     setState(() {
-      actions = computed;
+      _serverErrorMessage ??=
+          'We could not verify this rebalance with your broker. Reconnect or refresh, then calculate again.';
+      actions = [];
       loading = false;
     });
   }
@@ -666,32 +661,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           debugPrint('[RebalanceReview] delayed refresh ($delay ms) error: $e');
         });
       });
-    }
-  }
-
-  /// Uses heldSymbols from Step 2 (CurrentHoldingsPreviewPage) which already
-  /// did the prod handleCheckStatus min(modelQty, brokerQty) cross-reference.
-  /// If heldSymbols is empty → user has no holdings → remove all SELL actions.
-  void _filterSellsAgainstHoldings(List<_RebalanceAction> actionList) {
-    if (widget.heldSymbols == null) return; // no Step 2 data, skip filter
-
-    final held = widget.heldSymbols!;
-    final removedSymbols = <String>[];
-
-    actionList.removeWhere((action) {
-      if (action.type != _ActionType.sell) return false;
-      final sym = action.symbol.toUpperCase();
-      if (!held.contains(sym)) {
-        removedSymbols.add(action.symbol);
-        return true;
-      }
-      return false;
-    });
-
-    if (removedSymbols.isNotEmpty) {
-      debugPrint(
-          '[RebalanceReview] Filtered ${removedSymbols.length} sell action(s) — '
-          'not in Step 2 holdings: ${removedSymbols.join(', ')}');
     }
   }
 
@@ -947,6 +916,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     _noActionRequired = _contractActionCode == 'NONE';
     _calculatedPlanId = plan['id']?.toString();
     _calculatedPlanVersion = plan['version'];
+    _calculatedPlanHash = plan['hash']?.toString() ??
+        data['plan_hash']?.toString();
     if (_contractBlocking) {
       _serverErrorMessage = presentation['message']?.toString().isNotEmpty == true
           ? presentation['message'].toString()
@@ -1016,6 +987,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Client-side fallback when server calculation is unavailable.
   /// Unlike the old logic, this does NOT produce HOLD actions (matching rgx_app).
   /// For new subscribers (never executed), all stocks are BUY.
+  // Retained only to decode historical local data; Release A never calls it
+  // for an executable plan.
+  // ignore: unused_element
   List<_RebalanceAction> _computeClientSideActions(List<RebalanceHistoryEntry> history) {
     final latest = history.last;
     final previous = history.length > 1 ? history[history.length - 2] : null;
@@ -1535,8 +1509,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // orchestrator. The frozen backend calculation remains authoritative;
     // the SDK receives these exact legs and identities and does not
     // calculate quantities again.
-    if (_useSdkExecuteAdvice &&
-        connectedBroker.broker.toLowerCase() == 'zerodha') {
+    if (connectedBroker.broker.toLowerCase() == 'zerodha') {
       await _executeSdkZerodhaRebalance(
         connectedBroker: connectedBroker,
         modelId: modelId,
@@ -1616,6 +1589,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         'uniqueId': uniqueId,
         'advisor': widget.portfolio.advisor,
         if (_calculatedPlanId?.isNotEmpty == true) 'planId': _calculatedPlanId,
+        if (_calculatedPlanVersion != null)
+          'planVersion': _calculatedPlanVersion,
+        if (_calculatedPlanHash?.isNotEmpty == true)
+          'planHash': _calculatedPlanHash,
         'trades': trades,
       });
 

@@ -37,7 +37,7 @@ env:
   APP_DIR: tidistockmobileapp
   # Pin the reviewed Flutter SDK revision. Do not build money-moving code from
   # a floating branch head.
-  SDK_REF: 90dd4596fd7f031e424f55203f4792a56b6cef88
+  SDK_REF: 5bbfa77e5ac1818cbbc79e1c19bbef235770903b
   # Force the standard Xcode toolchain (matches the RN workflows; avoids the
   # incomplete-toolchain Swift back-compat lib resolution failures under Xcode 26).
   TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
