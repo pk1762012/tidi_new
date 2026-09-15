@@ -8,11 +8,11 @@ import 'CacheService.dart';
 
 /// Color-coded card states matching the rgx_app rebalance flow.
 enum RebalanceCardState {
-  pending,              // Blue — "View and act"
-  executed,             // Grey — "No action due"
-  partiallyExecuted,    // Orange — "Retry Rebalance"
-  pendingVerification,  // Amber — "Verifying Order Status..."
-  failed,               // Red — "View/action on updates"
+  pending, // Blue — "View and act"
+  executed, // Grey — "No action due"
+  partiallyExecuted, // Orange — "Retry Rebalance"
+  pendingVerification, // Amber — "Verifying Order Status..."
+  failed, // Red — "View/action on updates"
 }
 
 /// Full rebalance status for a subscribed portfolio.
@@ -88,7 +88,6 @@ class PortfolioRebalanceStatus {
         return cardStateFromStatus(executionStatus);
     }
   }
-
 }
 
 /// Represents a pending rebalance that needs user attention.
@@ -130,15 +129,22 @@ class RebalanceStatusService {
         final List<dynamic> strategies = body is List
             ? body
             : (body is Map
-                ? (body['subscriptions'] ?? body['subscribedPortfolios'] ?? body['data'] ?? [])
-                : []);
+                  ? (body['subscriptions'] ??
+                        body['subscribedPortfolios'] ??
+                        body['data'] ??
+                        [])
+                  : []);
         if (strategies.isNotEmpty) {
-          debugPrint('[RebalanceStatusService] Got ${strategies.length} subscriptions via tidi backend');
+          debugPrint(
+            '[RebalanceStatusService] Got ${strategies.length} subscriptions via tidi backend',
+          );
           return strategies;
         }
       }
     } catch (e) {
-      debugPrint('[RebalanceStatusService] tidi backend error (will fallback): $e');
+      debugPrint(
+        '[RebalanceStatusService] tidi backend error (will fallback): $e',
+      );
     }
 
     // Fallback: direct AQ API with provided email
@@ -149,7 +155,9 @@ class RebalanceStatusService {
       final List<dynamic> strategies = body is List
           ? body
           : (body['subscribedPortfolios'] ?? body['data'] ?? []);
-      debugPrint('[RebalanceStatusService] Got ${strategies.length} subscriptions via AQ fallback');
+      debugPrint(
+        '[RebalanceStatusService] Got ${strategies.length} subscriptions via AQ fallback',
+      );
       return strategies;
     }
     return [];
@@ -165,37 +173,48 @@ class RebalanceStatusService {
     for (final raw in subscriptions.whereType<Map>()) {
       final model = raw['model'] is Map ? raw['model'] as Map : raw;
       final advisor = (model['advisor'] ?? raw['advisor'] ?? '').toString();
-      final name = (raw['model_name'] ?? raw['modelName'] ??
-              model['model_name'] ?? model['modelName'] ?? '')
-          .toString();
+      final name =
+          (raw['model_name'] ??
+                  raw['modelName'] ??
+                  model['model_name'] ??
+                  model['modelName'] ??
+                  '')
+              .toString();
       if (advisor.isNotEmpty && name.isNotEmpty) {
         grouped.putIfAbsent(advisor, () => <String>{}).add(name);
       }
     }
     final canonical = <String, Map<String, dynamic>>{};
-    await Future.wait(grouped.entries.map((entry) async {
-      try {
-        final response = await AqApiService.instance.getRepairTrades(
-          email: email,
-          modelNames: entry.value.toList(),
-          advisor: entry.key,
-          userBroker: broker,
-        );
-        if (response.statusCode != 200) return;
-        final body = json.decode(response.body);
-        final rows = body is Map && body['models'] is List
-            ? body['models'] as List
-            : const [];
-        for (final row in rows.whereType<Map>()) {
-          final item = Map<String, dynamic>.from(row);
-          item['_advisor'] = entry.key;
-          final name = (item['modelName'] ?? '').toString().trim().toLowerCase();
-          if (name.isNotEmpty) canonical[name] = item;
+    await Future.wait(
+      grouped.entries.map((entry) async {
+        try {
+          final response = await AqApiService.instance.getRepairTrades(
+            email: email,
+            modelNames: entry.value.toList(),
+            advisor: entry.key,
+            userBroker: broker,
+          );
+          if (response.statusCode != 200) return;
+          final body = json.decode(response.body);
+          final rows = body is Map && body['models'] is List
+              ? body['models'] as List
+              : const [];
+          for (final row in rows.whereType<Map>()) {
+            final item = Map<String, dynamic>.from(row);
+            item['_advisor'] = entry.key;
+            final name = (item['modelName'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            if (name.isNotEmpty) canonical[name] = item;
+          }
+        } catch (error) {
+          debugPrint(
+            '[RebalanceStatusService] canonical deployment unavailable for ${entry.key}: $error',
+          );
         }
-      } catch (error) {
-        debugPrint('[RebalanceStatusService] canonical deployment unavailable for ${entry.key}: $error');
-      }
-    }));
+      }),
+    );
     return canonical;
   }
 
@@ -216,7 +235,9 @@ class RebalanceStatusService {
       for (final item in rawExec) {
         if (item is! Map) continue;
         final execEmail = (item['user_email'] ?? '').toString().toLowerCase();
-        final execBroker = (item['user_broker'] ?? item['broker'] ?? '').toString().toLowerCase();
+        final execBroker = (item['user_broker'] ?? item['broker'] ?? '')
+            .toString()
+            .toLowerCase();
 
         if (execEmail != email.toLowerCase()) continue;
 
@@ -228,16 +249,18 @@ class RebalanceStatusService {
       }
 
       if (brokerMatch != null) return brokerMatch;
-      if (connectedBroker.toLowerCase() == 'dummybroker' && anyEmailMatch != null) {
+      if (connectedBroker.toLowerCase() == 'dummybroker' &&
+          anyEmailMatch != null) {
         return anyEmailMatch;
       }
 
       // No record for this broker → fresh
       return {'executionStatus': 'toExecute'};
     } else if (rawExec is Map) {
-      final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '').toString().toLowerCase();
-      if (execBroker.isEmpty ||
-          execBroker == connectedBroker.toLowerCase()) {
+      final execBroker = (rawExec['user_broker'] ?? rawExec['broker'] ?? '')
+          .toString()
+          .toLowerCase();
+      if (execBroker.isEmpty || execBroker == connectedBroker.toLowerCase()) {
         return Map<String, dynamic>.from(rawExec);
       }
       return {'executionStatus': 'toExecute'};
@@ -264,16 +287,20 @@ class RebalanceStatusService {
       );
       final pending = statuses.values
           .where((status) => status.cardState != RebalanceCardState.executed)
-          .map((status) => PendingRebalance(
-                modelName: status.modelName,
-                modelId: status.modelId,
-                rebalanceDate: status.rebalanceDate,
-                executionStatus: status.executionStatus,
-                broker: status.broker,
-                advisor: status.advisor,
-              ))
+          .map(
+            (status) => PendingRebalance(
+              modelName: status.modelName,
+              modelId: status.modelId,
+              rebalanceDate: status.rebalanceDate,
+              executionStatus: status.executionStatus,
+              broker: status.broker,
+              advisor: status.advisor,
+            ),
+          )
           .toList();
-      debugPrint('[RebalanceStatusService] pending rebalances: ${pending.length}');
+      debugPrint(
+        '[RebalanceStatusService] pending rebalances: ${pending.length}',
+      );
       return pending;
     } catch (e) {
       debugPrint('[RebalanceStatusService] error: $e');
@@ -288,10 +315,8 @@ class RebalanceStatusService {
   /// When provided, finds the execution record matching this specific broker
   /// (prod pattern: each broker has its own entry in subscriberExecutions).
   /// If no record exists for this broker, status defaults to "toExecute".
-  static Future<Map<String, PortfolioRebalanceStatus>> fetchAllRebalanceStatuses(
-    String email, {
-    String? connectedBroker,
-  }) async {
+  static Future<Map<String, PortfolioRebalanceStatus>>
+  fetchAllRebalanceStatuses(String email, {String? connectedBroker}) async {
     if (email.isEmpty) return {};
     // No broker connected → fall back to DummyBroker
     connectedBroker ??= 'DummyBroker';
@@ -310,7 +335,8 @@ class RebalanceStatusService {
       for (final sub in subscriptions) {
         if (sub is! Map) continue;
 
-        final modelName = sub['model_name']?.toString() ?? sub['modelName']?.toString() ?? '';
+        final modelName =
+            sub['model_name']?.toString() ?? sub['modelName']?.toString() ?? '';
         // Try multiple shapes: sub['model'] (nested) or sub itself (flat)
         Map<String, dynamic>? model;
         if (sub['model'] is Map) {
@@ -321,14 +347,18 @@ class RebalanceStatusService {
         }
         if (modelName.isEmpty) continue;
 
-        final rebalanceHistory = (model['rebalanceHistory'] ?? model['rebalance_history'] ?? []) as List<dynamic>? ?? [];
+        final rebalanceHistory =
+            (model['rebalanceHistory'] ?? model['rebalance_history'] ?? [])
+                as List<dynamic>? ??
+            [];
         if (rebalanceHistory.isEmpty) continue;
 
         // Find the latest rebalance with execution status for this user
         for (final rebalance in rebalanceHistory.reversed) {
           if (rebalance is! Map) continue;
 
-          final rawExec = rebalance['execution'] ??
+          final rawExec =
+              rebalance['execution'] ??
               rebalance['subscriberExecutions'] ??
               rebalance;
 
@@ -336,20 +366,34 @@ class RebalanceStatusService {
           final execData = _matchExecution(rawExec, email, connectedBroker);
           if (execData == null) continue;
 
-          final status = (execData['executionStatus'] ??
-                  execData['status'] ??
-                  execData['userExecution']?['status'] ??
-                  '')
-              .toString()
-              .toLowerCase();
+          final status =
+              (execData['executionStatus'] ??
+                      execData['status'] ??
+                      execData['userExecution']?['status'] ??
+                      '')
+                  .toString()
+                  .toLowerCase();
 
-          final modelId = sub['_id']?.toString() ??
+          // The card is scoped to the current recommendation, not merely the
+          // long-lived portfolio/subscription document. AlphaB2B keys repair
+          // precedence against latest.model_Id for this reason.
+          final modelId =
+              (rebalance['model_Id'] ?? rebalance['model_id'])?.toString() ??
+              sub['_id']?.toString() ??
               sub['id']?.toString() ??
-              sub['model_id']?.toString() ?? '';
-          final broker = (execData['user_broker'] ?? execData['broker'] ?? connectedBroker ?? 'DummyBroker').toString();
-          final executionBroker = (execData['user_broker'] ?? execData['broker'])?.toString();
+              sub['model_id']?.toString() ??
+              '';
+          final broker =
+              (execData['user_broker'] ??
+                      execData['broker'] ??
+                      connectedBroker ??
+                      'DummyBroker')
+                  .toString();
+          final executionBroker =
+              (execData['user_broker'] ?? execData['broker'])?.toString();
           final advisor = (model['advisor'] ?? sub['advisor'] ?? '').toString();
-          final rebalanceDate = (rebalance['rebalanceDate'] ?? rebalance['date'])?.toString();
+          final rebalanceDate =
+              (rebalance['rebalanceDate'] ?? rebalance['date'])?.toString();
 
           statuses[modelName] = PortfolioRebalanceStatus(
             modelName: modelName,
@@ -369,22 +413,44 @@ class RebalanceStatusService {
       // deployment decision owns completion/Repair/verification presentation.
       for (final entry in canonicalDeployments.entries) {
         final existingKey = statuses.keys.cast<String?>().firstWhere(
-              (key) => key?.trim().toLowerCase() == entry.key,
-              orElse: () => null,
-            );
+          (key) => key?.trim().toLowerCase() == entry.key,
+          orElse: () => null,
+        );
         final current = existingKey == null ? null : statuses[existingKey];
         final item = entry.value;
-        final modelName = item['modelName']?.toString() ?? current?.modelName ?? entry.key;
-        final executionStatus = item['executionStatus']?.toString() ??
-            current?.executionStatus ?? 'toExecute';
+        final canonicalRecommendationId =
+            (item['completionRecommendationId'] ?? item['modelId'])
+                ?.toString()
+                .trim();
+        final currentRecommendationId = current?.modelId.trim();
+        final explicitlySuperseded = item['requiresFreshRebalance'] == true;
+        if (currentRecommendationId?.isNotEmpty == true &&
+            canonicalRecommendationId?.isNotEmpty == true &&
+            currentRecommendationId != canonicalRecommendationId &&
+            !explicitlySuperseded) {
+          // Do not let a residual response from an older recommendation turn
+          // a newly published rebalance back into Repair Portfolio. A genuine
+          // supersession is carried explicitly as requiresFreshRebalance.
+          continue;
+        }
+        final modelName =
+            item['modelName']?.toString() ?? current?.modelName ?? entry.key;
+        final executionStatus =
+            item['executionStatus']?.toString() ??
+            current?.executionStatus ??
+            'toExecute';
         final deploymentStatus = item['deploymentStatus']?.toString();
         statuses[existingKey ?? modelName] = PortfolioRebalanceStatus(
           modelName: modelName,
           modelId: item['modelId']?.toString() ?? current?.modelId ?? '',
           rebalanceDate: current?.rebalanceDate,
           executionStatus: executionStatus,
-          broker: item['userBroker']?.toString() ?? current?.broker ?? connectedBroker,
-          executionBroker: item['userBroker']?.toString() ?? current?.executionBroker,
+          broker:
+              item['userBroker']?.toString() ??
+              current?.broker ??
+              connectedBroker,
+          executionBroker:
+              item['userBroker']?.toString() ?? current?.executionBroker,
           advisor: current?.advisor ?? item['_advisor']?.toString() ?? '',
           cardState: PortfolioRebalanceStatus.cardStateFromDeploymentStatus(
             deploymentStatus,
@@ -398,7 +464,9 @@ class RebalanceStatusService {
         );
       }
 
-      debugPrint('[RebalanceStatusService] fetchAll statuses: ${statuses.length}');
+      debugPrint(
+        '[RebalanceStatusService] fetchAll statuses: ${statuses.length}',
+      );
       return statuses;
     } catch (e) {
       debugPrint('[RebalanceStatusService] fetchAll error: $e');

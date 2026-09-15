@@ -68,7 +68,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     if (_subscribedStrategyIds.contains(p.strategyId)) return true;
     if (_subscribedStrategyIds.contains(p.id)) return true;
     // Check by model name (normalized comparison)
-    if (_subscribedModelNames.contains(p.modelName.toLowerCase().trim())) return true;
+    if (_subscribedModelNames.contains(p.modelName.toLowerCase().trim()))
+      return true;
     // Fallback: check subscribedBy from Plans API (if it ever populates)
     if (userEmail != null && p.isSubscribedBy(userEmail!)) return true;
     return false;
@@ -87,38 +88,102 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(width: 36, height: 4, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2))),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.grey.shade300,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
           const SizedBox(height: 20),
-          const Text("Rebalance Preference", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const Text(
+            "Rebalance Preference",
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 8),
-          Text("Choose how to handle small weight changes", style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+          Text(
+            "Choose how to handle small weight changes",
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+          ),
           const SizedBox(height: 20),
-          _prefOptionTile(ctx: ctx, title: "Ignore Small Changes (2%)", subtitle: "Skip trades where weight change is less than 2%", icon: Icons.filter_alt_outlined, color: Colors.orange, value: 1),
+          _prefOptionTile(
+            ctx: ctx,
+            title: "Ignore Small Changes (2%)",
+            subtitle: "Skip trades where weight change is less than 2%",
+            icon: Icons.filter_alt_outlined,
+            color: Colors.orange,
+            value: 1,
+          ),
           const SizedBox(height: 12),
-          _prefOptionTile(ctx: ctx, title: "Full Rebalance", subtitle: "Execute all weight changes regardless of size", icon: Icons.sync, color: Colors.blue, value: 0),
+          _prefOptionTile(
+            ctx: ctx,
+            title: "Full Rebalance",
+            subtitle: "Execute all weight changes regardless of size",
+            icon: Icons.sync,
+            color: Colors.blue,
+            value: 0,
+          ),
           const SizedBox(height: 12),
         ],
       ),
     );
   }
 
-  Widget _prefOptionTile({required BuildContext ctx, required String title, required String subtitle, required IconData icon, required Color color, required int value}) {
+  Widget _prefOptionTile({
+    required BuildContext ctx,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required int value,
+  }) {
     return InkWell(
       onTap: () => Navigator.pop(ctx, value),
       borderRadius: BorderRadius.circular(14),
       child: Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: 0.2))),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withValues(alpha: 0.2)),
+        ),
         child: Row(
           children: [
-            Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color, size: 22)),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
             const SizedBox(width: 14),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
-              const SizedBox(height: 2),
-              Text(subtitle, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-            ])),
-            Icon(Icons.arrow_forward_ios, size: 16, color: color.withValues(alpha: 0.5)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.arrow_forward_ios,
+              size: 16,
+              color: color.withValues(alpha: 0.5),
+            ),
           ],
         ),
       ),
@@ -137,26 +202,22 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     // Note: tidi_Front_back API resolves email internally from user_id in JWT
     final email = await const FlutterSecureStorage().read(key: 'user_email');
     if (email == null || email.isEmpty) {
-      debugPrint('[ModelPortfolio] INFO: user_email is null - will use master email from tidi_Front_back');
+      debugPrint(
+        '[ModelPortfolio] INFO: user_email is null - will use master email from tidi_Front_back',
+      );
     } else {
       debugPrint('[ModelPortfolio] user_email=$email (for display/fallback)');
     }
     if (mounted) setState(() => userEmail = email);
     // Load local subscriptions and recently visited first for instant display
-    await Future.wait([
-      _loadLocalSubscriptions(),
-      _loadRecentlyVisited(),
-    ]);
+    await Future.wait([_loadLocalSubscriptions(), _loadRecentlyVisited()]);
     await Future.wait([
       _fetchPortfolios(),
       _fetchSubscribedStrategies(),
       _fetchRebalanceStatus(),
     ]);
     // Repair requires the subscribed model list populated by the requests above.
-    await Future.wait([
-      _fetchBrokerHoldings(),
-      _fetchRepairTrades(),
-    ]);
+    await Future.wait([_fetchBrokerHoldings(), _fetchRepairTrades()]);
   }
 
   /// Fetch portfolio holdings from subscription-raw-amount for each subscribed model.
@@ -168,7 +229,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
     try {
       // Fetch connected brokers
-      final brokerResp = await AqApiService.instance.getConnectedBrokers(userEmail!);
+      final brokerResp = await AqApiService.instance.getConnectedBrokers(
+        userEmail!,
+      );
       if (brokerResp.statusCode == 200) {
         final data = jsonDecode(brokerResp.body);
         _connectedBrokers = BrokerConnection.parseApiResponse(data);
@@ -183,7 +246,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
           final resp = await AqApiService.instance.getSubscriptionRawAmount(
             email: userEmail!,
             modelName: model.modelName,
-            userBroker: _connectedBrokers.isNotEmpty ? _connectedBrokers.first.broker : '',
+            userBroker: _connectedBrokers.isNotEmpty
+                ? _connectedBrokers.first.broker
+                : '',
           );
           if (resp.statusCode == 200) {
             final data = jsonDecode(resp.body);
@@ -194,7 +259,11 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             if (userNetPf is List && userNetPf.isNotEmpty) {
               // Take latest entry by execDate
               final sorted = List.from(userNetPf)
-                ..sort((a, b) => (a['execDate'] ?? '').toString().compareTo((b['execDate'] ?? '').toString()));
+                ..sort(
+                  (a, b) => (a['execDate'] ?? '').toString().compareTo(
+                    (b['execDate'] ?? '').toString(),
+                  ),
+                );
               final latest = sorted.last;
               orderResults = latest['order_results'];
               final broker = latest['user_broker']?.toString() ?? '';
@@ -205,7 +274,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                     'symbol': r['symbol'] ?? r['tradingsymbol'] ?? '',
                     'exchange': r['exchange'] ?? 'NSE',
                     'quantity': (r['quantity'] as num?)?.toInt() ?? 0,
-                    'avgPrice': (r['averagePrice'] ?? r['averageEntryPrice'] ?? 0).toDouble(),
+                    'avgPrice':
+                        (r['averagePrice'] ?? r['averageEntryPrice'] ?? 0)
+                            .toDouble(),
                     'ltp': 0.0,
                     'pnl': 0.0,
                     'pnlPercent': 0.0,
@@ -224,7 +295,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                     'symbol': r['symbol'] ?? r['tradingsymbol'] ?? '',
                     'exchange': r['exchange'] ?? 'NSE',
                     'quantity': (r['quantity'] as num?)?.toInt() ?? 0,
-                    'avgPrice': (r['averagePrice'] ?? r['averageEntryPrice'] ?? 0).toDouble(),
+                    'avgPrice':
+                        (r['averagePrice'] ?? r['averageEntryPrice'] ?? 0)
+                            .toDouble(),
                     'ltp': 0.0,
                     'pnl': 0.0,
                     'pnlPercent': 0.0,
@@ -236,7 +309,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             }
           }
         } catch (e) {
-          debugPrint('[ModelPortfolio] Holdings fetch error for ${model.modelName}: $e');
+          debugPrint(
+            '[ModelPortfolio] Holdings fetch error for ${model.modelName}: $e',
+          );
         }
       }
 
@@ -259,7 +334,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
       final subscribed = _subscribedPortfolios;
       if (subscribed.isEmpty) return;
 
-      final userDetails = await AqApiService.instance.getUserDetails(userEmail!);
+      final userDetails = await AqApiService.instance.getUserDetails(
+        userEmail!,
+      );
       final userBroker = (userDetails?['user_broker'] ?? '').toString();
       if (userBroker.isEmpty) return;
 
@@ -281,30 +358,47 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         );
         if (resp.statusCode == 409) {
           final blocked = jsonDecode(resp.body);
-          if (blocked is Map && blocked['code'] == 'BOOK_VERIFICATION_REQUIRED') {
+          if (blocked is Map &&
+              blocked['code'] == 'BOOK_VERIFICATION_REQUIRED') {
             final rows = blocked['bookVerification'];
             if (rows is List) {
-              verificationModels.addAll(rows.whereType<Map>().map(
-                (row) => (row['model_name'] ?? '').toString().trim().toLowerCase(),
-              ).where((name) => name.isNotEmpty));
+              verificationModels.addAll(
+                rows
+                    .whereType<Map>()
+                    .map(
+                      (row) => (row['model_name'] ?? '')
+                          .toString()
+                          .trim()
+                          .toLowerCase(),
+                    )
+                    .where((name) => name.isNotEmpty),
+              );
             }
           }
           continue;
         }
         if (resp.statusCode != 200) continue;
         final data = jsonDecode(resp.body);
-        final items = data is Map && data['models'] is List ? data['models'] : const [];
-        repairs.addAll(items
-            .whereType<Map>()
-            .where((item) => item['failedTrades'] is List &&
-                (item['failedTrades'] as List).isNotEmpty)
-            .map((item) => Map<String, dynamic>.from(item)));
+        final items = data is Map && data['models'] is List
+            ? data['models']
+            : const [];
+        repairs.addAll(
+          items
+              .whereType<Map>()
+              .where(
+                (item) =>
+                    item['failedTrades'] is List &&
+                    (item['failedTrades'] as List).isNotEmpty,
+              )
+              .map((item) => Map<String, dynamic>.from(item)),
+        );
       }
 
-      if (mounted) setState(() {
-        _repairTrades = repairs;
-        _bookVerificationModels = verificationModels;
-      });
+      if (mounted)
+        setState(() {
+          _repairTrades = repairs;
+          _bookVerificationModels = verificationModels;
+        });
     } catch (e) {
       debugPrint('[ModelPortfolio] _fetchRepairTrades error: $e');
     }
@@ -314,8 +408,12 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
   bool _hasRepairTrades(ModelPortfolio portfolio) {
     return _repairTrades.any((trade) {
       final modelId = trade['modelId']?.toString();
-      final modelName = (trade['modelName'] ?? '').toString().trim().toLowerCase();
-      final sameModel = modelId == portfolio.id ||
+      final modelName = (trade['modelName'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final sameModel =
+          modelId == portfolio.id ||
           modelId == portfolio.strategyId ||
           modelName == portfolio.modelName.trim().toLowerCase();
       return sameModel &&
@@ -331,7 +429,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     }
 
     try {
-      final connectedBroker = await RebalanceStatusService.fetchConnectedBrokerName(userEmail!);
+      final connectedBroker =
+          await RebalanceStatusService.fetchConnectedBrokerName(userEmail!);
       final statusMap = await RebalanceStatusService.fetchAllRebalanceStatuses(
         userEmail!,
         connectedBroker: connectedBroker,
@@ -341,16 +440,17 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
           _rebalanceStatusMap = statusMap;
           // Derive _pendingRebalances from statusMap for backward compat
           _pendingRebalances = statusMap.entries
-              .where((e) =>
-                  e.value.cardState != RebalanceCardState.executed)
-              .map((e) => <String, dynamic>{
-                    'modelName': e.value.modelName,
-                    'modelId': e.value.modelId,
-                    'rebalanceDate': e.value.rebalanceDate,
-                    'executionStatus': e.value.executionStatus,
-                    'broker': e.value.broker,
-                    'advisor': e.value.advisor,
-                  })
+              .where((e) => e.value.cardState != RebalanceCardState.executed)
+              .map(
+                (e) => <String, dynamic>{
+                  'modelName': e.value.modelName,
+                  'modelId': e.value.modelId,
+                  'rebalanceDate': e.value.rebalanceDate,
+                  'executionStatus': e.value.executionStatus,
+                  'broker': e.value.broker,
+                  'advisor': e.value.advisor,
+                },
+              )
               .toList();
           _loadingRebalances = false;
         });
@@ -367,14 +467,20 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     bool tidiApiSuccess = false;
     try {
       final response = await ApiService().getUserModelPortfolioSubscriptions();
-      debugPrint('[ModelPortfolio] tidi_subscriptions status=${response.statusCode}');
+      debugPrint(
+        '[ModelPortfolio] tidi_subscriptions status=${response.statusCode}',
+      );
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final body = json.decode(response.body);
         final List<dynamic> strategies = body is List
             ? body
             : (body is Map
-                ? (body['subscriptions'] ?? body['subscribedPortfolios'] ?? body['data'] ?? body['strategies'] ?? [])
-                : []);
+                  ? (body['subscriptions'] ??
+                        body['subscribedPortfolios'] ??
+                        body['data'] ??
+                        body['strategies'] ??
+                        [])
+                  : []);
         if (strategies.isNotEmpty) {
           tidiApiSuccess = true;
           final ids = <String>{};
@@ -383,9 +489,11 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             if (s is Map) {
               final id = s['_id']?.toString() ?? s['strategyId']?.toString();
               if (id != null && id.isNotEmpty) ids.add(id);
-              final modelId = s['model_id']?.toString() ?? s['modelId']?.toString();
+              final modelId =
+                  s['model_id']?.toString() ?? s['modelId']?.toString();
               if (modelId != null && modelId.isNotEmpty) ids.add(modelId);
-              final modelName = s['model_name']?.toString() ?? s['name']?.toString();
+              final modelName =
+                  s['model_name']?.toString() ?? s['name']?.toString();
               if (modelName != null && modelName.isNotEmpty) {
                 names.add(modelName.toLowerCase().trim());
               }
@@ -393,7 +501,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               ids.add(s);
             }
           }
-          debugPrint('[ModelPortfolio] tidi_subscribedStrategyIds=$ids, names=$names');
+          debugPrint(
+            '[ModelPortfolio] tidi_subscribedStrategyIds=$ids, names=$names',
+          );
           if (mounted) {
             setState(() {
               _subscribedStrategyIds = ids;
@@ -407,7 +517,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         }
       }
     } catch (e) {
-      debugPrint('[ModelPortfolio] tidi_subscriptions error (will fallback): $e');
+      debugPrint(
+        '[ModelPortfolio] tidi_subscriptions error (will fallback): $e',
+      );
     }
 
     // Fallback: Try AlphaQuark API directly if tidi_Front_back fails or returns empty
@@ -415,24 +527,33 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     if (!tidiApiSuccess && userEmail != null && userEmail!.isNotEmpty) {
       debugPrint('[ModelPortfolio] Falling back to AlphaQuark API');
       try {
-        final response = await AqApiService.instance.getSubscribedStrategies(userEmail!);
-        debugPrint('[ModelPortfolio] AlphaQuark subscribedStrategies status=${response.statusCode}');
+        final response = await AqApiService.instance.getSubscribedStrategies(
+          userEmail!,
+        );
+        debugPrint(
+          '[ModelPortfolio] AlphaQuark subscribedStrategies status=${response.statusCode}',
+        );
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final body = json.decode(response.body);
           final List<dynamic> strategies = body is List
               ? body
               : (body is Map
-                  ? (body['subscribedPortfolios'] ?? body['data'] ?? body['strategies'] ?? [])
-                  : []);
+                    ? (body['subscribedPortfolios'] ??
+                          body['data'] ??
+                          body['strategies'] ??
+                          [])
+                    : []);
           final ids = <String>{};
           final names = <String>{};
           for (final s in strategies) {
             if (s is Map) {
               final id = s['_id']?.toString() ?? s['strategyId']?.toString();
               if (id != null && id.isNotEmpty) ids.add(id);
-              final modelId = s['model_id']?.toString() ?? s['modelId']?.toString();
+              final modelId =
+                  s['model_id']?.toString() ?? s['modelId']?.toString();
               if (modelId != null && modelId.isNotEmpty) ids.add(modelId);
-              final modelName = s['model_name']?.toString() ?? s['name']?.toString();
+              final modelName =
+                  s['model_name']?.toString() ?? s['name']?.toString();
               if (modelName != null && modelName.isNotEmpty) {
                 names.add(modelName.toLowerCase().trim());
               }
@@ -440,7 +561,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               ids.add(s);
             }
           }
-          debugPrint('[ModelPortfolio] AlphaQuark subscribedStrategyIds=$ids, names=$names');
+          debugPrint(
+            '[ModelPortfolio] AlphaQuark subscribedStrategyIds=$ids, names=$names',
+          );
           if (mounted) {
             setState(() {
               _subscribedStrategyIds = ids;
@@ -462,7 +585,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
   Future<void> _loadLocalSubscriptions() async {
     try {
-      final raw = await const FlutterSecureStorage().read(key: 'local_subscribed_portfolios');
+      final raw = await const FlutterSecureStorage().read(
+        key: 'local_subscribed_portfolios',
+      );
       if (raw == null || raw.isEmpty) return;
       final List<dynamic> entries = json.decode(raw);
       if (entries.isEmpty) return;
@@ -481,13 +606,17 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         }
       }
       if (localIds.isEmpty && localNames.isEmpty) return;
-      debugPrint('[ModelPortfolio] loaded local subscriptions: ids=$localIds, names=$localNames');
+      debugPrint(
+        '[ModelPortfolio] loaded local subscriptions: ids=$localIds, names=$localNames',
+      );
       if (mounted) {
         setState(() {
           _subscribedStrategyIds = {..._subscribedStrategyIds, ...localIds};
           _subscribedModelNames = {..._subscribedModelNames, ...localNames};
         });
-        debugPrint('[ModelPortfolio] MERGED subscriptions: ids=$_subscribedStrategyIds, names=$_subscribedModelNames');
+        debugPrint(
+          '[ModelPortfolio] MERGED subscriptions: ids=$_subscribedStrategyIds, names=$_subscribedModelNames',
+        );
       }
     } catch (e) {
       debugPrint('[ModelPortfolio] _loadLocalSubscriptions error: $e');
@@ -496,7 +625,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
   Future<void> _loadRecentlyVisited() async {
     try {
-      final raw = await const FlutterSecureStorage().read(key: 'recently_visited_portfolios');
+      final raw = await const FlutterSecureStorage().read(
+        key: 'recently_visited_portfolios',
+      );
       if (raw == null || raw.isEmpty) return;
       final List<dynamic> entries = json.decode(raw);
       if (mounted) {
@@ -509,9 +640,14 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     }
   }
 
-  Future<void> _pruneLocalSubscriptions(Set<String> apiIds, Set<String> apiNames) async {
+  Future<void> _pruneLocalSubscriptions(
+    Set<String> apiIds,
+    Set<String> apiNames,
+  ) async {
     try {
-      final raw = await const FlutterSecureStorage().read(key: 'local_subscribed_portfolios');
+      final raw = await const FlutterSecureStorage().read(
+        key: 'local_subscribed_portfolios',
+      );
       if (raw == null || raw.isEmpty) return;
       final List<dynamic> entries = json.decode(raw);
       final remaining = entries.where((e) {
@@ -529,7 +665,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         value: json.encode(remaining),
       );
       if (remaining.length < entries.length) {
-        debugPrint('[ModelPortfolio] pruned ${entries.length - remaining.length} local subscriptions');
+        debugPrint(
+          '[ModelPortfolio] pruned ${entries.length - remaining.length} local subscriptions',
+        );
       }
     } catch (e) {
       debugPrint('[ModelPortfolio] _pruneLocalSubscriptions error: $e');
@@ -543,7 +681,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         onData: (data, {required fromCache}) {
           if (!mounted) return;
 
-          debugPrint('[ModelPortfolio] onData type=${data.runtimeType} fromCache=$fromCache${data is Map ? ' keys=${data.keys}' : ''}');
+          debugPrint(
+            '[ModelPortfolio] onData type=${data.runtimeType} fromCache=$fromCache${data is Map ? ' keys=${data.keys}' : ''}',
+          );
 
           List<dynamic> list;
           String extractionPath;
@@ -571,11 +711,15 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
           list = list.where((e) => e is Map && e['draft'] != true).toList();
 
-          debugPrint('[ModelPortfolio] parsed ${list.length} portfolios via $extractionPath, userEmail=$userEmail');
+          debugPrint(
+            '[ModelPortfolio] parsed ${list.length} portfolios via $extractionPath, userEmail=$userEmail',
+          );
 
           // Don't overwrite existing data with empty cache results — wait for network
           if (fromCache && list.isEmpty && portfolios.isNotEmpty) {
-            debugPrint('[ModelPortfolio] skipping empty cache update (already have ${portfolios.length} portfolios)');
+            debugPrint(
+              '[ModelPortfolio] skipping empty cache update (already have ${portfolios.length} portfolios)',
+            );
             return;
           }
 
@@ -584,7 +728,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             loading = false;
             error = null;
           });
-          debugPrint('[ModelPortfolio] _hasSubscribed=$_hasSubscribed, subscribed=${_subscribedPortfolios.length}, explore=${_explorePortfolios.length}');
+          debugPrint(
+            '[ModelPortfolio] _hasSubscribed=$_hasSubscribed, subscribed=${_subscribedPortfolios.length}, explore=${_explorePortfolios.length}',
+          );
 
           // Auto-switch to Subscribed tab if user has subscriptions
           if (_hasSubscribed && _tabController.index == 1) {
@@ -625,7 +771,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     debugPrint('[ModelPortfolio] _forceRefresh: invalidating caches');
     CacheService.instance.invalidate('aq/admin/plan/portfolios');
     if (userEmail != null) {
-      CacheService.instance.invalidate('aq/model-portfolio/subscribed:$userEmail');
+      CacheService.instance.invalidate(
+        'aq/model-portfolio/subscribed:$userEmail',
+      );
     }
     await _init();
   }
@@ -661,12 +809,18 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             children: [
               Icon(Icons.cloud_off, size: 48, color: Colors.grey.shade400),
               const SizedBox(height: 16),
-              Text(error!, textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 16)),
+              Text(
+                error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 16),
+              ),
               const SizedBox(height: 16),
               ElevatedButton(
                 onPressed: () {
-                  setState(() { loading = true; error = null; });
+                  setState(() {
+                    loading = true;
+                    error = null;
+                  });
                   _forceRefresh();
                 },
                 child: const Text("Retry"),
@@ -692,7 +846,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  onPressed: () => setState(() => _showingAllPortfolios = false),
+                  onPressed: () =>
+                      setState(() => _showingAllPortfolios = false),
                   icon: const Icon(Icons.arrow_back_rounded, size: 18),
                   label: const Text("Recently Visited"),
                   style: TextButton.styleFrom(
@@ -714,8 +869,10 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                     return const Padding(
                       padding: EdgeInsets.only(top: 60),
                       child: Center(
-                        child: Text("No model portfolios available yet.",
-                          style: TextStyle(fontSize: 16, color: Colors.grey)),
+                        child: Text(
+                          "No model portfolios available yet.",
+                          style: TextStyle(fontSize: 16, color: Colors.grey),
+                        ),
                       ),
                     );
                   }
@@ -742,20 +899,31 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               children: [
                 // Pending Rebalances section at the top
-                if (_hasSubscribed && userEmail != null) _buildPendingRebalancesSection(),
+                if (_hasSubscribed && userEmail != null)
+                  _buildPendingRebalancesSection(),
 
                 // "My Investments" banner if user has subscriptions
-                if (_hasSubscribed && userEmail != null) _investedPortfoliosBanner(),
+                if (_hasSubscribed && userEmail != null)
+                  _investedPortfoliosBanner(),
 
                 // Recently Visited header
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12, top: 8),
                   child: Row(
                     children: [
-                      Icon(Icons.history_rounded, size: 20, color: Colors.grey.shade600),
+                      Icon(
+                        Icons.history_rounded,
+                        size: 20,
+                        color: Colors.grey.shade600,
+                      ),
                       const SizedBox(width: 8),
-                      const Text("Recently Visited",
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                      const Text(
+                        "Recently Visited",
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -765,12 +933,12 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                   final modelName = entry['modelName']?.toString() ?? '';
                   final entryId = entry['id']?.toString() ?? '';
                   // Look up full portfolio from loaded list
-                  final fullPortfolio = portfolios.cast<ModelPortfolio?>().firstWhere(
-                    (p) =>
-                        p!.modelName == modelName ||
-                        p.id == entryId,
-                    orElse: () => null,
-                  );
+                  final fullPortfolio = portfolios
+                      .cast<ModelPortfolio?>()
+                      .firstWhere(
+                        (p) => p!.modelName == modelName || p.id == entryId,
+                        orElse: () => null,
+                      );
 
                   if (fullPortfolio != null) {
                     return _portfolioCard(fullPortfolio);
@@ -806,7 +974,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             style: OutlinedButton.styleFrom(
               foregroundColor: const Color(0xFF1565C0),
               side: const BorderSide(color: Color(0xFF1565C0)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
@@ -836,7 +1006,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ModelPortfolioDetailPage(portfolio: minimalPortfolio),
+            builder: (_) =>
+                ModelPortfolioDetailPage(portfolio: minimalPortfolio),
           ),
         );
         await _init();
@@ -884,13 +1055,24 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(modelName,
-                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.black87)),
+                        Text(
+                          modelName,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.black87,
+                          ),
+                        ),
                         if (advisor.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
-                            child: Text("by $advisor",
-                                style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
+                            child: Text(
+                              "by $advisor",
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
                           ),
                       ],
                     ),
@@ -952,8 +1134,14 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             indicatorPadding: const EdgeInsets.all(4),
             labelColor: Colors.black87,
             unselectedLabelColor: Colors.grey.shade500,
-            labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            labelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
             dividerColor: Colors.transparent,
             tabs: [
               Tab(
@@ -986,10 +1174,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         Expanded(
           child: TabBarView(
             controller: _tabController,
-            children: [
-              _buildSubscribedTab(),
-              _buildExploreTab(),
-            ],
+            children: [_buildSubscribedTab(), _buildExploreTab()],
           ),
         ),
       ],
@@ -1018,7 +1203,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               child: BrokerHoldingsCards(
                 connectedBrokers: _connectedBrokers,
                 selectedBroker: _selectedBroker,
-                onBrokerSelect: (broker) => setState(() => _selectedBroker = broker),
+                onBrokerSelect: (broker) =>
+                    setState(() => _selectedBroker = broker),
                 holdingsFromDB: _portfolioHoldings,
                 holdingsLoading: _holdingsLoading,
               ),
@@ -1030,19 +1216,35 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               child: Center(
                 child: Column(
                   children: [
-                    Icon(Icons.folder_open_rounded, size: 48, color: Colors.grey.shade300),
+                    Icon(
+                      Icons.folder_open_rounded,
+                      size: 48,
+                      color: Colors.grey.shade300,
+                    ),
                     const SizedBox(height: 12),
-                    Text("No subscribed portfolios yet.",
-                      style: TextStyle(fontSize: 15, color: Colors.grey.shade500)),
+                    Text(
+                      "No subscribed portfolios yet.",
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
                     const SizedBox(height: 8),
-                    Text("Explore portfolios and subscribe to get started.",
-                      style: TextStyle(fontSize: 13, color: Colors.grey.shade400)),
+                    Text(
+                      "Explore portfolios and subscribe to get started.",
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.grey.shade400,
+                      ),
+                    ),
                   ],
                 ),
               ),
             )
           else
-            ...subscribed.map((p) => _portfolioCard(p, showSubscribedBadge: true)),
+            ...subscribed.map(
+              (p) => _portfolioCard(p, showSubscribedBadge: true),
+            ),
         ],
       ),
     );
@@ -1066,11 +1268,20 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               child: Center(
                 child: Column(
                   children: [
-                    Icon(Icons.check_circle_outline, size: 48, color: Colors.green.shade300),
+                    Icon(
+                      Icons.check_circle_outline,
+                      size: 48,
+                      color: Colors.green.shade300,
+                    ),
                     const SizedBox(height: 12),
-                    Text("You've subscribed to all available portfolios!",
-                      style: TextStyle(fontSize: 15, color: Colors.grey.shade500),
-                      textAlign: TextAlign.center),
+                    Text(
+                      "You've subscribed to all available portfolios!",
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: Colors.grey.shade500,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ],
                 ),
               ),
@@ -1109,10 +1320,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Colors.orange.shade600,
-            Colors.orange.shade800,
-          ],
+          colors: [Colors.orange.shade600, Colors.orange.shade800],
         ),
         borderRadius: BorderRadius.circular(16),
       ),
@@ -1129,7 +1337,11 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                     color: Colors.white.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.sync_alt_rounded, color: Colors.white, size: 24),
+                  child: const Icon(
+                    Icons.sync_alt_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1164,7 +1376,10 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
             return InkWell(
               onTap: () => _executeRebalance(rebalance),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.1),
                   border: Border(
@@ -1196,7 +1411,10 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(20),
@@ -1226,14 +1444,17 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
     // Find the portfolio from the list
     final portfolio = portfolios.cast<ModelPortfolio?>().firstWhere(
-      (p) => p?.modelName == modelName || p?.id == modelId || p?.strategyId == modelId,
+      (p) =>
+          p?.modelName == modelName ||
+          p?.id == modelId ||
+          p?.strategyId == modelId,
       orElse: () => null,
     );
 
     if (portfolio == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Portfolio not found")),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text("Portfolio not found")));
       return;
     }
 
@@ -1294,15 +1515,27 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("My Investments",
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text(
+                    "My Investments",
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
+                  ),
                   SizedBox(height: 2),
-                  Text("View your invested portfolios & P&L",
-                    style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  Text(
+                    "View your invested portfolios & P&L",
+                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
                 ],
               ),
             ),
-            const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 16),
+            const Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: Colors.white70,
+              size: 16,
+            ),
           ],
         ),
       ),
@@ -1310,7 +1543,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
   }
 
   Widget _rebalanceActionRow(ModelPortfolio portfolio) {
-    final status = _rebalanceStatusMap[portfolio.modelName] ??
+    final status =
+        _rebalanceStatusMap[portfolio.modelName] ??
         _rebalanceStatusMap[portfolio.modelName.toLowerCase()];
 
     String label;
@@ -1322,6 +1556,10 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
       label = 'View Portfolio';
       color = Colors.blue;
       icon = Icons.arrow_forward;
+    } else if (status.requiresFreshRebalance) {
+      label = 'Review Allocation';
+      color = Colors.orange;
+      icon = Icons.sync;
     } else {
       switch (status.cardState) {
         case RebalanceCardState.pending:
@@ -1361,10 +1599,12 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                 await Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => ModelPortfolioDetailPage(portfolio: portfolio),
+                    builder: (_) =>
+                        ModelPortfolioDetailPage(portfolio: portfolio),
                   ),
                 );
-              } else if (status.cardState == RebalanceCardState.pendingVerification) {
+              } else if (status.cardState ==
+                  RebalanceCardState.pendingVerification) {
                 await Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -1424,7 +1664,11 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
               ),
             ),
             if (enabled)
-              Icon(Icons.chevron_right, size: 18, color: color.withOpacity(0.7)),
+              Icon(
+                Icons.chevron_right,
+                size: 18,
+                color: color.withOpacity(0.7),
+              ),
           ],
         ),
       ),
@@ -1464,7 +1708,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     }
 
     final returns = totalCurrent - totalInvested;
-    final returnsPct = totalInvested > 0 ? (returns / totalInvested) * 100 : 0.0;
+    final returnsPct = totalInvested > 0
+        ? (returns / totalInvested) * 100
+        : 0.0;
 
     return {
       'totalInvested': totalInvested,
@@ -1474,11 +1720,17 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     };
   }
 
-  Widget _portfolioCard(ModelPortfolio portfolio, {bool showSubscribedBadge = false}) {
-    final isSubscribed = userEmail != null && portfolio.isSubscribedBy(userEmail!);
+  Widget _portfolioCard(
+    ModelPortfolio portfolio, {
+    bool showSubscribedBadge = false,
+  }) {
+    final isSubscribed =
+        userEmail != null && portfolio.isSubscribedBy(userEmail!);
     final riskColor = _riskColor(portfolio.riskProfile);
     // Get per-portfolio investment data (matching ModalPFCard.js)
-    final investData = showSubscribedBadge ? _getPortfolioInvestmentData(portfolio) : <String, double>{};
+    final investData = showSubscribedBadge
+        ? _getPortfolioInvestmentData(portfolio)
+        : <String, double>{};
 
     return GestureDetector(
       onTap: () async {
@@ -1486,9 +1738,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => ModelPortfolioDetailPage(
-              portfolio: portfolio,
-            ),
+            builder: (_) => ModelPortfolioDetailPage(portfolio: portfolio),
           ),
         );
         // Refresh after returning from detail page
@@ -1521,12 +1771,16 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(vertical: 6),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF2E7D32),
-                    ),
+                    decoration: const BoxDecoration(color: Color(0xFF2E7D32)),
                     child: const Center(
-                      child: Text("Subscribed",
-                        style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                      child: Text(
+                        "Subscribed",
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                   ),
 
@@ -1538,7 +1792,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                       // Title row
                       Row(
                         children: [
-                          if (portfolio.image != null && portfolio.image!.isNotEmpty)
+                          if (portfolio.image != null &&
+                              portfolio.image!.isNotEmpty)
                             ClipRRect(
                               borderRadius: BorderRadius.circular(10),
                               child: Image.network(
@@ -1548,7 +1803,8 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                                 fit: BoxFit.cover,
                                 cacheWidth: 88,
                                 cacheHeight: 88,
-                                errorBuilder: (_, __, ___) => _placeholderIcon(),
+                                errorBuilder: (_, __, ___) =>
+                                    _placeholderIcon(),
                               ),
                             )
                           else
@@ -1574,30 +1830,53 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                                     if (_hasRepairTrades(portfolio))
                                       Container(
                                         margin: const EdgeInsets.only(left: 6),
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: Colors.red.shade100,
-                                          borderRadius: BorderRadius.circular(4),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
                                         ),
-                                        child: Text("Repair",
-                                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.red.shade700)),
+                                        child: Text(
+                                          "Repair",
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.red.shade700,
+                                          ),
+                                        ),
                                       ),
                                     if (_bookVerificationModels.contains(
                                       portfolio.modelName.trim().toLowerCase(),
                                     ))
                                       Container(
                                         margin: const EdgeInsets.only(left: 6),
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: Colors.amber.shade100,
-                                          borderRadius: BorderRadius.circular(4),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
                                         ),
-                                        child: Text("Verify",
-                                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
+                                        child: Text(
+                                          "Verify",
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.amber.shade900,
+                                          ),
+                                        ),
                                       ),
                                   ],
                                 ),
-                                if (portfolio.riskProfile != null && portfolio.riskProfile!.trim().isNotEmpty)
+                                if (portfolio.riskProfile != null &&
+                                    portfolio.riskProfile!.trim().isNotEmpty)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 4),
                                     child: _riskBadge(portfolio.riskProfile!),
@@ -1605,17 +1884,26 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                               ],
                             ),
                           ),
-                          const Icon(Icons.chevron_right, size: 22, color: Colors.grey),
+                          const Icon(
+                            Icons.chevron_right,
+                            size: 22,
+                            color: Colors.grey,
+                          ),
                         ],
                       ),
 
-                      if (portfolio.overView != null && portfolio.overView!.isNotEmpty) ...[
+                      if (portfolio.overView != null &&
+                          portfolio.overView!.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         Text(
                           portfolio.overView!,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, color: Colors.grey.shade600, height: 1.4),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey.shade600,
+                            height: 1.4,
+                          ),
                         ),
                       ],
 
@@ -1642,11 +1930,16 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                                       Colors.grey.shade700,
                                     ),
                                   ),
-                                  Container(width: 1, height: 36, color: Colors.grey.shade200),
+                                  Container(
+                                    width: 1,
+                                    height: 36,
+                                    color: Colors.grey.shade200,
+                                  ),
                                   Expanded(
                                     child: _investmentMetric(
                                       "Current Value",
-                                      investData['currentValue'] == investData['totalInvested']
+                                      investData['currentValue'] ==
+                                              investData['totalInvested']
                                           ? "Fetching..."
                                           : "\u20B9${_formatCurrencyValue(investData['currentValue'] ?? 0)}",
                                       Colors.grey.shade700,
@@ -1657,7 +1950,10 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                               const SizedBox(height: 8),
                               Container(
                                 width: double.infinity,
-                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                  horizontal: 12,
+                                ),
                                 decoration: BoxDecoration(
                                   color: (investData['returns'] ?? 0) >= 0
                                       ? Colors.green.withOpacity(0.08)
@@ -1708,39 +2004,73 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                       ],
 
                       // Performance metrics row — only for subscribed users
-                      if (isSubscribed && portfolio.performanceData != null) ...[
+                      if (isSubscribed &&
+                          portfolio.performanceData != null) ...[
                         Row(
                           children: [
                             if (portfolio.performanceData!.cagr != null) ...[
-                              if (portfolio.performanceData!.cagr! < -90 || portfolio.performanceData!.cagr!.isNaN)
-                                _statChip(Icons.trending_up, "CAGR", "N/A", Colors.grey)
+                              if (portfolio.performanceData!.cagr! < -90 ||
+                                  portfolio.performanceData!.cagr!.isNaN)
+                                _statChip(
+                                  Icons.trending_up,
+                                  "CAGR",
+                                  "N/A",
+                                  Colors.grey,
+                                )
                               else
-                                _statChip(Icons.trending_up, "CAGR",
-                                    "${portfolio.performanceData!.cagr!.toStringAsFixed(1)}%",
-                                    portfolio.performanceData!.cagr! >= 0 ? Colors.green : Colors.red),
+                                _statChip(
+                                  Icons.trending_up,
+                                  "CAGR",
+                                  "${portfolio.performanceData!.cagr!.toStringAsFixed(1)}%",
+                                  portfolio.performanceData!.cagr! >= 0
+                                      ? Colors.green
+                                      : Colors.red,
+                                ),
                             ],
-                            if (portfolio.performanceData!.sharpeRatio != null) ...[
+                            if (portfolio.performanceData!.sharpeRatio !=
+                                null) ...[
                               const SizedBox(width: 8),
-                              if (portfolio.performanceData!.sharpeRatio!.abs() > 6 || portfolio.performanceData!.sharpeRatio!.isNaN)
-                                _statChip(Icons.speed, "Sharpe", "N/A", Colors.grey)
+                              if (portfolio.performanceData!.sharpeRatio!
+                                          .abs() >
+                                      6 ||
+                                  portfolio.performanceData!.sharpeRatio!.isNaN)
+                                _statChip(
+                                  Icons.speed,
+                                  "Sharpe",
+                                  "N/A",
+                                  Colors.grey,
+                                )
                               else
-                                _statChip(Icons.speed, "Sharpe",
-                                    portfolio.performanceData!.sharpeRatio!.toStringAsFixed(2),
-                                    portfolio.performanceData!.sharpeRatio! >= 1
-                                        ? Colors.green
-                                        : portfolio.performanceData!.sharpeRatio! >= 0.5
-                                            ? Colors.orange
-                                            : Colors.red),
+                                _statChip(
+                                  Icons.speed,
+                                  "Sharpe",
+                                  portfolio.performanceData!.sharpeRatio!
+                                      .toStringAsFixed(2),
+                                  portfolio.performanceData!.sharpeRatio! >= 1
+                                      ? Colors.green
+                                      : portfolio
+                                                .performanceData!
+                                                .sharpeRatio! >=
+                                            0.5
+                                      ? Colors.orange
+                                      : Colors.red,
+                                ),
                             ],
                             if (portfolio.volatilityLabel != null) ...[
                               const SizedBox(width: 8),
-                              _statChip(Icons.show_chart, "Volatility",
-                                  portfolio.volatilityLabel!,
-                                  portfolio.volatilityLabel!.toLowerCase() == 'low'
-                                      ? Colors.green
-                                      : portfolio.volatilityLabel!.toLowerCase() == 'medium'
-                                          ? Colors.orange
-                                          : Colors.red),
+                              _statChip(
+                                Icons.show_chart,
+                                "Volatility",
+                                portfolio.volatilityLabel!,
+                                portfolio.volatilityLabel!.toLowerCase() ==
+                                        'low'
+                                    ? Colors.green
+                                    : portfolio.volatilityLabel!
+                                              .toLowerCase() ==
+                                          'medium'
+                                    ? Colors.orange
+                                    : Colors.red,
+                              ),
                             ],
                           ],
                         ),
@@ -1750,20 +2080,31 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                       // Stats row
                       Row(
                         children: [
-                          _statChip(Icons.currency_rupee, "Min",
-                              "\u20B9${_formatCurrency(portfolio.minInvestment)}", Colors.blue),
+                          _statChip(
+                            Icons.currency_rupee,
+                            "Min",
+                            "\u20B9${_formatCurrency(portfolio.minInvestment)}",
+                            Colors.blue,
+                          ),
                           if (portfolio.stocks.isNotEmpty) ...[
                             const SizedBox(width: 8),
-                            _statChip(Icons.pie_chart_rounded, "Stocks",
-                                "${portfolio.stocks.length}", Colors.teal),
+                            _statChip(
+                              Icons.pie_chart_rounded,
+                              "Stocks",
+                              "${portfolio.stocks.length}",
+                              Colors.teal,
+                            ),
                           ],
                           ...[
                             const SizedBox(width: 8),
-                            _statChip(Icons.card_membership, "Fee",
-                                portfolio.pricingDisplayText.isNotEmpty
-                                    ? portfolio.pricingDisplayText
-                                    : "Free",
-                                Colors.green),
+                            _statChip(
+                              Icons.card_membership,
+                              "Fee",
+                              portfolio.pricingDisplayText.isNotEmpty
+                                  ? portfolio.pricingDisplayText
+                                  : "Free",
+                              Colors.green,
+                            ),
                           ],
                         ],
                       ),
@@ -1792,7 +2133,11 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
         color: const Color(0xFFE8EAF6),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: const Icon(Icons.account_balance, size: 22, color: Color(0xFF3F51B5)),
+      child: const Icon(
+        Icons.account_balance,
+        size: 22,
+        color: Color(0xFF3F51B5),
+      ),
     );
   }
 
@@ -1807,7 +2152,11 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
       ),
       child: Text(
         risk,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
       ),
     );
   }
@@ -1824,11 +2173,17 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
           children: [
             Icon(icon, size: 16, color: color),
             const SizedBox(height: 4),
-            Text(value,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
               textAlign: TextAlign.center,
             ),
-            Text(label,
+            Text(
+              label,
               style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
               textAlign: TextAlign.center,
             ),
@@ -1841,12 +2196,24 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
   Widget _investmentMetric(String label, String value, Color color) {
     return Column(
       children: [
-        Text(label,
-          style: TextStyle(fontSize: 11, color: Colors.grey.shade500, fontWeight: FontWeight.w500)),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: Colors.grey.shade500,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
         const SizedBox(height: 4),
-        Text(value,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
-          textAlign: TextAlign.center),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+          textAlign: TextAlign.center,
+        ),
       ],
     );
   }

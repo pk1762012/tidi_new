@@ -36,13 +36,11 @@ import 'PortfolioHoldingsPage.dart';
 class ModelPortfolioDetailPage extends StatefulWidget {
   final ModelPortfolio portfolio;
 
-  const ModelPortfolioDetailPage({
-    super.key,
-    required this.portfolio,
-  });
+  const ModelPortfolioDetailPage({super.key, required this.portfolio});
 
   @override
-  State<ModelPortfolioDetailPage> createState() => _ModelPortfolioDetailPageState();
+  State<ModelPortfolioDetailPage> createState() =>
+      _ModelPortfolioDetailPageState();
 }
 
 class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
@@ -130,10 +128,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         entries = json.decode(raw);
       }
       // Remove duplicate by modelName or id
-      entries.removeWhere((e) =>
-          e is Map &&
-          ((e['modelName']?.toString() ?? '') == portfolio.modelName ||
-              (e['id']?.toString() ?? '') == (portfolio.id)));
+      entries.removeWhere(
+        (e) =>
+            e is Map &&
+            ((e['modelName']?.toString() ?? '') == portfolio.modelName ||
+                (e['id']?.toString() ?? '') == (portfolio.id)),
+      );
       // Insert current portfolio at front
       entries.insert(0, {
         'modelName': portfolio.modelName,
@@ -212,31 +212,46 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   Future<void> _checkSubscriptionStatus() async {
-    debugPrint('[DetailPage] _checkSubscriptionStatus called, email=$userEmail');
+    debugPrint(
+      '[DetailPage] _checkSubscriptionStatus called, email=$userEmail',
+    );
 
     // Try tidi_Front_back API first (resolves master email internally)
     bool found = false;
     try {
       final response = await ApiService().getUserModelPortfolioSubscriptions();
-      debugPrint('[DetailPage] tidi subscriptionCheck statusCode=${response.statusCode}');
+      debugPrint(
+        '[DetailPage] tidi subscriptionCheck statusCode=${response.statusCode}',
+      );
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final body = json.decode(response.body);
         final List<dynamic> strategies = body is List
             ? body
             : (body is Map
-                ? (body['subscriptions'] ?? body['subscribedPortfolios'] ?? body['data'] ?? body['strategies'] ?? [])
-                : []);
+                  ? (body['subscriptions'] ??
+                        body['subscribedPortfolios'] ??
+                        body['data'] ??
+                        body['strategies'] ??
+                        [])
+                  : []);
         debugPrint('[DetailPage] tidi strategies count=${strategies.length}');
         for (final s in strategies) {
           if (s is Map) {
             final id = s['_id']?.toString() ?? '';
-            final modelName = (s['model_name']?.toString() ?? s['name']?.toString() ?? '').toLowerCase().trim();
-            debugPrint('[DetailPage] checking tidi strategy: id=$id, model_name=$modelName');
+            final modelName =
+                (s['model_name']?.toString() ?? s['name']?.toString() ?? '')
+                    .toLowerCase()
+                    .trim();
+            debugPrint(
+              '[DetailPage] checking tidi strategy: id=$id, model_name=$modelName',
+            );
             // Only match by ID if both are non-empty (avoids false positive on empty '')
-            final idMatch = id.isNotEmpty && (
-                id == portfolio.strategyId ||
-                (portfolio.id.isNotEmpty && id == portfolio.id));
-            if (idMatch || modelName == portfolio.modelName.toLowerCase().trim()) {
+            final idMatch =
+                id.isNotEmpty &&
+                (id == portfolio.strategyId ||
+                    (portfolio.id.isNotEmpty && id == portfolio.id));
+            if (idMatch ||
+                modelName == portfolio.modelName.toLowerCase().trim()) {
               found = true;
               break;
             }
@@ -244,29 +259,42 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         }
       }
     } catch (e) {
-      debugPrint('[DetailPage] tidi subscriptionCheck error (will fallback): $e');
+      debugPrint(
+        '[DetailPage] tidi subscriptionCheck error (will fallback): $e',
+      );
     }
 
     // Fallback: Try AlphaQuark API directly if tidi_Front_back fails
     if (!found && userEmail != null && userEmail!.isNotEmpty) {
       try {
-        final response = await AqApiService.instance.getSubscribedStrategies(userEmail!);
-        debugPrint('[DetailPage] AlphaQuark subscriptionCheck statusCode=${response.statusCode}');
+        final response = await AqApiService.instance.getSubscribedStrategies(
+          userEmail!,
+        );
+        debugPrint(
+          '[DetailPage] AlphaQuark subscriptionCheck statusCode=${response.statusCode}',
+        );
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final body = json.decode(response.body);
           final List<dynamic> strategies = body is List
               ? body
               : (body is Map
-                  ? (body['subscribedPortfolios'] ?? body['data'] ?? body['strategies'] ?? [])
-                  : []);
+                    ? (body['subscribedPortfolios'] ??
+                          body['data'] ??
+                          body['strategies'] ??
+                          [])
+                    : []);
           for (final s in strategies) {
             if (s is Map) {
               final id = s['_id']?.toString() ?? '';
-              final modelName = (s['model_name']?.toString() ?? '').toLowerCase().trim();
-              final idMatch = id.isNotEmpty && (
-                  id == portfolio.strategyId ||
-                  (portfolio.id.isNotEmpty && id == portfolio.id));
-              if (idMatch || modelName == portfolio.modelName.toLowerCase().trim()) {
+              final modelName = (s['model_name']?.toString() ?? '')
+                  .toLowerCase()
+                  .trim();
+              final idMatch =
+                  id.isNotEmpty &&
+                  (id == portfolio.strategyId ||
+                      (portfolio.id.isNotEmpty && id == portfolio.id));
+              if (idMatch ||
+                  modelName == portfolio.modelName.toLowerCase().trim()) {
                 found = true;
                 break;
               }
@@ -283,14 +311,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       found = await _checkLocalSubscription();
     }
 
-    debugPrint('[DetailPage] subscriptionCheck: found=$found for ${portfolio.modelName}');
+    debugPrint(
+      '[DetailPage] subscriptionCheck: found=$found for ${portfolio.modelName}',
+    );
     if (mounted) setState(() => _isSubscribed = found);
     if (found) _fetchSubscribedData();
   }
 
   Future<bool> _checkLocalSubscription() async {
     try {
-      final raw = await const FlutterSecureStorage().read(key: 'local_subscribed_portfolios');
+      final raw = await const FlutterSecureStorage().read(
+        key: 'local_subscribed_portfolios',
+      );
       if (raw == null || raw.isEmpty) return false;
       final List<dynamic> entries = json.decode(raw);
       for (final e in entries) {
@@ -302,7 +334,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             sid == portfolio.id ||
             pid == portfolio.id ||
             name == portfolio.modelName.toLowerCase().trim()) {
-          debugPrint('[DetailPage] found local subscription for ${portfolio.modelName}');
+          debugPrint(
+            '[DetailPage] found local subscription for ${portfolio.modelName}',
+          );
           return true;
         }
       }
@@ -322,9 +356,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   /// Fetch repair trades for this portfolio (matching web's repair badge + retry flow).
   Future<void> _fetchRepairTrades() async {
-    if (userEmail == null || userEmail!.isEmpty || portfolio.advisor.isEmpty) return;
+    if (userEmail == null || userEmail!.isEmpty || portfolio.advisor.isEmpty)
+      return;
     try {
-      final userDetails = await AqApiService.instance.getUserDetails(userEmail!);
+      final userDetails = await AqApiService.instance.getUserDetails(
+        userEmail!,
+      );
       final userBroker = (userDetails?['user_broker'] ?? '').toString();
       if (userBroker.isEmpty) return;
 
@@ -339,9 +376,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         if (data is Map && data['code'] == 'BOOK_VERIFICATION_REQUIRED') {
           setState(() {
             _repairTrades = [];
-            _bookVerificationMessage = (data['message'] ??
-                    'Portfolio ownership needs verification before trading.')
-                .toString();
+            _bookVerificationMessage =
+                (data['message'] ??
+                        'Portfolio ownership needs verification before trading.')
+                    .toString();
           });
           return;
         }
@@ -351,17 +389,20 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         final List<dynamic> items = data is List
             ? data
             : (data is Map && data['models'] is List
-                ? data['models']
-                : (data is Map && data['data'] is List ? data['data'] : []));
+                  ? data['models']
+                  : (data is Map && data['data'] is List ? data['data'] : []));
         _repairTrades = items
             .where((t) {
               final mId = t['modelId']?.toString();
-              final modelName =
-                  (t['modelName'] ?? '').toString().trim().toLowerCase();
+              final modelName = (t['modelName'] ?? '')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
               return (mId == portfolio.id ||
                       mId == portfolio.strategyId ||
                       modelName == portfolio.modelName.trim().toLowerCase()) &&
-                  t['failedTrades'] is List && (t['failedTrades'] as List).isNotEmpty;
+                  t['failedTrades'] is List &&
+                  (t['failedTrades'] as List).isNotEmpty;
             })
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
@@ -389,7 +430,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         final bData = await DataRepository.parseJsonMap(brokersResp.body);
         final brokerList = bData['data']?['brokers'] ?? [];
         if (brokerList is List && brokerList.isNotEmpty) {
-          _availableBrokers = ['ALL', ...brokerList.map((b) => b['broker'].toString())];
+          _availableBrokers = [
+            'ALL',
+            ...brokerList.map((b) => b['broker'].toString()),
+          ];
         }
       }
 
@@ -398,7 +442,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         modelName: modelName,
         userBroker: _selectedBroker == 'ALL' ? null : _selectedBroker,
       );
-      debugPrint('[DetailPage] _fetchHoldings $modelName raw response (${response.statusCode}): ${response.body.length > 500 ? response.body.substring(0, 500) : response.body}');
+      debugPrint(
+        '[DetailPage] _fetchHoldings $modelName raw response (${response.statusCode}): ${response.body.length > 500 ? response.body.substring(0, 500) : response.body}',
+      );
 
       if (response.statusCode == 200 && mounted) {
         final data = await DataRepository.parseJsonMap(response.body);
@@ -419,12 +465,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   void _parseHoldings(Map<String, dynamic> subData) {
-    final userNetPf = subData['user_net_pf_model']
-        ?? subData['userNetPfModel']
-        ?? [];
+    final userNetPf =
+        subData['user_net_pf_model'] ?? subData['userNetPfModel'] ?? [];
     final List<PortfolioHolding> parsed = [];
 
-    debugPrint('[DetailPage] _parseHoldings subData.keys=${subData.keys.toList()}, userNetPf.type=${userNetPf.runtimeType}, userNetPf.length=${userNetPf is List ? userNetPf.length : 'N/A'}');
+    debugPrint(
+      '[DetailPage] _parseHoldings subData.keys=${subData.keys.toList()}, userNetPf.type=${userNetPf.runtimeType}, userNetPf.length=${userNetPf is List ? userNetPf.length : 'N/A'}',
+    );
 
     if (userNetPf is List && userNetPf.isNotEmpty) {
       final latest = userNetPf.last;
@@ -432,7 +479,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       if (latest is List) {
         stockList = latest;
       } else if (latest is Map) {
-        stockList = latest['order_results'] ?? latest['stocks'] ?? latest['holdings'] ?? [];
+        stockList =
+            latest['order_results'] ??
+            latest['stocks'] ??
+            latest['holdings'] ??
+            [];
       }
       for (final stock in stockList) {
         if (stock is Map<String, dynamic>) {
@@ -444,23 +495,29 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     // Parse totals from subscription_amount_raw
     double invested = 0;
     double current = 0;
-    final rawAmounts = subData['subscription_amount_raw']
-        ?? subData['subscriptionAmountRaw']
-        ?? [];
-    debugPrint('[DetailPage] _parseHoldings rawAmounts.type=${rawAmounts.runtimeType}, rawAmounts.length=${rawAmounts is List ? rawAmounts.length : 'N/A'}');
+    final rawAmounts =
+        subData['subscription_amount_raw'] ??
+        subData['subscriptionAmountRaw'] ??
+        [];
+    debugPrint(
+      '[DetailPage] _parseHoldings rawAmounts.type=${rawAmounts.runtimeType}, rawAmounts.length=${rawAmounts is List ? rawAmounts.length : 'N/A'}',
+    );
 
     if (rawAmounts is List && rawAmounts.isNotEmpty) {
       final latest = rawAmounts.last;
       if (latest is Map) {
-        invested = (latest['totalInvestment'] ?? latest['invested'] ?? 0).toDouble();
-        current = (latest['currentValue'] ?? latest['current'] ?? invested).toDouble();
+        invested = (latest['totalInvestment'] ?? latest['invested'] ?? 0)
+            .toDouble();
+        current = (latest['currentValue'] ?? latest['current'] ?? invested)
+            .toDouble();
       }
     }
 
     // Fallback: try top-level fields in subData
     if (invested == 0 && subData.containsKey('totalInvestment')) {
       invested = (subData['totalInvestment'] ?? 0).toDouble();
-      current = (subData['currentValue'] ?? subData['current'] ?? invested).toDouble();
+      current = (subData['currentValue'] ?? subData['current'] ?? invested)
+          .toDouble();
     }
 
     // Fallback: compute from holdings if raw amounts unavailable
@@ -471,7 +528,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       }
     }
 
-    debugPrint('[DetailPage] _parseHoldings final: invested=$invested, current=$current, holdings=${parsed.length}');
+    debugPrint(
+      '[DetailPage] _parseHoldings final: invested=$invested, current=$current, holdings=${parsed.length}',
+    );
 
     setState(() {
       _holdings = parsed;
@@ -500,11 +559,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         final ltp = ltpMap[h.symbol];
         if (ltp != null && ltp > 0) {
           final pnl = (ltp - h.avgPrice) * h.quantity;
-          final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+          final pnlPct = h.avgPrice > 0
+              ? ((ltp - h.avgPrice) / h.avgPrice) * 100
+              : 0.0;
           _holdings[i] = PortfolioHolding(
-            symbol: h.symbol, quantity: h.quantity, avgPrice: h.avgPrice,
-            ltp: ltp, pnl: pnl, pnlPercent: pnlPct,
-            allocationPercent: h.allocationPercent, exchange: h.exchange,
+            symbol: h.symbol,
+            quantity: h.quantity,
+            avgPrice: h.avgPrice,
+            ltp: ltp,
+            pnl: pnl,
+            pnlPercent: pnlPct,
+            allocationPercent: h.allocationPercent,
+            exchange: h.exchange,
           );
         }
         invested += _holdings[i].investedValue;
@@ -522,7 +588,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   Future<void> _fetchLivePricesForHoldings() async {
-    final symbols = _holdings.map((h) => h.symbol).where((s) => s.isNotEmpty).toList();
+    final symbols = _holdings
+        .map((h) => h.symbol)
+        .where((s) => s.isNotEmpty)
+        .toList();
     final ltps = await LivePriceService.instance.fetchLtps(symbols);
     if (ltps.isEmpty || !mounted) return;
 
@@ -532,11 +601,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       final ltp = ltps[h.symbol] ?? ltps[h.symbol.replaceAll('-EQ', '')];
       if (ltp != null && ltp > 0) {
         final pnl = (ltp - h.avgPrice) * h.quantity;
-        final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
+        final pnlPct = h.avgPrice > 0
+            ? ((ltp - h.avgPrice) / h.avgPrice) * 100
+            : 0.0;
         _holdings[i] = PortfolioHolding(
-          symbol: h.symbol, quantity: h.quantity, avgPrice: h.avgPrice,
-          ltp: ltp, pnl: pnl, pnlPercent: pnlPct,
-          allocationPercent: h.allocationPercent, exchange: h.exchange,
+          symbol: h.symbol,
+          quantity: h.quantity,
+          avgPrice: h.avgPrice,
+          ltp: ltp,
+          pnl: pnl,
+          pnlPercent: pnlPct,
+          allocationPercent: h.allocationPercent,
+          exchange: h.exchange,
         );
       }
       invested += _holdings[i].investedValue;
@@ -557,7 +633,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       // Invalidate subscription cache so we get fresh execution status
       CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
       // Fetch connected broker for broker-match check (mirrors rgx_app)
-      final connectedBroker = await RebalanceStatusService.fetchConnectedBrokerName(userEmail!);
+      final connectedBroker =
+          await RebalanceStatusService.fetchConnectedBrokerName(userEmail!);
       final statuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
         userEmail!,
         connectedBroker: connectedBroker,
@@ -566,7 +643,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       PortfolioRebalanceStatus? status = statuses[portfolio.modelName];
       if (status == null) {
         final key = statuses.keys.firstWhere(
-          (k) => k.toLowerCase().trim() == portfolio.modelName.toLowerCase().trim(),
+          (k) =>
+              k.toLowerCase().trim() ==
+              portfolio.modelName.toLowerCase().trim(),
           orElse: () => '',
         );
         if (key.isNotEmpty) status = statuses[key];
@@ -580,7 +659,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   Future<void> _refreshDetails() async {
     // Invalidate cached subscription data so pull-to-refresh forces a real fetch
     if (userEmail != null) {
-      CacheService.instance.invalidateByPrefix('aq/subscription-raw:$userEmail:${portfolio.modelName}');
+      CacheService.instance.invalidateByPrefix(
+        'aq/subscription-raw:$userEmail:${portfolio.modelName}',
+      );
     }
 
     try {
@@ -588,10 +669,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         modelName: portfolio.modelName,
         onData: (data, {required fromCache}) {
           if (!mounted) return;
-          final raw = data is Map ? data : (data is List && data.isNotEmpty ? data[0] : null);
+          final raw = data is Map
+              ? data
+              : (data is List && data.isNotEmpty ? data[0] : null);
           if (raw != null && raw is Map) {
             try {
-              final strategyData = ModelPortfolio.fromJson(Map<String, dynamic>.from(raw));
+              final strategyData = ModelPortfolio.fromJson(
+                Map<String, dynamic>.from(raw),
+              );
               setState(() {
                 portfolio = portfolio.mergeStrategyData(strategyData);
                 _updateSortedStocks();
@@ -602,7 +687,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               if (mounted) setState(() => _loadingStrategy = false);
             }
           } else {
-            debugPrint('[DetailPage] _refreshDetails: unexpected data shape: ${data.runtimeType}');
+            debugPrint(
+              '[DetailPage] _refreshDetails: unexpected data shape: ${data.runtimeType}',
+            );
             if (mounted) setState(() => _loadingStrategy = false);
           }
         },
@@ -620,16 +707,22 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Future<void> _fetchPerformanceData() async {
     try {
-      debugPrint('[DetailPage] _fetchPerformanceData: advisor=${portfolio.advisor}, modelName=${portfolio.modelName}');
+      debugPrint(
+        '[DetailPage] _fetchPerformanceData: advisor=${portfolio.advisor}, modelName=${portfolio.modelName}',
+      );
       final response = await AqApiService.instance.getPortfolioPerformance(
         advisor: portfolio.advisor,
         modelName: portfolio.modelName,
       );
-      debugPrint('[DetailPage] _fetchPerformanceData status=${response.statusCode}, bodyLen=${response.body.length}');
+      debugPrint(
+        '[DetailPage] _fetchPerformanceData status=${response.statusCode}, bodyLen=${response.body.length}',
+      );
       if (response.statusCode == 200) {
         final body = await DataRepository.parseJsonMap(response.body);
         final data = body['data'];
-        debugPrint('[DetailPage] _fetchPerformanceData data is List=${data is List}, isEmpty=${data is List ? data.isEmpty : 'N/A'}');
+        debugPrint(
+          '[DetailPage] _fetchPerformanceData data is List=${data is List}, isEmpty=${data is List ? data.isEmpty : 'N/A'}',
+        );
         if (data is List && data.isNotEmpty) {
           if (mounted) {
             setState(() {
@@ -661,11 +754,16 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       final start = DateTime.parse(startDate);
       final end = DateTime.parse(endDate);
       if (end.difference(start).inDays < 30) {
-        startDate = end.subtract(const Duration(days: 30)).toIso8601String().split('T')[0];
+        startDate = end
+            .subtract(const Duration(days: 30))
+            .toIso8601String()
+            .split('T')[0];
       }
     } catch (_) {}
 
-    debugPrint('[DetailPage] _fetchIndexData: startDate=$startDate, endDate=$endDate');
+    debugPrint(
+      '[DetailPage] _fetchIndexData: startDate=$startDate, endDate=$endDate',
+    );
 
     // Build a set of portfolio dates for filtering index data
     final portfolioDates = <String>{};
@@ -674,7 +772,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       final dateOnly = raw.contains('T') ? raw.split('T')[0] : raw;
       if (dateOnly.isNotEmpty) portfolioDates.add(dateOnly);
     }
-    debugPrint('[DetailPage] portfolioDates (${portfolioDates.length}): ${portfolioDates.take(5)}...');
+    debugPrint(
+      '[DetailPage] portfolioDates (${portfolioDates.length}): ${portfolioDates.take(5)}...',
+    );
 
     final results = <String, List<Map<String, dynamic>>>{};
     await Future.wait(
@@ -685,7 +785,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             startDate: startDate,
             endDate: endDate,
           );
-          debugPrint('[DetailPage] _fetchIndexData ${entry.key} status=${response.statusCode}');
+          debugPrint(
+            '[DetailPage] _fetchIndexData ${entry.key} status=${response.statusCode}',
+          );
           if (response.statusCode == 200) {
             final body = await DataRepository.parseJsonMap(response.body);
             final data = body['data'] ?? body;
@@ -693,33 +795,35 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               // Normalize keys and dates. CCXT returns dates in various formats:
               // ISO: "2026-02-18T00:00:00", RFC2822: "Mon, 18 Feb 2026 00:00:00 GMT",
               // or epoch milliseconds. Normalize all to YYYY-MM-DD.
-              final normalized = data.map((d) {
-                final rawDate = (d['Date'] ?? d['date'] ?? '').toString();
-                String dateOnly;
-                if (rawDate.contains('T')) {
-                  dateOnly = rawDate.split('T')[0];
-                } else {
-                  // Try parsing RFC2822 or other formats
-                  try {
-                    final parsed = DateTime.parse(rawDate);
-                    dateOnly = parsed.toIso8601String().split('T')[0];
-                  } catch (_) {
-                    try {
-                      // RFC 2822: "Mon, 18 Feb 2026 00:00:00 GMT"
-                      final parsed = HttpDate.parse(rawDate);
-                      dateOnly = parsed.toIso8601String().split('T')[0];
-                    } catch (_) {
-                      dateOnly = rawDate;
+              final normalized = data
+                  .map((d) {
+                    final rawDate = (d['Date'] ?? d['date'] ?? '').toString();
+                    String dateOnly;
+                    if (rawDate.contains('T')) {
+                      dateOnly = rawDate.split('T')[0];
+                    } else {
+                      // Try parsing RFC2822 or other formats
+                      try {
+                        final parsed = DateTime.parse(rawDate);
+                        dateOnly = parsed.toIso8601String().split('T')[0];
+                      } catch (_) {
+                        try {
+                          // RFC 2822: "Mon, 18 Feb 2026 00:00:00 GMT"
+                          final parsed = HttpDate.parse(rawDate);
+                          dateOnly = parsed.toIso8601String().split('T')[0];
+                        } catch (_) {
+                          dateOnly = rawDate;
+                        }
+                      }
                     }
-                  }
-                }
-                return <String, dynamic>{
-                  'date': dateOnly,
-                  'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
-                  'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
-                };
-              }).where((d) => portfolioDates.contains(d['date']))
-                .toList();
+                    return <String, dynamic>{
+                      'date': dateOnly,
+                      'close': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                      'value': (d['Close'] ?? d['close'] ?? 0).toDouble(),
+                    };
+                  })
+                  .where((d) => portfolioDates.contains(d['date']))
+                  .toList();
               // If exact date filtering removed too many points, trim index data
               // to start from the portfolio's first date (not before)
               if (normalized.length < 2) {
@@ -729,8 +833,19 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   if (rawDate.contains('T')) {
                     dateOnly = rawDate.split('T')[0];
                   } else {
-                    try { dateOnly = DateTime.parse(rawDate).toIso8601String().split('T')[0]; }
-                    catch (_) { try { dateOnly = HttpDate.parse(rawDate).toIso8601String().split('T')[0]; } catch (_) { dateOnly = rawDate; } }
+                    try {
+                      dateOnly = DateTime.parse(
+                        rawDate,
+                      ).toIso8601String().split('T')[0];
+                    } catch (_) {
+                      try {
+                        dateOnly = HttpDate.parse(
+                          rawDate,
+                        ).toIso8601String().split('T')[0];
+                      } catch (_) {
+                        dateOnly = rawDate;
+                      }
+                    }
                   }
                   return <String, dynamic>{
                     'date': dateOnly,
@@ -747,10 +862,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 } else if (allParsed.length >= 2) {
                   results[entry.key] = allParsed;
                 }
-                debugPrint('[DetailPage] _fetchIndexData ${entry.key}: filtered=${normalized.length}, trimmed=${trimmed.length}');
+                debugPrint(
+                  '[DetailPage] _fetchIndexData ${entry.key}: filtered=${normalized.length}, trimmed=${trimmed.length}',
+                );
               } else {
                 results[entry.key] = normalized;
-                debugPrint('[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points');
+                debugPrint(
+                  '[DetailPage] _fetchIndexData ${entry.key}: ${normalized.length} points',
+                );
               }
             }
           }
@@ -817,7 +936,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       const SizedBox(height: 16),
       _rebalanceInfoSection(),
       if (_rebalanceStatus != null &&
-          _rebalanceStatus!.cardState != RebalanceCardState.executed) _rebalanceBanner(),
+          _rebalanceStatus!.cardState != RebalanceCardState.executed)
+        _rebalanceBanner(),
       _tabBar(),
       const SizedBox(height: 12),
       _tabContent(),
@@ -848,10 +968,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            riskColor.withOpacity(0.08),
-            riskColor.withOpacity(0.03),
-          ],
+          colors: [riskColor.withOpacity(0.08), riskColor.withOpacity(0.03)],
         ),
       ),
       child: Column(
@@ -881,7 +998,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   children: [
                     Text(
                       portfolio.modelName,
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Wrap(
@@ -889,17 +1009,25 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       runSpacing: 6,
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.green.shade50,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             "Subscribed",
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green.shade700),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.green.shade700,
+                            ),
                           ),
                         ),
-                        if (portfolio.riskProfile != null && portfolio.riskProfile!.trim().isNotEmpty)
+                        if (portfolio.riskProfile != null &&
+                            portfolio.riskProfile!.trim().isNotEmpty)
                           _riskBadge(portfolio.riskProfile!),
                       ],
                     ),
@@ -908,7 +1036,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           "by ${portfolio.advisor}",
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade500,
+                          ),
                         ),
                       ),
                   ],
@@ -929,28 +1060,43 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
-                      _rebalanceStatus == null)
+                  onPressed:
+                      (_rebalanceStatus?.cardState ==
+                              RebalanceCardState.executed ||
+                          _rebalanceStatus == null)
                       ? null
                       : () async {
                           final broker = await _ensureBrokerConnected();
                           if (broker == null || !mounted) return;
-                          final prefFlag = await _showRebalancePreferenceSheet();
+                          final prefFlag =
+                              await _showRebalancePreferenceSheet();
                           if (prefFlag == null || !mounted) return;
                           // Validate broker token via fetchFunds (matching prod Step 2)
                           if (broker.broker != 'DummyBroker') {
                             try {
-                              final fundsResp = await AqApiService.instance.fetchFunds(
-                                broker: broker.broker, email: userEmail!,
-                                jwtToken: broker.jwtToken, apiKey: broker.apiKey,
-                                clientCode: broker.clientCode, secretKey: broker.secretKey,
-                                sid: broker.sid, serverId: broker.serverId,
-                              );
+                              final fundsResp = await AqApiService.instance
+                                  .fetchFunds(
+                                    broker: broker.broker,
+                                    email: userEmail!,
+                                    jwtToken: broker.jwtToken,
+                                    apiKey: broker.apiKey,
+                                    clientCode: broker.clientCode,
+                                    secretKey: broker.secretKey,
+                                    sid: broker.sid,
+                                    serverId: broker.serverId,
+                                  );
                               if (fundsResp.statusCode == 200) {
                                 final fd = jsonDecode(fundsResp.body);
                                 if (fd['status'] == 1 || fd['status'] == 2) {
-                                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('${broker.broker} session expired. Please reconnect.'), backgroundColor: Colors.red.shade700));
+                                  if (mounted)
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          '${broker.broker} session expired. Please reconnect.',
+                                        ),
+                                        backgroundColor: Colors.red.shade700,
+                                      ),
+                                    );
                                   return;
                                 }
                               }
@@ -970,30 +1116,38 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                           ).then((_) => _checkPendingRebalance());
                         },
                   icon: Icon(
-                    (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
-                        _rebalanceStatus == null)
+                    (_rebalanceStatus?.cardState ==
+                                RebalanceCardState.executed ||
+                            _rebalanceStatus == null)
                         ? Icons.check_circle_outline
                         : Icons.sync_rounded,
                     size: 18,
                   ),
                   label: Text(
-                    (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
-                        _rebalanceStatus == null)
+                    (_rebalanceStatus?.cardState ==
+                                RebalanceCardState.executed ||
+                            _rebalanceStatus == null)
                         ? "Already Aligned"
                         : "View & Rebalance",
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
-                        _rebalanceStatus == null)
+                    foregroundColor:
+                        (_rebalanceStatus?.cardState ==
+                                RebalanceCardState.executed ||
+                            _rebalanceStatus == null)
                         ? Colors.grey.shade400
                         : const Color(0xFF1565C0),
                     side: BorderSide(
-                      color: (_rebalanceStatus?.cardState == RebalanceCardState.executed ||
-                          _rebalanceStatus == null)
+                      color:
+                          (_rebalanceStatus?.cardState ==
+                                  RebalanceCardState.executed ||
+                              _rebalanceStatus == null)
                           ? Colors.grey.shade300
                           : const Color(0xFF1565C0),
                     ),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                 ),
@@ -1012,12 +1166,17 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       ),
                     );
                   },
-                  icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                  icon: const Icon(
+                    Icons.account_balance_wallet_outlined,
+                    size: 18,
+                  ),
                   label: const Text("View Holdings"),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFF2E7D32),
                     side: const BorderSide(color: Color(0xFF2E7D32)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                 ),
@@ -1037,12 +1196,20 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.verified_user_outlined, color: Colors.amber.shade900),
+                  Icon(
+                    Icons.verified_user_outlined,
+                    color: Colors.amber.shade900,
+                  ),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(
-                    _bookVerificationMessage!,
-                    style: TextStyle(color: Colors.amber.shade900, height: 1.35),
-                  )),
+                  Expanded(
+                    child: Text(
+                      _bookVerificationMessage!,
+                      style: TextStyle(
+                        color: Colors.amber.shade900,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1066,7 +1233,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   }
                   if (failedTrades.isEmpty) return;
                   final repair = _repairTrades.firstWhere(
-                    (rt) => rt['failedTrades'] is List &&
+                    (rt) =>
+                        rt['failedTrades'] is List &&
                         (rt['failedTrades'] as List).isNotEmpty,
                   );
                   Navigator.push(
@@ -1089,11 +1257,15 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   });
                 },
                 icon: const Icon(Icons.build_rounded, size: 16),
-                label: Text("Repair ${_repairTrades.fold<int>(0, (sum, rt) => sum + ((rt['failedTrades'] as List?)?.length ?? 0))} Failed Trades"),
+                label: Text(
+                  "Repair ${_repairTrades.fold<int>(0, (sum, rt) => sum + ((rt['failedTrades'] as List?)?.length ?? 0))} Failed Trades",
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.orange.shade700,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   elevation: 0,
                 ),
@@ -1126,8 +1298,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.blue.shade700,
                 side: BorderSide(color: Colors.blue.shade300, width: 1.2),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 10,
+                  horizontal: 16,
+                ),
                 alignment: Alignment.center,
               ),
             ),
@@ -1143,7 +1320,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Widget _subscribedStatsGrid() {
     // Show informational message when no financial data is available yet
-    if (!_loadingHoldings && _totalInvested == 0 && _totalCurrent == 0 && _holdings.isEmpty) {
+    if (!_loadingHoldings &&
+        _totalInvested == 0 &&
+        _totalCurrent == 0 &&
+        _holdings.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -1151,14 +1331,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: Colors.orange.shade200),
         ),
-        child: Row(children: [
-          Icon(Icons.info_outline, color: Colors.orange.shade700, size: 22),
-          const SizedBox(width: 12),
-          Expanded(child: Text(
-            "Investment data is being processed. This may take a few minutes after your first trade.",
-            style: TextStyle(fontSize: 13, color: Colors.orange.shade800),
-          )),
-        ]),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, color: Colors.orange.shade700, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                "Investment data is being processed. This may take a few minutes after your first trade.",
+                style: TextStyle(fontSize: 13, color: Colors.orange.shade800),
+              ),
+            ),
+          ],
+        ),
       );
     }
 
@@ -1174,14 +1358,26 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          _statCard("Invested", "\u20B9${fmt.format(_safeRound(_totalInvested))}",
-              Icons.account_balance_wallet, Colors.blue),
+          _statCard(
+            "Invested",
+            "\u20B9${fmt.format(_safeRound(_totalInvested))}",
+            Icons.account_balance_wallet,
+            Colors.blue,
+          ),
           const SizedBox(width: 10),
-          _statCard("Current", "\u20B9${fmt.format(_safeRound(_totalCurrent))}",
-              Icons.trending_up, Colors.teal),
+          _statCard(
+            "Current",
+            "\u20B9${fmt.format(_safeRound(_totalCurrent))}",
+            Icons.trending_up,
+            Colors.teal,
+          ),
           const SizedBox(width: 10),
-          _statCard("P&L", "${isPositive ? '+' : ''}${returns.toStringAsFixed(1)}%",
-              Icons.show_chart, isPositive ? Colors.green : Colors.red),
+          _statCard(
+            "P&L",
+            "${isPositive ? '+' : ''}${returns.toStringAsFixed(1)}%",
+            Icons.show_chart,
+            isPositive ? Colors.green : Colors.red,
+          ),
         ],
       ),
     );
@@ -1230,7 +1426,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         subtitleColor = Colors.orange.shade600;
         icon = Icons.warning_rounded;
         title = "Partially Executed";
-        subtitle = _rebalanceStatus!.message ??
+        subtitle =
+            _rebalanceStatus!.message ??
             "Broker-verified remaining orders are ready for Repair.";
         break;
       case RebalanceCardState.pendingVerification:
@@ -1240,7 +1437,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         subtitleColor = Colors.amber.shade700;
         icon = Icons.hourglass_top;
         title = "Verifying Order Status...";
-        subtitle = _rebalanceStatus!.message ??
+        subtitle =
+            _rebalanceStatus!.message ??
             "Broker confirmation is still being checked. Do not resubmit.";
         break;
       case RebalanceCardState.failed:
@@ -1249,7 +1447,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         textColor = Colors.red.shade800;
         subtitleColor = Colors.red.shade600;
         icon = Icons.error_outline;
-        title = "Action Required";
+        title = _rebalanceStatus!.requiresFreshRebalance
+            ? "Review Allocation"
+            : "Action Required";
         subtitle = _rebalanceStatus!.requiresFreshRebalance
             ? "Holdings changed. Review a fresh broker-verified rebalance."
             : (_rebalanceStatus!.message ?? "Execution needs review.");
@@ -1305,17 +1505,27 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title,
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-                          color: textColor)),
-                  Text(subtitle,
-                      style: TextStyle(fontSize: 12, color: subtitleColor)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: textColor,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: subtitleColor),
+                  ),
                 ],
               ),
             ),
             if (showArrow)
-              Icon(Icons.arrow_forward_ios_rounded,
-                  size: 14, color: textColor.withOpacity(0.6)),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 14,
+                color: textColor.withOpacity(0.6),
+              ),
           ],
         ),
       ),
@@ -1331,10 +1541,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            riskColor.withOpacity(0.08),
-            riskColor.withOpacity(0.03),
-          ],
+          colors: [riskColor.withOpacity(0.08), riskColor.withOpacity(0.03)],
         ),
       ),
       child: Row(
@@ -1361,25 +1568,36 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               children: [
                 Text(
                   portfolio.modelName,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    if (portfolio.riskProfile != null && portfolio.riskProfile!.trim().isNotEmpty)
+                    if (portfolio.riskProfile != null &&
+                        portfolio.riskProfile!.trim().isNotEmpty)
                       _riskBadge(portfolio.riskProfile!),
                     if (portfolio.stocks.isNotEmpty)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.grey.shade100,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           "${portfolio.stocks.length} stocks",
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade600),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade600,
+                          ),
                         ),
                       ),
                   ],
@@ -1389,7 +1607,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
                       "by ${portfolio.advisor}",
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade500,
+                      ),
                     ),
                   ),
               ],
@@ -1416,12 +1637,17 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Widget _placeholderIcon() {
     return Container(
-      width: 60, height: 60,
+      width: 60,
+      height: 60,
       decoration: BoxDecoration(
         color: const Color(0xFFE8EAF6),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: const Icon(Icons.account_balance, size: 28, color: Color(0xFF3F51B5)),
+      child: const Icon(
+        Icons.account_balance,
+        size: 28,
+        color: Color(0xFF3F51B5),
+      ),
     );
   }
 
@@ -1434,8 +1660,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         color: color.withOpacity(0.15),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Text(risk,
-        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+      child: Text(
+        risk,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
     );
   }
 
@@ -1444,28 +1676,56 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       "Overview",
       Text(
         portfolio.overView!,
-        style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
+        style: TextStyle(
+          fontSize: 14,
+          color: Colors.grey.shade700,
+          height: 1.5,
+        ),
       ),
     );
   }
 
   Widget _statsGrid({bool showStockCount = true}) {
     final cards = <Widget>[
-      _statCard("Min Investment", "\u20B9${NumberFormat('#,##,###').format(portfolio.minInvestment)}",
-          Icons.currency_rupee, Colors.blue),
+      _statCard(
+        "Min Investment",
+        "\u20B9${NumberFormat('#,##,###').format(portfolio.minInvestment)}",
+        Icons.currency_rupee,
+        Colors.blue,
+      ),
     ];
-    if (portfolio.frequency != null && portfolio.frequency!.isNotEmpty && portfolio.frequency != "—") {
-      cards.add(_statCard("Frequency", portfolio.frequency!,
-          Icons.calendar_today_rounded, Colors.purple));
+    if (portfolio.frequency != null &&
+        portfolio.frequency!.isNotEmpty &&
+        portfolio.frequency != "—") {
+      cards.add(
+        _statCard(
+          "Frequency",
+          portfolio.frequency!,
+          Icons.calendar_today_rounded,
+          Colors.purple,
+        ),
+      );
     }
     // Only show stock count for subscribed users
     if (showStockCount && portfolio.stocks.isNotEmpty) {
-      cards.add(_statCard("Stocks", "${portfolio.stocks.length}",
-          Icons.pie_chart_rounded, Colors.teal));
+      cards.add(
+        _statCard(
+          "Stocks",
+          "${portfolio.stocks.length}",
+          Icons.pie_chart_rounded,
+          Colors.teal,
+        ),
+      );
     }
     if (portfolio.pricingDisplayText.isNotEmpty) {
-      cards.add(_statCard("Subscription Fee", portfolio.pricingDisplayText,
-          Icons.card_membership, Colors.green));
+      cards.add(
+        _statCard(
+          "Subscription Fee",
+          portfolio.pricingDisplayText,
+          Icons.card_membership,
+          Colors.green,
+        ),
+      );
     }
 
     final children = <Widget>[];
@@ -1488,12 +1748,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         children: [
           Icon(icon, size: 20, color: color),
           const SizedBox(height: 8),
-          Text(value,
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 2),
-          Text(label,
+          Text(
+            label,
             style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
             textAlign: TextAlign.center,
           ),
@@ -1513,11 +1779,19 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       ),
       child: Column(
         children: [
-          const Icon(Icons.lock_outline_rounded, size: 36, color: Color(0xFF1565C0)),
+          const Icon(
+            Icons.lock_outline_rounded,
+            size: 36,
+            color: Color(0xFF1565C0),
+          ),
           const SizedBox(height: 10),
           Text(
             title,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF1565C0)),
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1565C0),
+            ),
             textAlign: TextAlign.center,
           ),
           if (description != null) ...[
@@ -1537,7 +1811,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               backgroundColor: const Color(0xFF1565C0),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
           ),
         ],
@@ -1556,11 +1832,19 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       ),
       child: Column(
         children: [
-          const Icon(Icons.lock_outline_rounded, size: 40, color: Color(0xFF1565C0)),
+          const Icon(
+            Icons.lock_outline_rounded,
+            size: 40,
+            color: Color(0xFF1565C0),
+          ),
           const SizedBox(height: 12),
           const Text(
             "Subscribe to View Holdings",
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF1565C0)),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1565C0),
+            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -1577,7 +1861,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               backgroundColor: const Color(0xFF1565C0),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
           ),
         ],
@@ -1609,46 +1895,93 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(
               children: [
-                const Expanded(flex: 3, child: Text("Symbol",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey))),
-                const Expanded(flex: 2, child: Text("Exchange",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey),
-                    textAlign: TextAlign.center)),
-                const Expanded(flex: 2, child: Text("Weight",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey),
-                    textAlign: TextAlign.right)),
+                const Expanded(
+                  flex: 3,
+                  child: Text(
+                    "Symbol",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey,
+                    ),
+                  ),
+                ),
+                const Expanded(
+                  flex: 2,
+                  child: Text(
+                    "Exchange",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                const Expanded(
+                  flex: 2,
+                  child: Text(
+                    "Weight",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey,
+                    ),
+                    textAlign: TextAlign.right,
+                  ),
+                ),
               ],
             ),
           ),
           const Divider(height: 1),
           ...List.generate(_sortedStocks.length, (index) {
             final stock = _sortedStocks[index];
-            final pct = _totalWeight > 0 ? (stock.weight / _totalWeight * 100) : 0.0;
+            final pct = _totalWeight > 0
+                ? (stock.weight / _totalWeight * 100)
+                : 0.0;
             final isEven = index % 2 == 0;
             return Container(
               color: isEven ? Colors.grey.shade50 : Colors.white,
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 10,
+                      horizontal: 4,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
                           flex: 3,
-                          child: Text(stock.symbol,
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                          child: Text(
+                            stock.symbol,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                         Expanded(
                           flex: 2,
-                          child: Text(stock.exchange ?? "NSE",
-                            style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                            textAlign: TextAlign.center),
+                          child: Text(
+                            stock.exchange ?? "NSE",
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.grey.shade600,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                         Expanded(
                           flex: 2,
-                          child: Text("${pct.toStringAsFixed(1)}%",
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                            textAlign: TextAlign.right),
+                          child: Text(
+                            "${pct.toStringAsFixed(1)}%",
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            textAlign: TextAlign.right,
+                          ),
                         ),
                       ],
                     ),
@@ -1656,7 +1989,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   Align(
                     alignment: Alignment.centerLeft,
                     child: FractionallySizedBox(
-                      widthFactor: _maxPct > 0 ? (pct / _maxPct).clamp(0.0, 1.0) : 0,
+                      widthFactor: _maxPct > 0
+                          ? (pct / _maxPct).clamp(0.0, 1.0)
+                          : 0,
                       child: Container(
                         height: 3,
                         decoration: BoxDecoration(
@@ -1703,7 +2038,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         labelColor: Colors.black87,
         unselectedLabelColor: Colors.grey.shade500,
         labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
         dividerColor: Colors.transparent,
         tabs: _isSubscribed
             ? const [
@@ -1772,19 +2110,30 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             ),
             child: Row(
               children: [
-                Icon(Icons.info_outline, size: 18, color: Colors.orange.shade700),
+                Icon(
+                  Icons.info_outline,
+                  size: 18,
+                  color: Colors.orange.shade700,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     "Past performance is not indicative of future results",
-                    style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.orange.shade800,
+                    ),
                   ),
                 ),
                 GestureDetector(
                   onTap: _showPerformanceDisclaimer,
                   child: Text(
                     "Read more",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.orange.shade700),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.orange.shade700,
+                    ),
                   ),
                 ),
               ],
@@ -1807,24 +2156,28 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _metricsCardGrouped("Returns & Risk", [
+        _metricsCardGrouped(
+          "Returns & Risk",
           [
-            perf.cagr != null && perf.cagr! < 10
-                ? _metricItemRaw("CAGR", "TBC")
-                : _metricItem("CAGR", perf.cagr, isPercent: true),
-            _metricItem("Total Return", perf.totalReturn, isPercent: true),
+            [
+              perf.cagr != null && perf.cagr! < 10
+                  ? _metricItemRaw("CAGR", "TBC")
+                  : _metricItem("CAGR", perf.cagr, isPercent: true),
+              _metricItem("Total Return", perf.totalReturn, isPercent: true),
+            ],
+            [
+              _metricItem("YTD Return", perf.ytdReturn, isPercent: true),
+              _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
+              _metricItem("CVaR", perf.cvar, isPercent: true),
+            ],
+            [
+              _metricItem("Volatility", perf.volatility, isPercent: true),
+              _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
+              _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
+            ],
           ],
-          [
-            _metricItem("YTD Return", perf.ytdReturn, isPercent: true),
-            _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
-            _metricItem("CVaR", perf.cvar, isPercent: true),
-          ],
-          [
-            _metricItem("Volatility", perf.volatility, isPercent: true),
-            _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
-            _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
-          ],
-        ], groupColumns: [2, 3, 3]),
+          groupColumns: [2, 3, 3],
+        ),
         _metricsCardGrouped("Ratios & Timing", [
           [
             _metricItem("Sharpe Ratio", perf.sharpeRatio),
@@ -1860,9 +2213,15 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           const SizedBox(height: 20),
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text("Detailed Metrics",
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                color: Colors.grey.shade500, letterSpacing: 0.5)),
+            child: Text(
+              "Detailed Metrics",
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade500,
+                letterSpacing: 0.5,
+              ),
+            ),
           ),
           _performanceMetricsSection(),
         ],
@@ -1885,7 +2244,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
     // Validate: treat garbage values as N/A
     final cagrOk = cagrVal != null && cagrVal >= -90 && !cagrVal.isNaN;
-    final sharpeOk = sharpeVal != null && sharpeVal.abs() <= 6 && !sharpeVal.isNaN;
+    final sharpeOk =
+        sharpeVal != null && sharpeVal.abs() <= 6 && !sharpeVal.isNaN;
 
     // Determine volatility display and color
     String volDisplay;
@@ -1898,8 +2258,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       volColors = volLabel == "High"
           ? [Colors.red.shade300, Colors.red.shade600]
           : volLabel == "Low"
-              ? [Colors.green.shade400, Colors.green.shade700]
-              : [Colors.amber.shade400, Colors.amber.shade700];
+          ? [Colors.green.shade400, Colors.green.shade700]
+          : [Colors.amber.shade400, Colors.amber.shade700];
     } else {
       volDisplay = "N/A";
       volColors = [Colors.amber.shade400, Colors.amber.shade700];
@@ -1910,7 +2270,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         Expanded(
           child: _gradientMetricCard(
             "CAGR",
-            cagrOk ? (cagrVal! < 10 ? "TBC" : "${cagrVal.toStringAsFixed(1)}%") : "N/A",
+            cagrOk
+                ? (cagrVal! < 10 ? "TBC" : "${cagrVal.toStringAsFixed(1)}%")
+                : "N/A",
             Icons.timeline,
             [Colors.purple.shade400, Colors.purple.shade700],
           ),
@@ -1924,8 +2286,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             sharpeOk && sharpeVal! >= 1.0
                 ? [Colors.green.shade400, Colors.green.shade700]
                 : sharpeOk && sharpeVal! >= 0.5
-                    ? [Colors.orange.shade300, Colors.orange.shade600]
-                    : [Colors.red.shade300, Colors.red.shade600],
+                ? [Colors.orange.shade300, Colors.orange.shade600]
+                : [Colors.red.shade300, Colors.red.shade600],
           ),
         ),
         const SizedBox(width: 10),
@@ -1941,7 +2303,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
-  Widget _gradientMetricCard(String label, String value, IconData icon, List<Color> colors) {
+  Widget _gradientMetricCard(
+    String label,
+    String value,
+    IconData icon,
+    List<Color> colors,
+  ) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -1956,11 +2323,22 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         children: [
           Icon(icon, size: 20, color: Colors.white.withOpacity(0.9)),
           const SizedBox(height: 6),
-          Text(value,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
           const SizedBox(height: 2),
-          Text(label,
-              style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.85))),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withOpacity(0.85),
+            ),
+          ),
         ],
       ),
     );
@@ -1970,23 +2348,34 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     if (_sortedStocks.isEmpty) return const SizedBox.shrink();
 
     const pieColors = [
-      Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFFF57C00),
-      Color(0xFF7B1FA2), Color(0xFF00838F), Color(0xFFC62828),
-      Color(0xFF4527A0), Color(0xFF00695C), Color(0xFFEF6C00),
-      Color(0xFF283593), Color(0xFF558B2F), Color(0xFFAD1457),
+      Color(0xFF1565C0),
+      Color(0xFF2E7D32),
+      Color(0xFFF57C00),
+      Color(0xFF7B1FA2),
+      Color(0xFF00838F),
+      Color(0xFFC62828),
+      Color(0xFF4527A0),
+      Color(0xFF00695C),
+      Color(0xFFEF6C00),
+      Color(0xFF283593),
+      Color(0xFF558B2F),
+      Color(0xFFAD1457),
     ];
 
     // fl_chart's PieChart crashes ("Unsupported operation: Infinity or
     // NaN toInt") if any section value is non-finite — it eventually
     // pipes the value through toInt() for angle calculations. Compute
     // each pct defensively and drop non-finite entries entirely.
-    final pieStocks = _sortedStocks.where((s) => s.weight.isFinite && s.weight > 0).toList();
+    final pieStocks = _sortedStocks
+        .where((s) => s.weight.isFinite && s.weight > 0)
+        .toList();
     final pieTotalWeight = pieStocks.fold<double>(0.0, (a, s) => a + s.weight);
     double pctFor(dynamic stock) {
       if (pieTotalWeight <= 0) return 0.0;
       final raw = (stock.weight as double) / pieTotalWeight * 100;
       return raw.isFinite ? raw : 0.0;
     }
+
     if (pieStocks.isEmpty) return const SizedBox.shrink();
 
     return _section(
@@ -2005,7 +2394,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     title: pct >= 5 ? '${pct.toStringAsFixed(0)}%' : '',
                     color: pieColors[index % pieColors.length],
                     radius: 60,
-                    titleStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
+                    titleStyle: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
                   );
                 }),
                 centerSpaceRadius: 40,
@@ -2024,15 +2417,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    width: 10, height: 10,
+                    width: 10,
+                    height: 10,
                     decoration: BoxDecoration(
                       color: pieColors[index % pieColors.length],
                       shape: BoxShape.circle,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  Text("${stock.symbol} (${pct.toStringAsFixed(1)}%)",
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
+                  Text(
+                    "${stock.symbol} (${pct.toStringAsFixed(1)}%)",
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                  ),
                 ],
               );
             }),
@@ -2085,24 +2481,37 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _holdingsHeaderStat("Invested",
-                      "\u20B9${fmt.format(_safeRound(_totalInvested))}"),
-                  _holdingsHeaderStat("Current",
-                      "\u20B9${fmt.format(_safeRound(_totalCurrent))}"),
-                  _holdingsHeaderStat("P&L",
-                      "${isProfit ? '+' : ''}\u20B9${fmt.format(_safeRound(pnl.abs()))}"),
+                  _holdingsHeaderStat(
+                    "Invested",
+                    "\u20B9${fmt.format(_safeRound(_totalInvested))}",
+                  ),
+                  _holdingsHeaderStat(
+                    "Current",
+                    "\u20B9${fmt.format(_safeRound(_totalCurrent))}",
+                  ),
+                  _holdingsHeaderStat(
+                    "P&L",
+                    "${isProfit ? '+' : ''}\u20B9${fmt.format(_safeRound(pnl.abs()))}",
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.15),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
                   "${isProfit ? '+' : ''}${pnlPct.toStringAsFixed(2)}% returns",
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -2134,17 +2543,25 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       decoration: BoxDecoration(
-                        color: isSelected ? const Color(0xFF1A237E) : Colors.white,
+                        color: isSelected
+                            ? const Color(0xFF1A237E)
+                            : Colors.white,
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                            color: isSelected ? const Color(0xFF1A237E) : Colors.grey.shade300),
+                          color: isSelected
+                              ? const Color(0xFF1A237E)
+                              : Colors.grey.shade300,
+                        ),
                       ),
                       child: Center(
-                        child: Text(broker,
+                        child: Text(
+                          broker,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: isSelected ? Colors.white : Colors.grey.shade700,
+                            color: isSelected
+                                ? Colors.white
+                                : Colors.grey.shade700,
                           ),
                         ),
                       ),
@@ -2165,10 +2582,19 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white60, fontSize: 11),
+        ),
         const SizedBox(height: 2),
-        Text(value,
-            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ],
     );
   }
@@ -2183,29 +2609,70 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04),
-              blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text("Holdings (${_holdings.length})",
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          Text(
+            "Holdings (${_holdings.length})",
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 12),
           Row(
             children: const [
-              Expanded(flex: 3, child: Text("Symbol",
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey))),
-              Expanded(flex: 1, child: Text("Qty",
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
-                  textAlign: TextAlign.center)),
-              Expanded(flex: 2, child: Text("Avg / LTP",
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
-                  textAlign: TextAlign.center)),
-              Expanded(flex: 2, child: Text("P&L",
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
-                  textAlign: TextAlign.right)),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  "Symbol",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 1,
+                child: Text(
+                  "Qty",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  "Avg / LTP",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  "P&L",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                  textAlign: TextAlign.right,
+                ),
+              ),
             ],
           ),
           const Divider(height: 16),
@@ -2220,31 +2687,56 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(h.symbol,
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        Text(
+                          h.symbol,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         if (h.exchange != null)
-                          Text(h.exchange!,
-                              style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+                          Text(
+                            h.exchange!,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey.shade500,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                   Expanded(
                     flex: 1,
-                    child: Text("${h.quantity}",
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                        textAlign: TextAlign.center),
+                    child: Text(
+                      "${h.quantity}",
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                   Expanded(
                     flex: 2,
                     child: Column(
                       children: [
-                        Text("\u20B9${h.avgPrice.toStringAsFixed(1)}",
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                            textAlign: TextAlign.center),
+                        Text(
+                          "\u20B9${h.avgPrice.toStringAsFixed(1)}",
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
                         if (h.ltp != null)
-                          Text("\u20B9${h.ltp!.toStringAsFixed(1)}",
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                              textAlign: TextAlign.center),
+                          Text(
+                            "\u20B9${h.ltp!.toStringAsFixed(1)}",
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
                       ],
                     ),
                   ),
@@ -2287,7 +2779,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Widget _researchReportsTab() {
     final reports = portfolio.rebalanceHistory
-        .where((e) => e.researchReportLink != null && e.researchReportLink!.isNotEmpty)
+        .where(
+          (e) =>
+              e.researchReportLink != null && e.researchReportLink!.isNotEmpty,
+        )
         .toList()
         .reversed
         .toList();
@@ -2298,11 +2793,17 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         alignment: Alignment.center,
         child: Column(
           children: [
-            Icon(Icons.description_outlined, size: 40, color: Colors.grey.shade300),
+            Icon(
+              Icons.description_outlined,
+              size: 40,
+              color: Colors.grey.shade300,
+            ),
             const SizedBox(height: 12),
-            Text("No research reports available yet.",
-                style: TextStyle(fontSize: 14, color: Colors.grey.shade500),
-                textAlign: TextAlign.center),
+            Text(
+              "No research reports available yet.",
+              style: TextStyle(fontSize: 14, color: Colors.grey.shade500),
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       );
@@ -2319,25 +2820,44 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             color: Colors.white,
             borderRadius: BorderRadius.circular(14),
             boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.04),
-                  blurRadius: 10, offset: const Offset(0, 4)),
+              BoxShadow(
+                color: Colors.black.withOpacity(0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
             ],
           ),
           child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 8,
+            ),
             leading: Container(
-              width: 44, height: 44,
+              width: 44,
+              height: 44,
               decoration: BoxDecoration(
                 color: Colors.blue.shade50,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(Icons.description_rounded, color: Colors.blue.shade700, size: 22),
+              child: Icon(
+                Icons.description_rounded,
+                color: Colors.blue.shade700,
+                size: 22,
+              ),
             ),
-            title: const Text("Research Report",
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            subtitle: Text(dateStr,
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
-            trailing: Icon(Icons.open_in_new_rounded, size: 20, color: Colors.blue.shade700),
+            title: const Text(
+              "Research Report",
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              dateStr,
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+            ),
+            trailing: Icon(
+              Icons.open_in_new_rounded,
+              size: 20,
+              color: Colors.blue.shade700,
+            ),
             onTap: () async {
               final url = Uri.parse(entry.researchReportLink!);
               if (await canLaunchUrl(url)) {
@@ -2351,7 +2871,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   Widget _rebalanceInfoSection() {
-    final hasInfo = portfolio.frequency != null ||
+    final hasInfo =
+        portfolio.frequency != null ||
         portfolio.nextRebalanceDate != null ||
         portfolio.rebalanceHistory.isNotEmpty;
     if (!hasInfo) return const SizedBox.shrink();
@@ -2365,22 +2886,35 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             _infoRow("Frequency", portfolio.frequency!),
           if (_isSubscribed) ...[
             if (portfolio.rebalanceHistory.isNotEmpty)
-              _infoRow("Last Rebalance",
-                  portfolio.rebalanceHistory.last.rebalanceDate != null
-                      ? DateFormat("dd MMM yyyy").format(portfolio.rebalanceHistory.last.rebalanceDate!)
-                      : "—"),
+              _infoRow(
+                "Last Rebalance",
+                portfolio.rebalanceHistory.last.rebalanceDate != null
+                    ? DateFormat(
+                        "dd MMM yyyy",
+                      ).format(portfolio.rebalanceHistory.last.rebalanceDate!)
+                    : "—",
+              ),
             if (portfolio.nextRebalanceDate != null)
-              _infoRow("Next Rebalance",
-                  DateFormat("dd MMM yyyy").format(portfolio.nextRebalanceDate!)),
+              _infoRow(
+                "Next Rebalance",
+                DateFormat("dd MMM yyyy").format(portfolio.nextRebalanceDate!),
+              ),
             if (portfolio.rebalanceHistory.isNotEmpty)
-              _infoRow("Total Rebalances", "${portfolio.rebalanceHistory.length}"),
+              _infoRow(
+                "Total Rebalances",
+                "${portfolio.rebalanceHistory.length}",
+              ),
             if (portfolio.rebalanceHistory.isNotEmpty) ...[
               const SizedBox(height: 8),
               InkWell(
                 onTap: _showRebalanceHistory,
                 child: Row(
                   children: [
-                    Icon(Icons.history_rounded, size: 18, color: Colors.blue.shade700),
+                    Icon(
+                      Icons.history_rounded,
+                      size: 18,
+                      color: Colors.blue.shade700,
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       "View Rebalance History",
@@ -2391,7 +2925,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       ),
                     ),
                     const Spacer(),
-                    Icon(Icons.chevron_right_rounded, size: 20, color: Colors.blue.shade700),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: Colors.blue.shade700,
+                    ),
                   ],
                 ),
               ),
@@ -2421,7 +2959,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final rawIndexSpots = _indexData.containsKey(_selectedIndex)
         ? _normalizeToBase100(_indexData[_selectedIndex]!)
         : <FlSpot>[];
-    final indexSpots = rawIndexSpots.length != portfolioSpots.length && rawIndexSpots.length >= 2
+    final indexSpots =
+        rawIndexSpots.length != portfolioSpots.length &&
+            rawIndexSpots.length >= 2
         ? _resampleSpots(rawIndexSpots, portfolioSpots.length)
         : rawIndexSpots;
 
@@ -2449,11 +2989,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 gridData: FlGridData(
                   show: true,
                   drawVerticalLine: false,
-                  horizontalInterval: ((maxY - minY) / 4).clamp(1, double.infinity),
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: Colors.grey.shade200,
-                    strokeWidth: 1,
+                  horizontalInterval: ((maxY - minY) / 4).clamp(
+                    1,
+                    double.infinity,
                   ),
+                  getDrawingHorizontalLine: (value) =>
+                      FlLine(color: Colors.grey.shade200, strokeWidth: 1),
                 ),
                 titlesData: FlTitlesData(
                   leftTitles: AxisTitles(
@@ -2462,13 +3003,22 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       reservedSize: 40,
                       getTitlesWidget: (value, meta) => Text(
                         value.isFinite ? value.toInt().toString() : '',
-                        style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.grey.shade500,
+                        ),
                       ),
                     ),
                   ),
-                  bottomTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  bottomTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
                 ),
                 borderData: FlBorderData(show: false),
                 minY: minY - yPadding,
@@ -2501,8 +3051,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   touchTooltipData: LineTouchTooltipData(
                     getTooltipColor: (_) => const Color(0xFF0D1B2A),
                     tooltipBorderRadius: BorderRadius.circular(8),
-                    tooltipPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    tooltipBorder: BorderSide(color: Colors.white.withOpacity(0.15)),
+                    tooltipPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    tooltipBorder: BorderSide(
+                      color: Colors.white.withOpacity(0.15),
+                    ),
                     getTooltipItems: (spots) => spots.map((spot) {
                       final isPortfolio = spot.barIndex == 0;
                       // Portfolio + resampled index share the same x axis,
@@ -2510,8 +3065,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       final isFirst = spot == spots.first;
                       String dateLabel = '';
                       if (isFirst) {
-                        final dateIdx = spot.x.round().clamp(0, _performancePoints.length - 1);
-                        final rawDate = _performancePoints[dateIdx]['date']?.toString();
+                        final dateIdx = spot.x.round().clamp(
+                          0,
+                          _performancePoints.length - 1,
+                        );
+                        final rawDate = _performancePoints[dateIdx]['date']
+                            ?.toString();
                         if (rawDate != null && rawDate.isNotEmpty) {
                           final parsed = DateTime.tryParse(rawDate);
                           dateLabel = parsed != null
@@ -2568,8 +3127,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             children: _indexSymbols.keys.map((name) {
               final isSelected = _selectedIndex == name;
               return FilterChip(
-                label: Text(name, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500,
-                    color: isSelected ? Colors.white : Colors.grey.shade700)),
+                label: Text(
+                  name,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: isSelected ? Colors.white : Colors.grey.shade700,
+                  ),
+                ),
                 selected: isSelected,
                 onSelected: (_) => setState(() => _selectedIndex = name),
                 backgroundColor: Colors.grey.shade100,
@@ -2590,10 +3155,16 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(width: 10, height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
         const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+        ),
       ],
     );
   }
@@ -2603,7 +3174,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     if (source.isEmpty || targetCount <= 0) return [];
     if (source.length == 1) {
       // Single point — extend as flat line across the target range
-      return List.generate(targetCount, (i) => FlSpot(i.toDouble(), source.first.y));
+      return List.generate(
+        targetCount,
+        (i) => FlSpot(i.toDouble(), source.first.y),
+      );
     }
     return List.generate(targetCount, (i) {
       final t = i / (targetCount - 1); // 0.0 to 1.0
@@ -2627,16 +3201,20 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   List<FlSpot> _normalizeToBase100(List<Map<String, dynamic>> points) {
     if (points.isEmpty) return [];
-    final firstValue = (points.first['value'] as num?)?.toDouble() ??
-        (points.first['close'] as num?)?.toDouble() ?? 1.0;
+    final firstValue =
+        (points.first['value'] as num?)?.toDouble() ??
+        (points.first['close'] as num?)?.toDouble() ??
+        1.0;
     // Reject 0, NaN, Infinity — any of these would propagate through the
     // division below into the chart's min/max/interval logic and crash
     // fl_chart's Y axis label builder at `value.toInt()`.
     if (firstValue == 0 || !firstValue.isFinite) return [];
     final out = <FlSpot>[];
     for (int i = 0; i < points.length; i++) {
-      final val = (points[i]['value'] as num?)?.toDouble() ??
-          (points[i]['close'] as num?)?.toDouble() ?? 0;
+      final val =
+          (points[i]['value'] as num?)?.toDouble() ??
+          (points[i]['close'] as num?)?.toDouble() ??
+          0;
       if (!val.isFinite) continue; // skip NaN/Infinity rows
       out.add(FlSpot(i.toDouble(), (val / firstValue) * 100));
     }
@@ -2648,18 +3226,22 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _metricsCardGrouped("Returns & Risk", [
+        _metricsCardGrouped(
+          "Returns & Risk",
           [
-            _metricItem("YTD Return", perf.ytdReturn, isPercent: true),
-            _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
-            _metricItem("CVaR", perf.cvar, isPercent: true),
+            [
+              _metricItem("YTD Return", perf.ytdReturn, isPercent: true),
+              _metricItem("Value at Risk", perf.valueAtRisk, isPercent: true),
+              _metricItem("CVaR", perf.cvar, isPercent: true),
+            ],
+            [
+              _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
+              _metricItem("Total Return", perf.totalReturn, isPercent: true),
+              _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
+            ],
           ],
-          [
-            _metricItem("Max Drawdown", perf.maxDrawdown, isPercent: true),
-            _metricItem("Total Return", perf.totalReturn, isPercent: true),
-            _metricItem("1Y Return", perf.oneYearReturn, isPercent: true),
-          ],
-        ], groupColumns: [3, 3]),
+          groupColumns: [3, 3],
+        ),
         _metricsCardGrouped("Ratios & Timing", [
           [
             _metricItem("Sortino Ratio", perf.sortinoRatio),
@@ -2697,28 +3279,43 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final display = isPercent
         ? "${value.toStringAsFixed(2)}%"
         : value.toStringAsFixed(2);
-    return _metricItemRaw(label, display, valueColor: value >= 0 ? Colors.green.shade700 : Colors.red.shade700);
+    return _metricItemRaw(
+      label,
+      display,
+      valueColor: value >= 0 ? Colors.green.shade700 : Colors.red.shade700,
+    );
   }
 
   static const Map<String, String> _metricTooltips = {
-    'CAGR': 'Compound Annual Growth Rate — annualized return over the entire period.',
+    'CAGR':
+        'Compound Annual Growth Rate — annualized return over the entire period.',
     'Total Return': 'Total cumulative return from inception to date.',
     'YTD Return': 'Year-to-date return — performance since Jan 1 of this year.',
     '1Y Return': 'Return over the last 12 months (252 trading days).',
-    'Volatility': 'Annualized standard deviation of daily returns — measures price fluctuation risk.',
-    'Max Drawdown': 'Largest peak-to-trough decline — worst-case loss if you bought at the peak.',
-    'Value at Risk': 'VaR (95%) — maximum expected daily loss with 95% confidence.',
-    'CVaR': 'Conditional VaR — average loss on days that exceed the VaR threshold (tail risk).',
-    'Sharpe Ratio': 'Risk-adjusted return — excess return per unit of total risk. Above 1 is good, above 2 is excellent.',
-    'Sortino Ratio': 'Like Sharpe but only penalizes downside volatility. Higher is better.',
-    'Profit Factor': 'Gross profit / gross loss. Above 1.5 indicates a profitable strategy.',
-    'Gain to Pain': 'Sum of all returns / sum of negative returns. Higher means better risk/reward.',
+    'Volatility':
+        'Annualized standard deviation of daily returns — measures price fluctuation risk.',
+    'Max Drawdown':
+        'Largest peak-to-trough decline — worst-case loss if you bought at the peak.',
+    'Value at Risk':
+        'VaR (95%) — maximum expected daily loss with 95% confidence.',
+    'CVaR':
+        'Conditional VaR — average loss on days that exceed the VaR threshold (tail risk).',
+    'Sharpe Ratio':
+        'Risk-adjusted return — excess return per unit of total risk. Above 1 is good, above 2 is excellent.',
+    'Sortino Ratio':
+        'Like Sharpe but only penalizes downside volatility. Higher is better.',
+    'Profit Factor':
+        'Gross profit / gross loss. Above 1.5 indicates a profitable strategy.',
+    'Gain to Pain':
+        'Sum of all returns / sum of negative returns. Higher means better risk/reward.',
     'Win Rate': 'Percentage of days with positive returns.',
     'Avg Drawdown': 'Average depth of all drawdown periods.',
-    'Ulcer Index': 'Measures downside volatility based on drawdown depth and duration. Lower is better.',
+    'Ulcer Index':
+        'Measures downside volatility based on drawdown depth and duration. Lower is better.',
     'Best Day': 'Highest single-day return.',
     'Worst Day': 'Lowest single-day return.',
-    'Time in Market': 'Percentage of time the portfolio was invested (not in cash).',
+    'Time in Market':
+        'Percentage of time the portfolio was invested (not in cash).',
   };
 
   Widget _metricItemRaw(String label, String display, {Color? valueColor}) {
@@ -2732,26 +3329,58 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   showDialog(
                     context: context,
                     builder: (_) => AlertDialog(
-                      title: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      content: Text(tooltip, style: const TextStyle(fontSize: 14, height: 1.5)),
-                      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text("OK"))],
+                      title: Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      content: Text(
+                        tooltip,
+                        style: const TextStyle(fontSize: 14, height: 1.5),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text("OK"),
+                        ),
+                      ],
                     ),
                   );
                 },
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
                     const SizedBox(width: 3),
-                    Icon(Icons.info_outline, size: 12, color: Colors.grey.shade400),
+                    Icon(
+                      Icons.info_outline,
+                      size: 12,
+                      color: Colors.grey.shade400,
+                    ),
                   ],
                 ),
               )
-            : Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+            : Text(
+                label,
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+              ),
         const SizedBox(height: 2),
-        Text(display,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-              color: valueColor ?? Colors.grey.shade800)),
+        Text(
+          display,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: valueColor ?? Colors.grey.shade800,
+          ),
+        ),
       ],
     );
   }
@@ -2765,7 +3394,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       for (var j = 0; j < columns; j++) {
         if (j > 0) rowChildren.add(const SizedBox(width: 12));
         rowChildren.add(
-          Expanded(child: i + j < valid.length ? valid[i + j] : const SizedBox.shrink()),
+          Expanded(
+            child: i + j < valid.length
+                ? valid[i + j]
+                : const SizedBox.shrink(),
+          ),
         );
       }
       rows.add(
@@ -2781,22 +3414,36 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     return Column(children: rows);
   }
 
-  Widget _metricsCardGrouped(String title, List<List<Widget?>> groups, {List<int>? groupColumns}) {
+  Widget _metricsCardGrouped(
+    String title,
+    List<List<Widget?>> groups, {
+    List<int>? groupColumns,
+  }) {
     final groupWidgets = <Widget>[];
     for (var i = 0; i < groups.length; i++) {
       final valid = groups[i].whereType<Widget>().toList();
       if (valid.isEmpty) continue;
       if (groupWidgets.isNotEmpty) {
-        groupWidgets.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Divider(height: 1, color: Colors.grey.shade200),
-        ));
+        groupWidgets.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Divider(height: 1, color: Colors.grey.shade200),
+          ),
+        );
       }
-      final cols = (groupColumns != null && i < groupColumns.length) ? groupColumns[i] : 2;
+      final cols = (groupColumns != null && i < groupColumns.length)
+          ? groupColumns[i]
+          : 2;
       groupWidgets.add(_metricsGrid(valid, columns: cols));
     }
     if (groupWidgets.isEmpty) return const SizedBox.shrink();
-    return _section(title, Column(crossAxisAlignment: CrossAxisAlignment.start, children: groupWidgets));
+    return _section(
+      title,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: groupWidgets,
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -2804,7 +3451,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   // ---------------------------------------------------------------------------
 
   Widget _whyStrategyTab() {
-    final hasWhy = portfolio.whyThisStrategy != null && portfolio.whyThisStrategy!.isNotEmpty;
+    final hasWhy =
+        portfolio.whyThisStrategy != null &&
+        portfolio.whyThisStrategy!.isNotEmpty;
     final hasStrategy = portfolio.investmentStrategy.isNotEmpty;
 
     if (!hasWhy && !hasStrategy) {
@@ -2819,7 +3468,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             "Why This Strategy",
             Text(
               portfolio.whyThisStrategy!,
-              style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
+              style: TextStyle(
+                fontSize: 14,
+                color: Colors.grey.shade700,
+                height: 1.5,
+              ),
             ),
           ),
         if (hasStrategy)
@@ -2827,17 +3480,35 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             "Investment Strategy",
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: portfolio.investmentStrategy.map((point) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text("\u2022 ", style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                    Expanded(child: Text(point,
-                      style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4))),
-                  ],
-                ),
-              )).toList(),
+              children: portfolio.investmentStrategy
+                  .map(
+                    (point) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            "\u2022 ",
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              point,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.grey.shade700,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                  .toList(),
             ),
           ),
       ],
@@ -2852,25 +3523,37 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final sections = <MapEntry<String, String?>>[];
     sections.add(MapEntry("Defining the Universe", portfolio.definingUniverse));
     sections.add(MapEntry("Research", portfolio.researchOverView));
-    sections.add(MapEntry("Constituent Screening", portfolio.constituentScreening));
+    sections.add(
+      MapEntry("Constituent Screening", portfolio.constituentScreening),
+    );
     sections.add(MapEntry("Weighting", portfolio.weighting));
     sections.add(MapEntry("Rebalance", portfolio.rebalanceMethodologyText));
     sections.add(MapEntry("Asset Allocation", portfolio.assetAllocationText));
 
-    final validSections = sections.where((e) => e.value != null && e.value!.isNotEmpty).toList();
+    final validSections = sections
+        .where((e) => e.value != null && e.value!.isNotEmpty)
+        .toList();
     if (validSections.isEmpty) {
       return _emptyTabContent("Methodology details not available yet.");
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: validSections.map((entry) => _section(
-        entry.key,
-        Text(
-          entry.value!,
-          style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.5),
-        ),
-      )).toList(),
+      children: validSections
+          .map(
+            (entry) => _section(
+              entry.key,
+              Text(
+                entry.value!,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.grey.shade700,
+                  height: 1.5,
+                ),
+              ),
+            ),
+          )
+          .toList(),
     );
   }
 
@@ -2880,11 +3563,17 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       alignment: Alignment.center,
       child: Column(
         children: [
-          Icon(Icons.info_outline_rounded, size: 40, color: Colors.grey.shade300),
+          Icon(
+            Icons.info_outline_rounded,
+            size: 40,
+            color: Colors.grey.shade300,
+          ),
           const SizedBox(height: 12),
-          Text(message,
+          Text(
+            message,
             style: TextStyle(fontSize: 14, color: Colors.grey.shade500),
-            textAlign: TextAlign.center),
+            textAlign: TextAlign.center,
+          ),
         ],
       ),
     );
@@ -2915,7 +3604,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 // Handle bar
                 Container(
                   margin: const EdgeInsets.only(top: 12, bottom: 4),
-                  width: 40, height: 4,
+                  width: 40,
+                  height: 4,
                   decoration: BoxDecoration(
                     color: Colors.grey.shade300,
                     borderRadius: BorderRadius.circular(2),
@@ -2925,11 +3615,21 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      const Text("Rebalance History",
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                      const Text(
+                        "Rebalance History",
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                       const Spacer(),
-                      Text("${history.length} entries",
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade500)),
+                      Text(
+                        "${history.length} entries",
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.grey.shade500,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -2941,7 +3641,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                     itemCount: history.length,
                     itemBuilder: (_, index) {
                       final entry = history[index];
-                      return _rebalanceHistoryItem(entry, index, history.length);
+                      return _rebalanceHistoryItem(
+                        entry,
+                        index,
+                        history.length,
+                      );
                     },
                   ),
                 ),
@@ -2953,7 +3657,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
-  Widget _rebalanceHistoryItem(RebalanceHistoryEntry entry, int index, int total) {
+  Widget _rebalanceHistoryItem(
+    RebalanceHistoryEntry entry,
+    int index,
+    int total,
+  ) {
     final dateStr = entry.rebalanceDate != null
         ? DateFormat("dd MMM yyyy").format(entry.rebalanceDate!)
         : "Unknown date";
@@ -2969,18 +3677,18 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             child: Column(
               children: [
                 Container(
-                  width: 12, height: 12,
+                  width: 12,
+                  height: 12,
                   decoration: BoxDecoration(
-                    color: index == 0 ? const Color(0xFF1565C0) : Colors.grey.shade300,
+                    color: index == 0
+                        ? const Color(0xFF1565C0)
+                        : Colors.grey.shade300,
                     shape: BoxShape.circle,
                   ),
                 ),
                 if (!isLast)
                   Expanded(
-                    child: Container(
-                      width: 2,
-                      color: Colors.grey.shade200,
-                    ),
+                    child: Container(width: 2, color: Colors.grey.shade200),
                   ),
               ],
             ),
@@ -2999,27 +3707,49 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(dateStr,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  Text(
+                    dateStr,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                   if (entry.adviceEntries.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    ...entry.adviceEntries.take(5).map((stock) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(stock.symbol,
-                            style: TextStyle(fontSize: 13, color: Colors.grey.shade700)),
-                          Text("${stock.weight.toStringAsFixed(2)}%",
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                                color: Colors.grey.shade700)),
-                        ],
-                      ),
-                    )),
+                    ...entry.adviceEntries
+                        .take(5)
+                        .map(
+                          (stock) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  stock.symbol,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                                Text(
+                                  "${stock.weight.toStringAsFixed(2)}%",
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                     if (entry.adviceEntries.length > 5)
                       Text(
                         "+${entry.adviceEntries.length - 5} more",
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade500,
+                        ),
                       ),
                   ],
                 ],
@@ -3041,8 +3771,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: TextStyle(fontSize: 14, color: Colors.grey.shade600)),
-          Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          Text(
+            label,
+            style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+          ),
+          Text(
+            value,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
         ],
       ),
     );
@@ -3066,8 +3802,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 12),
           child,
         ],
@@ -3096,24 +3834,30 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 36, height: 4,
+              width: 36,
+              height: 4,
               decoration: BoxDecoration(
                 color: Colors.grey.shade300,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
             const SizedBox(height: 20),
-            const Text("Rebalance Preference",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const Text(
+              "Rebalance Preference",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
             const SizedBox(height: 8),
-            Text("Choose how to handle small weight changes",
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+            Text(
+              "Choose how to handle small weight changes",
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+            ),
             const SizedBox(height: 20),
             // Option 1: 2% threshold (matches prod option1 = flag 1)
             _prefOption(
               ctx: ctx,
               title: "Ignore Small Changes (2%)",
-              subtitle: "Rebalance only those stocks where the change in allocation is more than 2% of your capital. Avoids small changes and reduces brokerage costs.",
+              subtitle:
+                  "Rebalance only those stocks where the change in allocation is more than 2% of your capital. Avoids small changes and reduces brokerage costs.",
               icon: Icons.filter_alt_outlined,
               color: Colors.orange,
               value: 1,
@@ -3123,7 +3867,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
             _prefOption(
               ctx: ctx,
               title: "Full Rebalance",
-              subtitle: "Rebalance the entire portfolio exactly as per the updated recommendation. Includes even small allocation changes.",
+              subtitle:
+                  "Rebalance the entire portfolio exactly as per the updated recommendation. Includes even small allocation changes.",
               icon: Icons.sync,
               color: Colors.blue,
               value: 0,
@@ -3168,13 +3913,27 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
                   const SizedBox(height: 2),
-                  Text(subtitle, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
                 ],
               ),
             ),
-            Icon(Icons.arrow_forward_ios, size: 16, color: color.withValues(alpha: 0.5)),
+            Icon(
+              Icons.arrow_forward_ios,
+              size: 16,
+              color: color.withValues(alpha: 0.5),
+            ),
           ],
         ),
       ),
@@ -3205,9 +3964,12 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       if (!mounted) return null;
 
       final currentBroker = (userDetails?['user_broker'] ?? '').toString();
-      final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+      final brokerStatus = (userDetails?['connect_broker_status'] ?? '')
+          .toString();
 
-      debugPrint('[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus');
+      debugPrint(
+        '[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus',
+      );
 
       // Matching prod handleCheckStatus → refreshBrokerStatus:
       //   if (freshStatus.broker === undefined || freshStatus.brokerStatus !== "connected")
@@ -3216,26 +3978,37 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
       // Check token_expire from backend (broker tokens typically expire in ~1 hour)
       final tokenExpireStr = (userDetails?['token_expire'] ?? '').toString();
-      final tokenExpire = tokenExpireStr.isNotEmpty ? DateTime.tryParse(tokenExpireStr) : null;
-      final isTokenExpired = tokenExpire != null && DateTime.now().toUtc().isAfter(tokenExpire);
+      final tokenExpire = tokenExpireStr.isNotEmpty
+          ? DateTime.tryParse(tokenExpireStr)
+          : null;
+      final isTokenExpired =
+          tokenExpire != null && DateTime.now().toUtc().isAfter(tokenExpire);
 
-      debugPrint('[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus, hasToken=${jwtToken.isNotEmpty}, tokenExpired=$isTokenExpired');
+      debugPrint(
+        '[DetailPage] refreshBrokerStatus: broker=$currentBroker, status=$brokerStatus, hasToken=${jwtToken.isNotEmpty}, tokenExpired=$isTokenExpired',
+      );
 
       // Show broker selection if:
       //  - DummyBroker (user needs a real broker to execute)
       //  - No broker set / status not connected
       //  - Token missing or expired
-      final needsBrokerConnection = currentBroker.isEmpty ||
+      final needsBrokerConnection =
+          currentBroker.isEmpty ||
           currentBroker == 'DummyBroker' ||
           brokerStatus != 'connected' ||
           jwtToken.isEmpty ||
           isTokenExpired;
 
       if (needsBrokerConnection) {
-        debugPrint('[DetailPage] Broker not ready → showing BrokerSelectionPage');
+        debugPrint(
+          '[DetailPage] Broker not ready → showing BrokerSelectionPage',
+        );
         if (mounted) setState(() => _brokerLoading = false);
         if (!mounted) return null;
-        final result = await BrokerSelectionPage.show(context, email: userEmail!);
+        final result = await BrokerSelectionPage.show(
+          context,
+          email: userEmail!,
+        );
         return result;
       }
 
@@ -3302,7 +4075,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     final cardState = _rebalanceStatus?.cardState;
 
     if (_isSubscribed && userEmail != null) {
-      if (cardState == RebalanceCardState.pending || cardState == RebalanceCardState.failed) {
+      if (cardState == RebalanceCardState.pending ||
+          cardState == RebalanceCardState.failed) {
         label = "Execute Rebalance";
         icon = Icons.sync_rounded;
         bgColor = Colors.orange.shade700;
@@ -3403,7 +4177,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               backgroundColor: bgColor,
               disabledBackgroundColor: bgColor.withOpacity(0.7),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
+                borderRadius: BorderRadius.circular(14),
+              ),
               elevation: 0,
             ),
             icon: const SizedBox.shrink(),
