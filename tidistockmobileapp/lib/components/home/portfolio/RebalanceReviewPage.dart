@@ -138,12 +138,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _canRetryCalculation => _calculationFailed && !_contractBlocking;
 
+  bool get _hasExecutableActions =>
+      actions.any((action) => action.quantity > 0);
+
   bool get _primaryActionDisabled =>
       _alreadyExecuted ||
       _subscriptionAmountNotSet ||
       _lowAllowedBalance ||
       (_contractBlocking && !_canModifyInvestmentForContract) ||
-      (actions.isEmpty &&
+      (!_hasExecutableActions &&
           !_canRetryCalculation &&
           !_canModifyInvestmentForContract);
 
@@ -340,7 +343,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     await _computeRebalanceActions(history);
 
     // DummyBroker mode if no broker connected or DummyBroker is the broker
-    if (_isDummyBrokerMode && actions.isNotEmpty) {
+    if (_isDummyBrokerMode && _hasExecutableActions) {
       _initEditableData();
     }
   }
@@ -532,7 +535,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // ── SERVER-SIDE CALCULATION (rgx_app approach) ──
     final serverActions = await _tryServerSideCalculation();
     if (serverActions != null) {
-      if (serverActions.isEmpty) {
+      // The backend can return informational plan legs with quantity 0. They
+      // are not executable trades and must behave exactly like an empty plan.
+      final executableServerActions = serverActions
+          .where((action) => action.quantity > 0)
+          .toList();
+      if (executableServerActions.isEmpty) {
         // 0 trades = portfolio already aligned. Matching prod
         // UpdateRebalanceModal.js markAsExecuted(): auto-mark as executed
         // so the card greys out with "Already Aligned".
@@ -553,20 +561,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
 
       debugPrint(
-        '[RebalanceReview] Using server-side calculation: ${serverActions.length} actions',
+        '[RebalanceReview] Using server-side calculation: ${executableServerActions.length} executable actions',
       );
       _serverCalculated = true;
 
       // ── Fill missing prices via REST LTP fallback ──
       // Matching prod UpdateRebalanceModal.js: when server returns price=0,
       // fetch live LTP from market-data/ltp endpoint.
-      await _fillMissingPrices(serverActions);
+      await _fillMissingPrices(executableServerActions);
 
       // Check for upcoming corporate actions (matching alphab2b)
-      await _checkUpcomingCorporateActions(serverActions);
+      await _checkUpcomingCorporateActions(executableServerActions);
 
       setState(() {
-        actions = serverActions;
+        actions = executableServerActions;
         loading = false;
       });
       return;
@@ -1436,7 +1444,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // An empty or failed calculation is never executable. In particular this
     // guard runs before broker validation, preventing the old second broker
     // prompt after a DummyBroker calculation failure.
-    if (actions.isEmpty) {
+    if (!_hasExecutableActions) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -2551,7 +2559,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // Terms
                       if (!_contractBlocking &&
                           !_calculationFailed &&
-                          actions.isNotEmpty)
+                          _hasExecutableActions)
                         AnimatedContainer(
                           key: _checkboxKey,
                           duration: const Duration(milliseconds: 300),
@@ -2672,7 +2680,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               ? (_contractActionLabel ?? "Action Required")
                               : _partiallyExecuted
                               ? "Resume Execution"
-                              : actions.isEmpty
+                              : !_hasExecutableActions
                               ? "No Verified Trades"
                               : _isDummyBrokerMode
                               ? "Confirm Manual Execution"
@@ -3318,8 +3326,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   Widget _summary() {
-    final buyCount = actions.where((a) => a.type == _ActionType.buy).length;
-    final sellCount = actions.where((a) => a.type == _ActionType.sell).length;
+    final buyCount = actions
+        .where((a) => a.type == _ActionType.buy && a.quantity > 0)
+        .length;
+    final sellCount = actions
+        .where((a) => a.type == _ActionType.sell && a.quantity > 0)
+        .length;
 
     return Row(
       children: [
@@ -3364,7 +3376,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   Widget _actionsSection() {
-    if (actions.isEmpty) {
+    if (!_hasExecutableActions) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
