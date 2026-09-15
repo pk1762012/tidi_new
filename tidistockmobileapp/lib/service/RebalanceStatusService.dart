@@ -116,12 +116,44 @@ class PendingRebalance {
 class RebalanceStatusService {
   RebalanceStatusService._();
 
-  /// Fetch subscribed strategies via tidi_Front_back (which resolves all emails
-  /// including aqEmail from subscription records), falling back to direct AQ API.
-  /// This fixes the email mismatch issue where the user's login email differs
-  /// from the email used for AQ subscriptions.
+  /// Fetch execution-critical subscription state from AlphaQuark first.
+  ///
+  /// AlphaB2B uses this shared collection as the canonical model-portfolio
+  /// source. Tidi's separate backend can lag a newly published rebalance and
+  /// must not mark it executed before `/rebalance/calculate` runs. Keep the
+  /// Tidi endpoint only as an identity-resolution fallback for accounts whose
+  /// login email differs from their AlphaQuark subscription email.
   static Future<List<dynamic>> _fetchSubscriptions(String email) async {
-    // Primary: tidi_Front_back API (resolves email internally from JWT)
+    // Primary: shared AlphaQuark state, matching AlphaB2B.
+    try {
+      CacheService.instance.invalidate('aq/model-portfolio/subscribed:$email');
+      final response = await AqApiService.instance.getSubscribedStrategies(
+        email,
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final body = json.decode(response.body);
+        final List<dynamic> strategies = body is List
+            ? body
+            : (body is Map
+                  ? (body['subscriptions'] ??
+                        body['subscribedPortfolios'] ??
+                        body['data'] ??
+                        [])
+                  : []);
+        if (strategies.isNotEmpty) {
+          debugPrint(
+            '[RebalanceStatusService] Got ${strategies.length} canonical AQ subscriptions',
+          );
+          return strategies;
+        }
+      }
+    } catch (e) {
+      debugPrint(
+        '[RebalanceStatusService] canonical AQ subscription error (will use identity fallback): $e',
+      );
+    }
+
+    // Fallback: Tidi resolves login email → AQ subscription identity via JWT.
     try {
       final tidiResp = await ApiService().getUserModelPortfolioSubscriptions();
       if (tidiResp.statusCode >= 200 && tidiResp.statusCode < 300) {
@@ -134,31 +166,13 @@ class RebalanceStatusService {
                         body['data'] ??
                         [])
                   : []);
-        if (strategies.isNotEmpty) {
-          debugPrint(
-            '[RebalanceStatusService] Got ${strategies.length} subscriptions via tidi backend',
-          );
-          return strategies;
-        }
+        debugPrint(
+          '[RebalanceStatusService] Got ${strategies.length} subscriptions via Tidi identity fallback',
+        );
+        return strategies;
       }
     } catch (e) {
-      debugPrint(
-        '[RebalanceStatusService] tidi backend error (will fallback): $e',
-      );
-    }
-
-    // Fallback: direct AQ API with provided email
-    CacheService.instance.invalidate('aq/model-portfolio/subscribed:$email');
-    final response = await AqApiService.instance.getSubscribedStrategies(email);
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      final body = json.decode(response.body);
-      final List<dynamic> strategies = body is List
-          ? body
-          : (body['subscribedPortfolios'] ?? body['data'] ?? []);
-      debugPrint(
-        '[RebalanceStatusService] Got ${strategies.length} subscriptions via AQ fallback',
-      );
-      return strategies;
+      debugPrint('[RebalanceStatusService] Tidi identity fallback error: $e');
     }
     return [];
   }
@@ -353,9 +367,30 @@ class RebalanceStatusService {
             [];
         if (rebalanceHistory.isEmpty) continue;
 
-        // Find the latest rebalance with execution status for this user
-        for (final rebalance in rebalanceHistory.reversed) {
-          if (rebalance is! Map) continue;
+        // Match AlphaB2B: identify the newest recommendation by date first,
+        // then inspect only that recommendation's execution. Walking the array
+        // backwards is incorrect because APIs may return newest-first and can
+        // make an older executed/repair row mask a newly published rebalance.
+        final datedRebalances = rebalanceHistory.indexed
+            .where((entry) => entry.$2 is Map)
+            .map((entry) => (entry.$1, Map<String, dynamic>.from(entry.$2)))
+            .toList();
+        datedRebalances.sort((a, b) {
+          final aDate = DateTime.tryParse(
+            (a.$2['rebalanceDate'] ?? a.$2['date'] ?? '').toString(),
+          );
+          final bDate = DateTime.tryParse(
+            (b.$2['rebalanceDate'] ?? b.$2['date'] ?? '').toString(),
+          );
+          if (aDate == null && bDate == null) return b.$1.compareTo(a.$1);
+          if (aDate == null) return 1;
+          if (bDate == null) return -1;
+          final dateOrder = bDate.compareTo(aDate);
+          return dateOrder != 0 ? dateOrder : b.$1.compareTo(a.$1);
+        });
+
+        for (final datedRebalance in datedRebalances.take(1)) {
+          final rebalance = datedRebalance.$2;
 
           final rawExec =
               rebalance['execution'] ??
@@ -364,7 +399,7 @@ class RebalanceStatusService {
 
           // Exact account projection; canonical deployment state is overlaid below.
           final execData = _matchExecution(rawExec, email, connectedBroker);
-          if (execData == null) continue;
+          if (execData == null) break;
 
           final status =
               (execData['executionStatus'] ??

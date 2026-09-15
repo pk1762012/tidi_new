@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tidistockmobileapp/models/rebalance_entry.dart';
 import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 
 void main() {
@@ -44,5 +45,20 @@ void main() {
         RebalanceCardState.failed,
       );
     });
+  });
+
+  test('rebalance history is chronological even when API is newest-first', () {
+    final older = RebalanceHistoryEntry(
+      modelId: 'old-model',
+      rebalanceDate: DateTime.utc(2026, 9, 14),
+    );
+    final newest = RebalanceHistoryEntry(
+      modelId: 'new-model',
+      rebalanceDate: DateTime.utc(2026, 9, 15),
+    );
+
+    final ordered = RebalanceHistoryEntry.chronological([newest, older]);
+
+    expect(ordered.last.modelId, 'new-model');
   });
 }

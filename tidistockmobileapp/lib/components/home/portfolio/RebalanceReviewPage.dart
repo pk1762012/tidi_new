@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
@@ -76,6 +75,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   final ScrollController _scrollController = ScrollController();
   RebalanceHistoryEntry? latestRebalance;
   RebalanceHistoryEntry? previousRebalance;
+  List<RebalanceHistoryEntry> _activeHistory = [];
 
   // Execution status tracking
   bool _alreadyExecuted = false;
@@ -129,7 +129,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   bool _subscriptionAmountNotSet = false;
   bool _lowAllowedBalance = false;
   bool _calculationFailed = false;
-  bool _closingEmptyReview = false;
   double? _minInvestmentValue;
   double? _portfolioCurrentValue; // current market value from server
   double? _requiredMinimumAmount; // required subscription amount from server
@@ -142,6 +141,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _hasExecutableActions =>
       actions.any((action) => action.quantity > 0);
+
+  String get _activeModelId =>
+      latestRebalance?.modelId ??
+      widget.portfolio.strategyId ??
+      widget.portfolio.id;
 
   bool get _primaryActionDisabled =>
       _alreadyExecuted ||
@@ -176,19 +180,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       history = await _fetchEnrichedHistory() ?? history;
     }
 
-    if (history.isEmpty) {
+    _activeHistory = RebalanceHistoryEntry.chronological(history);
+    latestRebalance = _activeHistory.isEmpty ? null : _activeHistory.last;
+    previousRebalance = _activeHistory.length > 1
+        ? _activeHistory[_activeHistory.length - 2]
+        : null;
+
+    if (_activeHistory.isEmpty) {
+      // The Home/Plans payload is intentionally lightweight and can omit
+      // rebalanceHistory. Canonical calculation is still able to resolve the
+      // recommendation from modelName + strategy id, so do not manufacture a
+      // zero-trade page or abort before calling /rebalance/calculate.
       debugPrint(
-        '[RebalanceReview] No rebalance history available after enrichment',
+        '[RebalanceReview] No client history available; calculating from canonical server state',
       );
-      _closeWithoutTradeReview();
-      return;
     }
 
-    latestRebalance = history.last;
-    previousRebalance = history.length > 1 ? history[history.length - 2] : null;
-
     // Check for research report link
-    _researchReportLink = latestRebalance!.researchReportLink;
+    _researchReportLink = latestRebalance?.researchReportLink;
 
     // ── Step 1: Use broker passed from previous screen, or fetch fresh ──
     // Matching prod: broker is already resolved by this point (done in
@@ -291,7 +300,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         '[RebalanceReview] Fresh status fetch failed, falling back to in-memory: $e',
       );
       // Fallback to in-memory data
-      final allExecs = latestRebalance!.subscriberExecutions
+      final allExecs = (latestRebalance?.subscriberExecutions ?? const [])
           .where((e) => e.userEmail == widget.email)
           .toList();
       SubscriberExecution? relevantExec;
@@ -328,17 +337,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     // If already executed with the SAME broker context, skip calculate.
     if (_alreadyExecuted) {
-      _closeWithoutTradeReview();
+      setState(() => loading = false);
       return;
     }
     if (_partiallyExecuted) {
-      _closeWithoutTradeReview();
+      setState(() {
+        _serverErrorMessage =
+            'Broker-verified orders still need Repair. Return to the portfolio and choose Repair; a fresh rebalance was not calculated.';
+        loading = false;
+      });
       return;
     }
 
     // ── Step 4: Calculate rebalance ──
     // This also resets subscriberExecution to "toExecute" on the backend.
-    await _computeRebalanceActions(history);
+    await _computeRebalanceActions(_activeHistory);
 
     // DummyBroker mode if no broker connected or DummyBroker is the broker
     if (_isDummyBrokerMode && _hasExecutableActions) {
@@ -547,11 +560,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               ? '[RebalanceReview] Server returned canonical NONE action — no orders needed today'
               : '[RebalanceReview] Server returned 0 actions — portfolio already aligned',
         );
-        // Persist the aligned state in the background. Navigation must not wait
-        // for two cross-service status writes; that wait was exposing the empty
-        // 0 BUY / 0 SELL page and could leave the customer stranded there.
-        unawaited(_markAsAlreadyAligned());
-        _closeWithoutTradeReview();
+        if (_noActionRequired) {
+          await _markAsAlreadyAligned();
+          if (!mounted) return;
+          Navigator.of(context).pop(true);
+          return;
+        }
+
+        // Never silently convert an unexpected empty/zero response into
+        // success. That hid recommendation-ID/order parsing defects and sent
+        // customers home without ever seeing the stocks they needed to trade.
+        setState(() {
+          _serverErrorMessage =
+              'The latest rebalance returned no verified trades. Refresh the recommendation and calculate again.';
+          _calculationFailed = true;
+          actions = [];
+          loading = false;
+        });
         return;
       }
 
@@ -599,21 +624,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _calculationFailed = true;
       actions = [];
       loading = false;
-    });
-  }
-
-  /// Close the calculation route without ever rendering an empty trade review.
-  ///
-  /// The short delay lets the incoming route transition settle before popping;
-  /// an immediate pop from initState can be ignored while Navigator is locked.
-  /// Returning `true` also tells CurrentHoldingsPreviewPage to close, taking the
-  /// customer back to the refreshed portfolio card instead of a dead-end step.
-  void _closeWithoutTradeReview() {
-    if (_closingEmptyReview) return;
-    _closingEmptyReview = true;
-    Future<void>.delayed(const Duration(milliseconds: 250), () {
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
     });
   }
 
@@ -731,12 +741,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ? widget.portfolio.advisor
         : AqApiService.instance.advisorName;
 
-    final modelId =
-        (widget.portfolio.rebalanceHistory.isNotEmpty
-            ? widget.portfolio.rebalanceHistory.last.modelId
-            : null) ??
-        widget.portfolio.strategyId ??
-        widget.portfolio.id;
+    final modelId = _activeModelId;
 
     try {
       // Step 1: Process-trade with empty trades (matching web markAsExecuted)
@@ -809,11 +814,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Passes broker credentials so CCXT can fetch live holdings.
   Future<List<_RebalanceAction>?> _tryServerSideCalculation() async {
     try {
-      String? modelId;
-      if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-        modelId = widget.portfolio.rebalanceHistory.last.modelId;
-      }
-      modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+      final modelId = _activeModelId;
 
       final broker = _connectedBroker;
       final userBroker = broker?.broker ?? 'DummyBroker';
@@ -1011,11 +1012,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     BrokerConnection broker,
   ) async {
     try {
-      String? modelId;
-      if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-        modelId = widget.portfolio.rebalanceHistory.last.modelId;
-      }
-      modelId ??= widget.portfolio.strategyId ?? widget.portfolio.id;
+      final modelId = _activeModelId;
 
       final advisor = widget.portfolio.advisor.isNotEmpty
           ? widget.portfolio.advisor
@@ -1796,11 +1793,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
 
     // Resolve modelId from latest rebalance history
-    String? modelId;
-    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-      modelId = widget.portfolio.rebalanceHistory.last.modelId;
-    }
-    modelId ??= widget.portfolio.id;
+    final modelId = _activeModelId;
 
     // All real-broker model-portfolio execution goes through the shared
     // guarded orchestrator, matching AlphaB2B's canonical writer. Zerodha is
@@ -2250,11 +2243,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       return;
     }
 
-    String? modelId;
-    if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-      modelId = widget.portfolio.rebalanceHistory.last.modelId;
-    }
-    modelId ??= widget.portfolio.id;
+    final modelId = _activeModelId;
 
     // Show loading
     if (mounted) {
@@ -3741,7 +3730,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   Widget _historySection() {
-    final history = widget.portfolio.rebalanceHistory;
+    final history = _activeHistory;
     if (history.length <= 1) return const SizedBox.shrink();
 
     return Container(

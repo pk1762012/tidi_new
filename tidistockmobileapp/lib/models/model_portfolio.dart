@@ -59,36 +59,87 @@ class PerformanceData {
 
   factory PerformanceData.fromJson(Map<String, dynamic> json) {
     // API returns nested: {returns: {cagr}, ratios: {sharpe}, risk: {volatility}, ...}
-    final returns = json['returns'] is Map ? Map<String, dynamic>.from(json['returns']) : <String, dynamic>{};
-    final ratios  = json['ratios']  is Map ? Map<String, dynamic>.from(json['ratios'])  : <String, dynamic>{};
-    final risk    = json['risk']    is Map ? Map<String, dynamic>.from(json['risk'])    : <String, dynamic>{};
-    final timing  = json['timing']  is Map ? Map<String, dynamic>.from(json['timing'])  : <String, dynamic>{};
-    final general = json['general'] is Map ? Map<String, dynamic>.from(json['general']) : <String, dynamic>{};
+    final returns = json['returns'] is Map
+        ? Map<String, dynamic>.from(json['returns'])
+        : <String, dynamic>{};
+    final ratios = json['ratios'] is Map
+        ? Map<String, dynamic>.from(json['ratios'])
+        : <String, dynamic>{};
+    final risk = json['risk'] is Map
+        ? Map<String, dynamic>.from(json['risk'])
+        : <String, dynamic>{};
+    final timing = json['timing'] is Map
+        ? Map<String, dynamic>.from(json['timing'])
+        : <String, dynamic>{};
+    final general = json['general'] is Map
+        ? Map<String, dynamic>.from(json['general'])
+        : <String, dynamic>{};
 
     return PerformanceData(
-      cagr:           _toDouble(returns['cagr']       ?? json['cagr']),
-      totalReturn:    _toDouble(returns['total']       ?? json['total_return'] ?? json['totalReturn']),
-      ytdReturn:      _toDouble(returns['ytd']         ?? json['ytd_return']   ?? json['ytdReturn']),
-      oneYearReturn:  _toDouble(returns['1y']          ?? returns['1yrReturn'] ?? json['one_year_return'] ?? json['oneYearReturn']),
+      cagr: _toDouble(returns['cagr'] ?? json['cagr']),
+      totalReturn: _toDouble(
+        returns['total'] ?? json['total_return'] ?? json['totalReturn'],
+      ),
+      ytdReturn: _toDouble(
+        returns['ytd'] ?? json['ytd_return'] ?? json['ytdReturn'],
+      ),
+      oneYearReturn: _toDouble(
+        returns['1y'] ??
+            returns['1yrReturn'] ??
+            json['one_year_return'] ??
+            json['oneYearReturn'],
+      ),
       // Backend (cagr_quantstats.py run_all_dict) already multiplies by 100
       // so these are already in percentage — don't double-multiply
-      volatility:     _toDouble(risk['volatility']    ?? risk['volatilityAnnual'] ?? json['volatility']),
-      valueAtRisk:    _toDouble(risk['var']           ?? json['value_at_risk'] ?? json['valueAtRisk']),
-      cvar:           _toDouble(risk['cvar']          ?? json['cvar']),
-      ulcerIndex:     _toDouble(risk['ulcer_index']    ?? json['ulcer_index']  ?? json['ulcerIndex']),
-      maxDrawdown:    _toDouble(json['drawdown']       ?? json['max_drawdown'] ?? json['maxDrawdown']),
-      avgDrawdown:    _toDouble(json['avg_drawdown']   ?? json['avgDrawdown']),
-      longestDdDays:  _toInt(json['longest_dd_days']   ?? json['longestDdDays']),
-      sharpeRatio:    _toDouble(ratios['sharpe']       ?? json['sharpe_ratio'] ?? json['sharpeRatio']),
-      sortinoRatio:   _toDouble(ratios['sortino']      ?? json['sortino_ratio'] ?? json['sortinoRatio']),
-      profitFactor:   _toDouble(ratios['profit_factor'] ?? json['profit_factor'] ?? json['profitFactor']),
-      gainToPain:     _toDouble(ratios['gain_to_pain'] ?? json['gain_to_pain']  ?? json['gainToPain']),
-      winRate:        _toDouble(timing['win_rate']     ?? json['win_rate']      ?? json['winRate']),
-      bestDay:        _toDouble(timing['best_day']     ?? json['best_day']      ?? json['bestDay']),
-      worstDay:       _toDouble(timing['worst_day']    ?? json['worst_day']     ?? json['worstDay']),
-      timeInMarket:   _toDouble(timing['time_in_market'] ?? json['time_in_market'] ?? json['timeInMarket']),
-      startDate:      (general['start_date'] ?? json['start_date'])?.toString() ?? json['startDate']?.toString(),
-      endDate:        (general['end_date']   ?? json['end_date'])?.toString()   ?? json['endDate']?.toString(),
+      volatility: _toDouble(
+        risk['volatility'] ?? risk['volatilityAnnual'] ?? json['volatility'],
+      ),
+      valueAtRisk: _toDouble(
+        risk['var'] ?? json['value_at_risk'] ?? json['valueAtRisk'],
+      ),
+      cvar: _toDouble(risk['cvar'] ?? json['cvar']),
+      ulcerIndex: _toDouble(
+        risk['ulcer_index'] ?? json['ulcer_index'] ?? json['ulcerIndex'],
+      ),
+      maxDrawdown: _toDouble(
+        json['drawdown'] ?? json['max_drawdown'] ?? json['maxDrawdown'],
+      ),
+      avgDrawdown: _toDouble(json['avg_drawdown'] ?? json['avgDrawdown']),
+      longestDdDays: _toInt(json['longest_dd_days'] ?? json['longestDdDays']),
+      sharpeRatio: _toDouble(
+        ratios['sharpe'] ?? json['sharpe_ratio'] ?? json['sharpeRatio'],
+      ),
+      sortinoRatio: _toDouble(
+        ratios['sortino'] ?? json['sortino_ratio'] ?? json['sortinoRatio'],
+      ),
+      profitFactor: _toDouble(
+        ratios['profit_factor'] ??
+            json['profit_factor'] ??
+            json['profitFactor'],
+      ),
+      gainToPain: _toDouble(
+        ratios['gain_to_pain'] ?? json['gain_to_pain'] ?? json['gainToPain'],
+      ),
+      winRate: _toDouble(
+        timing['win_rate'] ?? json['win_rate'] ?? json['winRate'],
+      ),
+      bestDay: _toDouble(
+        timing['best_day'] ?? json['best_day'] ?? json['bestDay'],
+      ),
+      worstDay: _toDouble(
+        timing['worst_day'] ?? json['worst_day'] ?? json['worstDay'],
+      ),
+      timeInMarket: _toDouble(
+        timing['time_in_market'] ??
+            json['time_in_market'] ??
+            json['timeInMarket'],
+      ),
+      startDate:
+          (general['start_date'] ?? json['start_date'])?.toString() ??
+          json['startDate']?.toString(),
+      endDate:
+          (general['end_date'] ?? json['end_date'])?.toString() ??
+          json['endDate']?.toString(),
     );
   }
 
@@ -125,7 +176,7 @@ class ModelPortfolio {
   final String? frequency;
   final DateTime? nextRebalanceDate;
   final String? riskProfile;
-  final String? volatilityLabel;  // "High", "Medium", "Low" — set by RA
+  final String? volatilityLabel; // "High", "Medium", "Low" — set by RA
   final String? image;
   final String? blogLink;
   final String? researchReportLink;
@@ -135,9 +186,9 @@ class ModelPortfolio {
   final String? weighting;
   final String? rebalanceMethodologyText;
   final String? assetAllocationText;
-  final String? planType;           // "onetime" | "recurring" | "combined"
-  final Map<String, int> pricing;   // {"monthly": 999, "quarterly": 2499}
-  final String? strategyId;         // model_portfolio _id for subscribe API
+  final String? planType; // "onetime" | "recurring" | "combined"
+  final Map<String, int> pricing; // {"monthly": 999, "quarterly": 2499}
+  final String? strategyId; // model_portfolio _id for subscribe API
   final List<String> subscribedBy;
   final List<PortfolioStock> stocks;
   final List<RebalanceHistoryEntry> rebalanceHistory;
@@ -199,18 +250,14 @@ class ModelPortfolio {
     }
 
     if (historyRaw != null && historyRaw.isNotEmpty) {
-      rebalanceHistory = historyRaw
-          .whereType<Map>()
-          .map((e) => RebalanceHistoryEntry.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      rebalanceHistory = RebalanceHistoryEntry.chronological(
+        historyRaw.whereType<Map>().map(
+          (e) => RebalanceHistoryEntry.fromJson(Map<String, dynamic>.from(e)),
+        ),
+      );
 
-      final latest = historyRaw.last;
-      if (latest is Map) {
-        final List<dynamic> entries = latest['adviceEntries'] ?? [];
-        stocks = entries
-            .whereType<Map>()
-            .map((e) => PortfolioStock.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+      if (rebalanceHistory.isNotEmpty) {
+        stocks = rebalanceHistory.last.adviceEntries;
       }
     }
 
@@ -272,8 +319,13 @@ class ModelPortfolio {
         for (final opt in onetimeOptions) {
           if (opt is Map) {
             final amount = opt['amount'];
-            final label = (opt['label'] ?? opt['duration']?.toString() ?? 'onetime').toString().toLowerCase();
-            final parsed = amount is num ? amount.toInt() : int.tryParse(amount?.toString() ?? '');
+            final label =
+                (opt['label'] ?? opt['duration']?.toString() ?? 'onetime')
+                    .toString()
+                    .toLowerCase();
+            final parsed = amount is num
+                ? amount.toInt()
+                : int.tryParse(amount?.toString() ?? '');
             if (parsed != null && parsed > 0) {
               pricing[label] = parsed;
             }
@@ -378,14 +430,19 @@ class ModelPortfolio {
       researchReportLink: researchReportLink ?? strategyData.researchReportLink,
       definingUniverse: definingUniverse ?? strategyData.definingUniverse,
       researchOverView: researchOverView ?? strategyData.researchOverView,
-      constituentScreening: constituentScreening ?? strategyData.constituentScreening,
+      constituentScreening:
+          constituentScreening ?? strategyData.constituentScreening,
       weighting: weighting ?? strategyData.weighting,
-      rebalanceMethodologyText: rebalanceMethodologyText ?? strategyData.rebalanceMethodologyText,
-      assetAllocationText: assetAllocationText ?? strategyData.assetAllocationText,
+      rebalanceMethodologyText:
+          rebalanceMethodologyText ?? strategyData.rebalanceMethodologyText,
+      assetAllocationText:
+          assetAllocationText ?? strategyData.assetAllocationText,
       planType: planType ?? strategyData.planType,
       pricing: pricing.isNotEmpty ? pricing : strategyData.pricing,
       strategyId: strategyId ?? strategyData.strategyId ?? strategyData.id,
-      subscribedBy: subscribedBy.isNotEmpty ? subscribedBy : strategyData.subscribedBy,
+      subscribedBy: subscribedBy.isNotEmpty
+          ? subscribedBy
+          : strategyData.subscribedBy,
       stocks: strategyData.stocks,
       rebalanceHistory: strategyData.rebalanceHistory,
       lastUpdated: lastUpdated ?? strategyData.lastUpdated,
@@ -420,9 +477,13 @@ class ModelPortfolio {
       final result = <String, int>{};
       for (final item in raw) {
         if (item is Map) {
-          final tier = (item['tier'] ?? item['name'] ?? item['duration'] ?? 'onetime').toString();
+          final tier =
+              (item['tier'] ?? item['name'] ?? item['duration'] ?? 'onetime')
+                  .toString();
           final amount = item['amount'] ?? item['price'] ?? item['cost'];
-          final parsed = amount is num ? amount.toInt() : int.tryParse(amount.toString());
+          final parsed = amount is num
+              ? amount.toInt()
+              : int.tryParse(amount.toString());
           if (parsed != null && parsed > 0) {
             result[tier] = parsed;
           }

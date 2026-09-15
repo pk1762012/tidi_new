@@ -28,15 +28,37 @@ class RebalanceHistoryEntry {
       updatedModelName: json['updatedModelName'],
       totalInvestmentValue: _toDouble(json['totalInvestmentvalue']),
       researchReportLink: json['rr_link_mpf'],
-      adviceEntries: (json['adviceEntries'] as List<dynamic>?)
+      adviceEntries:
+          (json['adviceEntries'] as List<dynamic>?)
               ?.map((e) => PortfolioStock.fromJson(e))
               .toList() ??
           [],
-      subscriberExecutions: (json['subscriberExecutions'] as List<dynamic>?)
+      subscriberExecutions:
+          (json['subscriberExecutions'] as List<dynamic>?)
               ?.map((e) => SubscriberExecution.fromJson(e))
               .toList() ??
           [],
     );
+  }
+
+  /// Backend responses are not consistent about rebalanceHistory ordering.
+  /// AlphaB2B sorts by rebalanceDate before selecting the active model_Id;
+  /// keep Tidi's list oldest-to-newest so every existing `.last` call has the
+  /// same meaning regardless of whether the API returned newest-first.
+  static List<RebalanceHistoryEntry> chronological(
+    Iterable<RebalanceHistoryEntry> entries,
+  ) {
+    final indexed = entries.indexed.toList();
+    indexed.sort((a, b) {
+      final aDate = a.$2.rebalanceDate;
+      final bDate = b.$2.rebalanceDate;
+      if (aDate == null && bDate == null) return a.$1.compareTo(b.$1);
+      if (aDate == null) return -1;
+      if (bDate == null) return 1;
+      final dateOrder = aDate.compareTo(bDate);
+      return dateOrder != 0 ? dateOrder : a.$1.compareTo(b.$1);
+    });
+    return indexed.map((entry) => entry.$2).toList();
   }
 
   /// Check if a specific user has a pending execution
@@ -50,7 +72,8 @@ class RebalanceHistoryEntry {
 
   bool hasPendingExecution(String email) {
     final exec = getExecutionForUser(email);
-    return exec != null && (exec.status == 'pending' || exec.status == 'toExecute');
+    return exec != null &&
+        (exec.status == 'pending' || exec.status == 'toExecute');
   }
 }
 
