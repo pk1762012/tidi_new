@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:io';
+
 import 'package:tidistockmobileapp/models/rebalance_entry.dart';
 import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 
@@ -60,5 +62,34 @@ void main() {
     final ordered = RebalanceHistoryEntry.chronological([newest, older]);
 
     expect(ordered.last.modelId, 'new-model');
+  });
+
+  test('all normal rebalance entries use the canonical coordinator', () {
+    const entryFiles = [
+      'lib/widgets/PortfolioSummaryCard.dart',
+      'lib/components/home/portfolio/InvestedPortfoliosPage.dart',
+      'lib/components/home/portfolio/PortfolioHoldingsPage.dart',
+      'lib/components/home/portfolio/PendingOrdersPage.dart',
+      'lib/components/home/portfolio/ModelPortfolioListPage.dart',
+      'lib/components/home/portfolio/ModelPortfolioDetailPage.dart',
+    ];
+    for (final path in entryFiles) {
+      final source = File(path).readAsStringSync();
+      expect(
+        source.contains('CurrentHoldingsPreviewPage('),
+        isFalse,
+        reason: '$path must launch through CanonicalRebalanceFlow',
+      );
+    }
+
+    final notification = File(
+      'lib/components/home/portfolio/RebalanceNotificationScreen.dart',
+    ).readAsStringSync();
+    expect(
+      notification.contains('CanonicalRebalanceFlow.openFromIdentity('),
+      isTrue,
+    );
+    expect(notification.contains('ExecutionStatusPage('), isFalse);
+    expect(notification.contains('executeDummyBrokerOrders('), isFalse);
   });
 }

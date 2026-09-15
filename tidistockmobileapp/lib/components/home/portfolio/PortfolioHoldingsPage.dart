@@ -8,7 +8,7 @@ import 'package:tidistockmobileapp/service/DataRepository.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'RebalanceHistoryPage.dart';
-import 'RebalanceReviewPage.dart';
+import 'canonical_rebalance_flow.dart';
 
 class PortfolioHoldingsPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -55,20 +55,27 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
         final bData = await DataRepository.parseJsonMap(brokersResp.body);
         final brokerList = bData['data']?['brokers'] ?? [];
         if (brokerList is List && brokerList.isNotEmpty) {
-          availableBrokers = ['ALL', ...brokerList.map((b) => b['broker'].toString())];
+          availableBrokers = [
+            'ALL',
+            ...brokerList.map((b) => b['broker'].toString()),
+          ];
         }
       }
 
       // Fetch subscription data — invalidate cache first for fresh data
       final broker = selectedBroker == 'ALL' ? null : selectedBroker;
-      CacheService.instance.invalidateByPrefix('aq/subscription-raw:${widget.email}:${widget.portfolio.modelName}');
+      CacheService.instance.invalidateByPrefix(
+        'aq/subscription-raw:${widget.email}:${widget.portfolio.modelName}',
+      );
       final response = await AqApiService.instance.getSubscriptionRawAmount(
         email: widget.email,
         modelName: widget.portfolio.modelName,
         userBroker: broker,
       );
 
-      debugPrint('[Holdings] getSubscriptionRawAmount status=${response.statusCode} body=${response.body.length > 200 ? response.body.substring(0, 200) : response.body}');
+      debugPrint(
+        '[Holdings] getSubscriptionRawAmount status=${response.statusCode} body=${response.body.length > 200 ? response.body.substring(0, 200) : response.body}',
+      );
 
       if (response.statusCode == 200 && mounted) {
         final data = await DataRepository.parseJsonMap(response.body);
@@ -93,7 +100,8 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
     final List<PortfolioHolding> parsed = [];
 
     // Support multiple possible response shapes from the backend
-    final userNetPf = subData['user_net_pf_model'] ??
+    final userNetPf =
+        subData['user_net_pf_model'] ??
         subData['net_pf_model'] ??
         subData['holdings'] ??
         subData['stocks'] ??
@@ -107,7 +115,8 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       if (latest is List) {
         stockList = latest;
       } else if (latest is Map) {
-        stockList = latest['stocks'] ??
+        stockList =
+            latest['stocks'] ??
             latest['holdings'] ??
             latest['stock_list'] ??
             latest['order_results'] ??
@@ -163,16 +172,15 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       // fetchMarketDataLtp expects 'symbol' key (mapped to tradingSymbol internally)
       final orders = holdings
           .where((h) => h.symbol.isNotEmpty && !h.symbol.contains('CASH'))
-          .map((h) => {
-                'symbol': h.symbol,
-                'exchange': h.exchange ?? 'NSE',
-              })
+          .map((h) => {'symbol': h.symbol, 'exchange': h.exchange ?? 'NSE'})
           .toList();
       if (orders.isEmpty) return;
 
       debugPrint('[Holdings] Fetching LTP for ${orders.length} symbols');
       final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
-      debugPrint('[Holdings] LTP fetched: ${ltpMap.length} prices (${ltpMap.entries.take(3).map((e) => '${e.key}=${e.value}').join(', ')})');
+      debugPrint(
+        '[Holdings] LTP fetched: ${ltpMap.length} prices (${ltpMap.entries.take(3).map((e) => '${e.key}=${e.value}').join(', ')})',
+      );
       if (ltpMap.isEmpty || !mounted) return;
 
       // Update holdings with live LTP
@@ -182,17 +190,21 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
         final ltp = ltpMap[h.symbol];
         if (ltp != null && ltp > 0) {
           final pnl = (ltp - h.avgPrice) * h.quantity;
-          final pnlPct = h.avgPrice > 0 ? ((ltp - h.avgPrice) / h.avgPrice) * 100 : 0.0;
-          updated.add(PortfolioHolding(
-            symbol: h.symbol,
-            quantity: h.quantity,
-            avgPrice: h.avgPrice,
-            ltp: ltp,
-            pnl: pnl,
-            pnlPercent: pnlPct,
-            allocationPercent: h.allocationPercent,
-            exchange: h.exchange,
-          ));
+          final pnlPct = h.avgPrice > 0
+              ? ((ltp - h.avgPrice) / h.avgPrice) * 100
+              : 0.0;
+          updated.add(
+            PortfolioHolding(
+              symbol: h.symbol,
+              quantity: h.quantity,
+              avgPrice: h.avgPrice,
+              ltp: ltp,
+              pnl: pnl,
+              pnlPercent: pnlPct,
+              allocationPercent: h.allocationPercent,
+              exchange: h.exchange,
+            ),
+          );
         } else {
           updated.add(h);
         }
@@ -249,8 +261,13 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
                     Padding(
                       padding: const EdgeInsets.only(top: 40),
                       child: Center(
-                        child: Text("No holdings data available.",
-                          style: TextStyle(fontSize: 15, color: Colors.grey.shade500)),
+                        child: Text(
+                          "No holdings data available.",
+                          style: TextStyle(
+                            fontSize: 15,
+                            color: Colors.grey.shade500,
+                          ),
+                        ),
                       ),
                     )
                   else
@@ -292,10 +309,19 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
           initiallyExpanded: false,
           title: Row(
             children: [
-              Icon(Icons.history_rounded, size: 18, color: Colors.grey.shade600),
+              Icon(
+                Icons.history_rounded,
+                size: 18,
+                color: Colors.grey.shade600,
+              ),
               const SizedBox(width: 8),
-              Text("Last Rebalance — $dateStr",
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              Text(
+                "Last Rebalance — $dateStr",
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ],
           ),
           children: [
@@ -327,7 +353,9 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF1565C0),
                   side: const BorderSide(color: Color(0xFF1565C0)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   padding: const EdgeInsets.symmetric(vertical: 8),
                 ),
               ),
@@ -342,9 +370,15 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+        ),
         const SizedBox(height: 2),
-        Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
       ],
     );
   }
@@ -364,18 +398,30 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.portfolio.modelName,
-            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+          Text(
+            widget.portfolio.modelName,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
           const SizedBox(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _headerStat("Invested",
-                  "\u20B9${_currencyFormat.format(totalInvested.round())}"),
-              _headerStat("Current",
-                  "\u20B9${_currencyFormat.format(totalCurrent.round())}"),
-              _headerStat("P&L",
-                  "${isProfit ? '+' : ''}\u20B9${_currencyFormat.format(_totalPnl.abs().round())}"),
+              _headerStat(
+                "Invested",
+                "\u20B9${_currencyFormat.format(totalInvested.round())}",
+              ),
+              _headerStat(
+                "Current",
+                "\u20B9${_currencyFormat.format(totalCurrent.round())}",
+              ),
+              _headerStat(
+                "P&L",
+                "${isProfit ? '+' : ''}\u20B9${_currencyFormat.format(_totalPnl.abs().round())}",
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -387,7 +433,11 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
             ),
             child: Text(
               "${isProfit ? '+' : ''}${_totalPnlPct.toStringAsFixed(2)}% returns",
-              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -399,25 +449,30 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white60, fontSize: 11),
+        ),
         const SizedBox(height: 2),
-        Text(value,
-          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ],
     );
   }
 
   Widget _rebalanceBanner() {
     return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => RebalanceReviewPage(
-              portfolio: widget.portfolio,
-              email: widget.email,
-            ),
-          ),
+      onTap: () async {
+        await CanonicalRebalanceFlow.open(
+          context: context,
+          portfolio: widget.portfolio,
+          email: widget.email,
         );
       },
       child: Container(
@@ -436,16 +491,29 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Rebalance Available",
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-                        color: Colors.orange.shade800)),
-                  Text("Review and execute the latest changes.",
-                    style: TextStyle(fontSize: 12, color: Colors.orange.shade600)),
+                  Text(
+                    "Rebalance Available",
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.orange.shade800,
+                    ),
+                  ),
+                  Text(
+                    "Review and execute the latest changes.",
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.orange.shade600,
+                    ),
+                  ),
                 ],
               ),
             ),
-            Icon(Icons.arrow_forward_ios_rounded,
-                size: 14, color: Colors.orange.shade400),
+            Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 14,
+              color: Colors.orange.shade400,
+            ),
           ],
         ),
       ),
@@ -476,10 +544,14 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
                 color: isSelected ? const Color(0xFF1A237E) : Colors.white,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: isSelected ? const Color(0xFF1A237E) : Colors.grey.shade300),
+                  color: isSelected
+                      ? const Color(0xFF1A237E)
+                      : Colors.grey.shade300,
+                ),
               ),
               child: Center(
-                child: Text(broker,
+                child: Text(
+                  broker,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -505,31 +577,72 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04),
-              blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text("Holdings (${holdings.length})",
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          Text(
+            "Holdings (${holdings.length})",
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 12),
 
           // Header
           Row(
             children: const [
-              Expanded(flex: 3, child: Text("Symbol",
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey))),
-              Expanded(flex: 1, child: Text("Qty",
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
-                textAlign: TextAlign.center)),
-              Expanded(flex: 2, child: Text("Avg / LTP",
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
-                textAlign: TextAlign.center)),
-              Expanded(flex: 2, child: Text("P&L",
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
-                textAlign: TextAlign.right)),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  "Symbol",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 1,
+                child: Text(
+                  "Qty",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  "Avg / LTP",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  "P&L",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                  textAlign: TextAlign.right,
+                ),
+              ),
             ],
           ),
           const Divider(height: 16),
@@ -545,31 +658,56 @@ class _PortfolioHoldingsPageState extends State<PortfolioHoldingsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(h.symbol,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        Text(
+                          h.symbol,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         if (h.exchange != null)
-                          Text(h.exchange!,
-                            style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+                          Text(
+                            h.exchange!,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey.shade500,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                   Expanded(
                     flex: 1,
-                    child: Text("${h.quantity}",
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                      textAlign: TextAlign.center),
+                    child: Text(
+                      "${h.quantity}",
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                   Expanded(
                     flex: 2,
                     child: Column(
                       children: [
-                        Text("\u20B9${h.avgPrice.toStringAsFixed(1)}",
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                          textAlign: TextAlign.center),
+                        Text(
+                          "\u20B9${h.avgPrice.toStringAsFixed(1)}",
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
                         if (h.ltp != null)
-                          Text("\u20B9${h.ltp!.toStringAsFixed(1)}",
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                            textAlign: TextAlign.center),
+                          Text(
+                            "\u20B9${h.ltp!.toStringAsFixed(1)}",
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
                       ],
                     ),
                   ),

@@ -7,7 +7,7 @@ import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
-import 'RebalanceReviewPage.dart';
+import 'canonical_rebalance_flow.dart';
 
 /// Pending orders page — shows individual order statuses after execution.
 /// Matches rgx_app's PendingOrdersModal.
@@ -63,7 +63,9 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
         broker: widget.broker,
       );
 
-      debugPrint('[PendingOrders] getLatestUserPortfolio status=${response.statusCode}');
+      debugPrint(
+        '[PendingOrders] getLatestUserPortfolio status=${response.statusCode}',
+      );
       if (response.statusCode == 200 && mounted) {
         final data = jsonDecode(response.body);
         final orders = _parseOrders(data);
@@ -74,7 +76,9 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
         });
         _startAutoPollingIfNeeded();
       } else {
-        debugPrint('[PendingOrders] getLatestUserPortfolio error body: ${response.body}');
+        debugPrint(
+          '[PendingOrders] getLatestUserPortfolio error body: ${response.body}',
+        );
         if (mounted) {
           setState(() {
             _loading = false;
@@ -103,14 +107,13 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
       final innerData = data['data'];
 
       // Direct top-level
-      orderList = data['order_results'] ??
-          data['orderResults'] ??
-          data['orders'] ??
-          [];
+      orderList =
+          data['order_results'] ?? data['orderResults'] ?? data['orders'] ?? [];
 
       // Inside data wrapper
       if (orderList.isEmpty && innerData is Map) {
-        orderList = innerData['order_results'] ??
+        orderList =
+            innerData['order_results'] ??
             innerData['orderResults'] ??
             innerData['orders'] ??
             [];
@@ -119,11 +122,20 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
         if (orderList.isEmpty) {
           final userNetPf = innerData['user_net_pf_model'];
           if (userNetPf is Map) {
-            orderList = userNetPf['order_results'] ?? userNetPf['stocks'] ?? userNetPf['holdings'] ?? [];
+            orderList =
+                userNetPf['order_results'] ??
+                userNetPf['stocks'] ??
+                userNetPf['holdings'] ??
+                [];
           } else if (userNetPf is List && userNetPf.isNotEmpty) {
             final latest = userNetPf.last;
             if (latest is List) orderList = latest;
-            if (latest is Map) orderList = latest['order_results'] ?? latest['stocks'] ?? latest['holdings'] ?? [];
+            if (latest is Map)
+              orderList =
+                  latest['order_results'] ??
+                  latest['stocks'] ??
+                  latest['holdings'] ??
+                  [];
           }
         }
       }
@@ -132,40 +144,91 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
       if (orderList.isEmpty) {
         final userNetPf = data['user_net_pf_model'];
         if (userNetPf is Map) {
-          orderList = userNetPf['order_results'] ?? userNetPf['stocks'] ?? userNetPf['holdings'] ?? [];
+          orderList =
+              userNetPf['order_results'] ??
+              userNetPf['stocks'] ??
+              userNetPf['holdings'] ??
+              [];
         } else if (userNetPf is List && userNetPf.isNotEmpty) {
           final latest = userNetPf.last;
           if (latest is List) orderList = latest;
-          if (latest is Map) orderList = latest['order_results'] ?? latest['stocks'] ?? latest['holdings'] ?? [];
+          if (latest is Map)
+            orderList =
+                latest['order_results'] ??
+                latest['stocks'] ??
+                latest['holdings'] ??
+                [];
         }
       }
     } else if (data is List) {
       orderList = data;
     }
 
-    debugPrint('[PendingOrders] _parseOrders: found ${orderList.length} orders');
+    debugPrint(
+      '[PendingOrders] _parseOrders: found ${orderList.length} orders',
+    );
 
     for (final order in orderList) {
       if (order is! Map) continue;
-      final symbol = (order['symbol'] ?? order['tradingSymbol'] ?? order['trading_symbol'] ?? '').toString();
+      final symbol =
+          (order['symbol'] ??
+                  order['tradingSymbol'] ??
+                  order['trading_symbol'] ??
+                  '')
+              .toString();
       if (symbol.isEmpty) continue;
 
-      final rawStatus = (order['orderStatus'] ?? order['order_status'] ?? order['status'] ?? order['trade_place_status'] ?? '').toString().toUpperCase();
-      final quantity = (order['quantity'] ?? order['filledQuantity'] ?? order['filled_quantity'] ?? order['qty'] ?? 0);
-      final price = _safeDouble(order['averageEntryPrice'] ?? order['averagePrice'] ?? order['average_price'] ?? order['avgPrice'] ?? order['avg_price'] ?? order['executedPrice'] ?? order['price']);
-      final transactionType = (order['transactionType'] ?? order['transaction_type'] ?? order['type'] ?? '').toString().toUpperCase();
+      final rawStatus =
+          (order['orderStatus'] ??
+                  order['order_status'] ??
+                  order['status'] ??
+                  order['trade_place_status'] ??
+                  '')
+              .toString()
+              .toUpperCase();
+      final quantity =
+          (order['quantity'] ??
+          order['filledQuantity'] ??
+          order['filled_quantity'] ??
+          order['qty'] ??
+          0);
+      final price = _safeDouble(
+        order['averageEntryPrice'] ??
+            order['averagePrice'] ??
+            order['average_price'] ??
+            order['avgPrice'] ??
+            order['avg_price'] ??
+            order['executedPrice'] ??
+            order['price'],
+      );
+      final transactionType =
+          (order['transactionType'] ??
+                  order['transaction_type'] ??
+                  order['type'] ??
+                  '')
+              .toString()
+              .toUpperCase();
       final orderId = (order['orderId'] ?? order['order_id'] ?? '').toString();
-      final message = (order['message'] ?? order['status_message'] ?? order['rejectionReason'] ?? '').toString();
+      final message =
+          (order['message'] ??
+                  order['status_message'] ??
+                  order['rejectionReason'] ??
+                  '')
+              .toString();
 
-      orders.add(_OrderStatus(
-        symbol: symbol,
-        status: rawStatus,
-        quantity: quantity is num ? quantity.toInt() : int.tryParse(quantity.toString()) ?? 0,
-        price: price,
-        transactionType: transactionType,
-        orderId: orderId,
-        message: message,
-      ));
+      orders.add(
+        _OrderStatus(
+          symbol: symbol,
+          status: rawStatus,
+          quantity: quantity is num
+              ? quantity.toInt()
+              : int.tryParse(quantity.toString()) ?? 0,
+          price: price,
+          transactionType: transactionType,
+          orderId: orderId,
+          message: message,
+        ),
+      );
     }
 
     return orders;
@@ -240,7 +303,9 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
       final proceed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: const Text("Zerodha Orders", style: TextStyle(fontSize: 18)),
           content: const Text(
             "Please cancel pending orders from the Kite app, then return here to retry the rebalance.",
@@ -256,7 +321,9 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.orange.shade700,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
               child: const Text("Retry Rebalance"),
             ),
@@ -276,7 +343,9 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
               broker: widget.broker,
             );
           } catch (e) {
-            debugPrint('[PendingOrders] cancelOrder ${order.orderId} error: $e');
+            debugPrint(
+              '[PendingOrders] cancelOrder ${order.orderId} error: $e',
+            );
           }
         }
       }
@@ -294,16 +363,14 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
       debugPrint('[PendingOrders] resetExecution error: $e');
     }
 
-    // Navigate to RebalanceReviewPage
+    // Re-enter the one canonical holdings → calculation → review flow.
     if (!mounted) return;
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => RebalanceReviewPage(
-          portfolio: widget.portfolio,
-          email: widget.email,
-        ),
-      ),
+    await CanonicalRebalanceFlow.open(
+      context: context,
+      portfolio: widget.portfolio,
+      email: widget.email,
+      userBroker: widget.broker,
+      replaceCurrentRoute: true,
     );
   }
 
@@ -340,8 +407,13 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
                               color: Colors.red.shade50,
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(_error!,
-                                style: TextStyle(fontSize: 13, color: Colors.red.shade700)),
+                            child: Text(
+                              _error!,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.red.shade700,
+                              ),
+                            ),
                           ),
                         ..._orders.map((o) => _orderRow(o)),
                       ],
@@ -396,7 +468,10 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
           Text(
             headerTitle,
             style: const TextStyle(
-                fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -406,8 +481,12 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
           if (_refreshing) ...[
             const SizedBox(height: 10),
             const SizedBox(
-              width: 20, height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
             ),
           ],
         ],
@@ -437,11 +516,23 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
         ),
         child: Column(
           children: [
-            Text("$count",
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: color)),
+            Text(
+              "$count",
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
             const SizedBox(height: 2),
-            Text(label,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
           ],
         ),
       ),
@@ -479,8 +570,13 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(order.symbol,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(
+                  order.symbol,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   "${order.transactionType} x ${order.quantity}"
@@ -488,20 +584,31 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                 ),
                 if (order.isRejected && order.message.isNotEmpty)
-                  Text(order.message,
-                      style: TextStyle(fontSize: 11, color: Colors.red.shade400),
-                      maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(
+                    order.message,
+                    style: TextStyle(fontSize: 11, color: Colors.red.shade400),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
               ],
             ),
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(order.status,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+              Text(
+                order.status,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
               if (order.orderId.isNotEmpty)
-                Text("#${order.orderId}",
-                    style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+                Text(
+                  "#${order.orderId}",
+                  style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
+                ),
             ],
           ),
         ],
@@ -517,7 +624,13 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, -4))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 10,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -539,12 +652,17 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
                       widget.broker.toLowerCase() == 'zerodha'
                           ? "Retry Rebalance"
                           : "Cancel & Retry",
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.orange.shade700,
                       foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       elevation: 0,
                     ),
                   ),
@@ -556,17 +674,25 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
               child: OutlinedButton.icon(
                 onPressed: _refreshing ? null : _refreshOrderStatus,
                 icon: _refreshing
-                    ? const SizedBox(width: 16, height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : const Icon(Icons.refresh, size: 18),
                 label: Text(
                   _refreshing ? "Checking..." : "Refresh Status",
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: Color(0xFF1A237E)),
                   foregroundColor: const Color(0xFF1A237E),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
               ),
             ),
@@ -579,10 +705,14 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
                 style: OutlinedButton.styleFrom(
                   side: BorderSide(color: Colors.grey.shade400),
                   foregroundColor: Colors.grey.shade700,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
-                child: const Text("Back",
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                child: const Text(
+                  "Back",
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ],
@@ -612,10 +742,24 @@ class _OrderStatus {
   });
 
   static const _filledStatuses = {'COMPLETE', 'TRADED', 'FILLED', 'SUCCESS'};
-  static const _pendingStatuses = {'OPEN', 'PENDING', 'TRANSIT', 'TRIGGER PENDING', 'AFTER MARKET ORDER REQ RECEIVED'};
-  static const _rejectedStatuses = {'REJECTED', 'CANCELLED', 'CANCELED', 'FAILED', 'ERROR'};
+  static const _pendingStatuses = {
+    'OPEN',
+    'PENDING',
+    'TRANSIT',
+    'TRIGGER PENDING',
+    'AFTER MARKET ORDER REQ RECEIVED',
+  };
+  static const _rejectedStatuses = {
+    'REJECTED',
+    'CANCELLED',
+    'CANCELED',
+    'FAILED',
+    'ERROR',
+  };
 
   bool get isFilled => _filledStatuses.contains(status);
-  bool get isPending => _pendingStatuses.contains(status) || (!isFilled && !isRejected && status.isNotEmpty);
+  bool get isPending =>
+      _pendingStatuses.contains(status) ||
+      (!isFilled && !isRejected && status.isNotEmpty);
   bool get isRejected => _rejectedStatuses.contains(status);
 }

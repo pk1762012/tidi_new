@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/model_portfolio.dart';
 import 'ApiService.dart';
 import 'AqApiService.dart';
 import 'CacheService.dart';
@@ -175,6 +176,83 @@ class RebalanceStatusService {
       debugPrint('[RebalanceStatusService] Tidi identity fallback error: $e');
     }
     return [];
+  }
+
+  /// Resolve the user's canonical subscribed portfolio for any rebalance
+  /// entry point (home, list, detail, retry, or notification).
+  ///
+  /// Notification payload trades are deliberately not used here: they are a
+  /// wake-up hint and may be stale by the time the customer opens the app.
+  static Future<ModelPortfolio?> resolveSubscribedPortfolio({
+    required String email,
+    required String modelName,
+    String? modelId,
+  }) async {
+    final subscriptions = await _fetchSubscriptions(email);
+    final normalizedName = modelName.trim().toLowerCase();
+    final normalizedId = (modelId ?? '').trim();
+
+    ModelPortfolio? matched;
+    for (final raw in subscriptions.whereType<Map>()) {
+      try {
+        final rawMap = Map<String, dynamic>.from(raw);
+        final nestedModel = rawMap['model'];
+        final normalized = nestedModel is Map
+            ? <String, dynamic>{
+                ...Map<String, dynamic>.from(nestedModel),
+                ...rawMap,
+              }
+            : rawMap;
+        final portfolio = ModelPortfolio.fromJson(normalized);
+        final ids = <String>{
+          portfolio.id,
+          if (portfolio.strategyId != null) portfolio.strategyId!,
+          ...portfolio.rebalanceHistory
+              .map((entry) => entry.modelId)
+              .whereType<String>(),
+        }..removeWhere((id) => id.trim().isEmpty);
+        final nameMatches =
+            normalizedName.isNotEmpty &&
+            portfolio.modelName.trim().toLowerCase() == normalizedName;
+        final idMatches = normalizedId.isNotEmpty && ids.contains(normalizedId);
+        if (nameMatches || idMatches) {
+          matched = portfolio;
+          break;
+        }
+      } catch (e) {
+        debugPrint(
+          '[RebalanceStatusService] Skipping malformed subscription while resolving $modelName: $e',
+        );
+      }
+    }
+
+    if (matched == null) return null;
+
+    // Enrich the subscription with the latest canonical recommendation. The
+    // review page repeats this fetch defensively before calculation.
+    try {
+      CacheService.instance.invalidate(
+        'aq/model-portfolio/strategy:${matched.modelName}',
+      );
+      final response = await AqApiService.instance.getStrategyDetails(
+        matched.modelName,
+      );
+      if (response.statusCode == 200) {
+        final decoded = json.decode(response.body);
+        if (decoded is Map) {
+          final strategy = ModelPortfolio.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+          matched = matched.mergeStrategyData(strategy);
+        }
+      }
+    } catch (e) {
+      debugPrint(
+        '[RebalanceStatusService] Strategy enrichment failed for $modelName: $e',
+      );
+    }
+
+    return matched;
   }
 
   static Future<Map<String, Map<String, dynamic>>> _fetchCanonicalDeployments(

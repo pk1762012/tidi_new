@@ -9,10 +9,10 @@ import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 
 import '../components/home/portfolio/BrokerSelectionPage.dart';
-import '../components/home/portfolio/CurrentHoldingsPreviewPage.dart';
 import '../components/home/portfolio/ModelPortfolioDetailPage.dart';
 import '../components/home/portfolio/ModelPortfolioListPage.dart';
 import '../components/home/portfolio/PendingOrdersPage.dart';
+import '../components/home/portfolio/canonical_rebalance_flow.dart';
 import '../models/broker_connection.dart';
 import '../models/model_portfolio.dart';
 import '../service/RebalanceStatusService.dart';
@@ -727,16 +727,12 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
           }
 
           if (!context.mounted) return;
-          await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CurrentHoldingsPreviewPage(
-                portfolio: portfolio,
-                email: _userEmail!,
-                brokerConnection: broker,
-                userBroker: broker?.broker ?? status?.broker,
-              ),
-            ),
+          await CanonicalRebalanceFlow.open(
+            context: context,
+            portfolio: portfolio,
+            email: _userEmail!,
+            brokerConnection: broker,
+            userBroker: broker?.broker ?? status?.broker,
           );
         }
         // Refresh status on return

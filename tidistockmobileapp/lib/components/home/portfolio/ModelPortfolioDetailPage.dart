@@ -26,8 +26,8 @@ import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
 
 import 'BrokerSelectionPage.dart';
-import 'CurrentHoldingsPreviewPage.dart';
 import 'RebalanceReviewPage.dart';
+import 'canonical_rebalance_flow.dart';
 import 'InvestInPlanSheet.dart';
 import 'InvestmentModal.dart';
 import 'PendingOrdersPage.dart';
@@ -1103,17 +1103,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                             } catch (_) {}
                           }
                           if (!mounted) return;
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => CurrentHoldingsPreviewPage(
-                                portfolio: portfolio,
-                                email: userEmail!,
-                                rebalanceFlag: prefFlag,
-                                brokerConnection: broker,
-                              ),
-                            ),
-                          ).then((_) => _checkPendingRebalance());
+                          await CanonicalRebalanceFlow.open(
+                            context: context,
+                            portfolio: portfolio,
+                            email: userEmail!,
+                            rebalanceFlag: prefFlag,
+                            brokerConnection: broker,
+                          );
+                          _checkPendingRebalance();
                         },
                   icon: Icon(
                     (_rebalanceStatus?.cardState ==
@@ -1476,17 +1473,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           if (broker == null || !mounted) return;
           final prefFlag = await _showRebalancePreferenceSheet();
           if (prefFlag == null || !mounted) return;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CurrentHoldingsPreviewPage(
-                portfolio: portfolio,
-                email: userEmail!,
-                rebalanceFlag: prefFlag,
-                brokerConnection: broker,
-              ),
-            ),
-          ).then((_) => _checkPendingRebalance());
+          await CanonicalRebalanceFlow.open(
+            context: context,
+            portfolio: portfolio,
+            email: userEmail!,
+            rebalanceFlag: prefFlag,
+            brokerConnection: broker,
+          );
+          _checkPendingRebalance();
         }
       },
       child: Container(
@@ -4085,17 +4079,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           if (broker == null || !mounted) return;
           final prefFlag = await _showRebalancePreferenceSheet();
           if (prefFlag == null || !mounted) return;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CurrentHoldingsPreviewPage(
-                portfolio: portfolio,
-                email: userEmail!,
-                rebalanceFlag: prefFlag,
-                brokerConnection: broker,
-              ),
-            ),
-          ).then((_) => _checkPendingRebalance());
+          await CanonicalRebalanceFlow.open(
+            context: context,
+            portfolio: portfolio,
+            email: userEmail!,
+            rebalanceFlag: prefFlag,
+            brokerConnection: broker,
+          );
+          _checkPendingRebalance();
         };
       } else if (cardState == RebalanceCardState.partiallyExecuted) {
         label = "Retry Rebalance";
@@ -4106,17 +4097,14 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           if (broker == null || !mounted) return;
           final prefFlag = await _showRebalancePreferenceSheet();
           if (prefFlag == null || !mounted) return;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CurrentHoldingsPreviewPage(
-                portfolio: portfolio,
-                email: userEmail!,
-                rebalanceFlag: prefFlag,
-                brokerConnection: broker,
-              ),
-            ),
-          ).then((_) => _checkPendingRebalance());
+          await CanonicalRebalanceFlow.open(
+            context: context,
+            portfolio: portfolio,
+            email: userEmail!,
+            rebalanceFlag: prefFlag,
+            brokerConnection: broker,
+          );
+          _checkPendingRebalance();
         };
       } else if (cardState == RebalanceCardState.pendingVerification) {
         label = "Check Order Status";

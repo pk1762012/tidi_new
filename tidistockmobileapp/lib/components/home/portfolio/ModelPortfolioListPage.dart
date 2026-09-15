@@ -15,11 +15,10 @@ import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
 
 import '../../../service/RebalanceStatusService.dart';
 import 'BrokerHoldingsCards.dart';
-import 'CurrentHoldingsPreviewPage.dart';
 import 'ModelPortfolioDetailPage.dart';
 import 'InvestedPortfoliosPage.dart';
 import 'PendingOrdersPage.dart';
-import 'RebalanceReviewPage.dart';
+import 'canonical_rebalance_flow.dart';
 
 class ModelPortfolioListPage extends StatefulWidget {
   const ModelPortfolioListPage({super.key});
@@ -1472,16 +1471,12 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
     // Step 2: Navigate to current holdings → review
     final broker = rebalance['broker'] ?? 'DummyBroker';
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => CurrentHoldingsPreviewPage(
-          portfolio: portfolio,
-          email: userEmail!,
-          rebalanceFlag: prefFlag,
-          userBroker: broker,
-        ),
-      ),
+    await CanonicalRebalanceFlow.open(
+      context: context,
+      portfolio: portfolio,
+      email: userEmail!,
+      rebalanceFlag: prefFlag,
+      userBroker: broker,
     );
     // Refresh after returning
     await _init();
@@ -1626,16 +1621,12 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                 );
                 if (prefFlag == null || !mounted) return;
                 // Step 2: Navigate to current holdings
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => CurrentHoldingsPreviewPage(
-                      portfolio: portfolio,
-                      email: userEmail!,
-                      rebalanceFlag: prefFlag,
-                      userBroker: status.broker,
-                    ),
-                  ),
+                await CanonicalRebalanceFlow.open(
+                  context: context,
+                  portfolio: portfolio,
+                  email: userEmail!,
+                  rebalanceFlag: prefFlag,
+                  userBroker: status.broker,
                 );
               }
               // Refresh status on return
