@@ -85,8 +85,14 @@ class _StockItem {
   });
 
   bool get isFailed =>
-      const ['REJECTED', 'rejected', 'Rejected', 'cancelled', 'CANCELLED', 'Cancelled']
-          .contains(orderStatus) ||
+      const [
+        'REJECTED',
+        'rejected',
+        'Rejected',
+        'cancelled',
+        'CANCELLED',
+        'Cancelled',
+      ].contains(orderStatus) ||
       const ['failed', 'failure'].contains(rebalanceStatus);
 
   double get investedValue => avgPrice * quantity;
@@ -95,21 +101,21 @@ class _StockItem {
   double get pnlPct => investedValue > 0 ? (pnl / investedValue) * 100 : 0;
 
   Map<String, dynamic> toApiJson() => {
-        'symbol': symbol,
-        'exchange': exchange,
-        'quantity': quantity.toString(),
-        'filledShares': quantity.toString(),
-        'transactionType': transactionType,
-        'averageEntryPrice': avgPrice,
-        'averagePrice': avgPrice,
-        'orderStatus': orderStatus,
-        'rebalance_status': rebalanceStatus,
-        'uniqueOrderId': '',
-        'orderId': '',
-        'productType': 'DELIVERY',
-        'orderType': 'MARKET',
-        'user_broker': '',
-      };
+    'symbol': symbol,
+    'exchange': exchange,
+    'quantity': quantity.toString(),
+    'filledShares': quantity.toString(),
+    'transactionType': transactionType,
+    'averageEntryPrice': avgPrice,
+    'averagePrice': avgPrice,
+    'orderStatus': orderStatus,
+    'rebalance_status': rebalanceStatus,
+    'uniqueOrderId': '',
+    'orderId': '',
+    'productType': 'DELIVERY',
+    'orderType': 'MARKET',
+    'user_broker': '',
+  };
 }
 
 enum _ViewMode { viewing, editing, confirmFailed }
@@ -163,7 +169,9 @@ class _CurrentHoldingsPreviewPageState
     _resolvedBroker = widget.brokerConnection?.broker ?? widget.userBroker;
     _resolvedBrokerConnection = widget.brokerConnection;
 
-    debugPrint('[HoldingsPreview] _initWithBrokerCheck: userBroker=${widget.userBroker}, brokerConnection=${widget.brokerConnection?.broker}, resolvedBroker=$_resolvedBroker');
+    debugPrint(
+      '[HoldingsPreview] _initWithBrokerCheck: userBroker=${widget.userBroker}, brokerConnection=${widget.brokerConnection?.broker}, resolvedBroker=$_resolvedBroker',
+    );
 
     // If broker was already resolved by the caller, trust it — don't re-prompt.
     // This covers both real brokers (with credentials) and DummyBroker.
@@ -172,12 +180,22 @@ class _CurrentHoldingsPreviewPageState
         _resolvedBroker!.isNotEmpty) {
       if (_resolvedBroker == 'DummyBroker') {
         // DummyBroker is a valid selection — skip broker check
-        debugPrint('[HoldingsPreview] DummyBroker passed, skipping broker check');
+        debugPrint(
+          '[HoldingsPreview] DummyBroker passed, skipping broker check',
+        );
         _fetchHoldings();
         return;
-      } else if ((widget.brokerConnection!.jwtToken ?? '').isNotEmpty &&
+      } else if (widget.brokerConnection!.isConnected &&
           !widget.brokerConnection!.isTokenExpired) {
-        debugPrint('[HoldingsPreview] Valid BrokerConnection passed, skipping check');
+        // BrokerSelectionPage returns only after the connect flow succeeds.
+        // Its broker-list refresh may intentionally omit jwtToken; requiring
+        // that redacted field here reopened the broker chooser immediately,
+        // producing two connection screens. Reuse the successful preflight,
+        // as AlphaB2B does, and refresh credentials only when proceeding to
+        // the calculation.
+        debugPrint(
+          '[HoldingsPreview] Connected broker handoff passed, skipping duplicate gate',
+        );
         _fetchHoldings();
         return;
       }
@@ -186,28 +204,44 @@ class _CurrentHoldingsPreviewPageState
     // Always verify from API — broker name may come from pending rebalance
     // data, a stale connection, or DummyBroker that needs upgrading.
     AqApiService.instance.invalidateUserCache();
-    final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+    final userDetails = await AqApiService.instance.getUserDetails(
+      widget.email,
+    );
     final currentBroker = (userDetails?['user_broker'] ?? '').toString();
-    final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+    final brokerStatus = (userDetails?['connect_broker_status'] ?? '')
+        .toString();
     final jwtToken = (userDetails?['jwtToken'] ?? '').toString();
     final tokenExpireStr = (userDetails?['token_expire'] ?? '').toString();
-    final tokenExpire = tokenExpireStr.isNotEmpty ? DateTime.tryParse(tokenExpireStr) : null;
-    final isTokenExpired = tokenExpire != null && DateTime.now().toUtc().isAfter(tokenExpire);
+    final tokenExpire = tokenExpireStr.isNotEmpty
+        ? DateTime.tryParse(tokenExpireStr)
+        : null;
+    final isTokenExpired =
+        tokenExpire != null && DateTime.now().toUtc().isAfter(tokenExpire);
 
-    debugPrint('[HoldingsPreview] API check: broker=$currentBroker, status=$brokerStatus, hasToken=${jwtToken.isNotEmpty}, tokenExpired=$isTokenExpired');
+    debugPrint(
+      '[HoldingsPreview] API check: broker=$currentBroker, status=$brokerStatus, hasToken=${jwtToken.isNotEmpty}, tokenExpired=$isTokenExpired',
+    );
 
     // Show broker selection if broker is missing, DummyBroker, token empty, or expired
-    final needsBrokerConnection = currentBroker.isEmpty ||
+    final needsBrokerConnection =
+        currentBroker.isEmpty ||
         currentBroker == 'DummyBroker' ||
         brokerStatus != 'connected' ||
         jwtToken.isEmpty ||
         isTokenExpired;
 
     if (needsBrokerConnection) {
-      debugPrint('[HoldingsPreview] Broker not ready, showing BrokerSelectionPage');
+      debugPrint(
+        '[HoldingsPreview] Broker not ready, showing BrokerSelectionPage',
+      );
       if (!mounted) return;
-      final result = await BrokerSelectionPage.show(context, email: widget.email);
-      debugPrint('[HoldingsPreview] BrokerSelectionPage result: ${result?.broker}');
+      final result = await BrokerSelectionPage.show(
+        context,
+        email: widget.email,
+      );
+      debugPrint(
+        '[HoldingsPreview] BrokerSelectionPage result: ${result?.broker}',
+      );
       if (result == null) {
         if (mounted) Navigator.pop(context);
         return;
@@ -215,7 +249,9 @@ class _CurrentHoldingsPreviewPageState
       _resolvedBroker = result.broker;
       _resolvedBrokerConnection = result;
     } else {
-      debugPrint('[HoldingsPreview] Broker connected & valid, proceeding with $currentBroker');
+      debugPrint(
+        '[HoldingsPreview] Broker connected & valid, proceeding with $currentBroker',
+      );
       _resolvedBroker = currentBroker;
     }
 
@@ -251,7 +287,9 @@ class _CurrentHoldingsPreviewPageState
         email: widget.email,
         modelName: widget.portfolio.modelName,
       );
-      debugPrint('[MPStatus] getLatestUserPortfolio status=${response.statusCode}');
+      debugPrint(
+        '[MPStatus] getLatestUserPortfolio status=${response.statusCode}',
+      );
 
       if (response.statusCode == 200 && mounted) {
         final data = jsonDecode(response.body);
@@ -260,7 +298,9 @@ class _CurrentHoldingsPreviewPageState
         if (innerData is Map) {
           // Log which broker the data belongs to for debugging
           final dataBroker = (innerData['user_broker'] ?? '').toString();
-          debugPrint('[MPStatus] DB data broker=$dataBroker, current broker=$_resolvedBroker');
+          debugPrint(
+            '[MPStatus] DB data broker=$dataBroker, current broker=$_resolvedBroker',
+          );
 
           // Extract portfolio doc ID (matches prod _id.$oid)
           final idField = innerData['_id'];
@@ -286,7 +326,8 @@ class _CurrentHoldingsPreviewPageState
               orderResults = latest['order_results'] ?? latest['stocks'] ?? [];
             }
           } else if (userNetPf is Map) {
-            orderResults = userNetPf['order_results'] ?? userNetPf['stocks'] ?? [];
+            orderResults =
+                userNetPf['order_results'] ?? userNetPf['stocks'] ?? [];
           }
 
           if (orderResults.isNotEmpty) {
@@ -314,7 +355,9 @@ class _CurrentHoldingsPreviewPageState
     // the user hasn't executed any orders for this portfolio with their current
     // broker yet → show "No Holdings Yet" (matching prod which only uses
     // user-portfolio/latest, no subscription-raw-amount fallback).
-    if (_resolvedBroker == null || _resolvedBroker!.isEmpty || _resolvedBroker == 'DummyBroker') {
+    if (_resolvedBroker == null ||
+        _resolvedBroker!.isEmpty ||
+        _resolvedBroker == 'DummyBroker') {
       try {
         final response = await AqApiService.instance.getSubscriptionRawAmount(
           email: widget.email,
@@ -331,9 +374,10 @@ class _CurrentHoldingsPreviewPageState
       } catch (e) {
         debugPrint('[MPStatus] getSubscriptionRawAmount error: $e');
       }
-
     } else {
-      debugPrint('[MPStatus] No execution data for $_resolvedBroker — showing No Holdings Yet');
+      debugPrint(
+        '[MPStatus] No execution data for $_resolvedBroker — showing No Holdings Yet',
+      );
     }
 
     if (mounted) setState(() => _loading = false);
@@ -347,25 +391,37 @@ class _CurrentHoldingsPreviewPageState
       if (symbol.isEmpty || symbol.contains('CASH')) continue;
 
       final qty = item['quantity'] ?? item['qty'] ?? item['filledShares'] ?? 0;
-      final quantity = qty is num ? qty.toInt() : int.tryParse(qty.toString()) ?? 0;
-      final avgPrice = _toDouble(item['averageEntryPrice'] ?? item['averagePrice'] ??
-          item['average_price'] ?? item['avgPrice'] ?? item['price'] ?? 0);
-      final ltp = _toDouble(item['ltp'] ?? item['lastPrice'] ?? item['currentPrice'] ?? 0);
+      final quantity = qty is num
+          ? qty.toInt()
+          : int.tryParse(qty.toString()) ?? 0;
+      final avgPrice = _toDouble(
+        item['averageEntryPrice'] ??
+            item['averagePrice'] ??
+            item['average_price'] ??
+            item['avgPrice'] ??
+            item['price'] ??
+            0,
+      );
+      final ltp = _toDouble(
+        item['ltp'] ?? item['lastPrice'] ?? item['currentPrice'] ?? 0,
+      );
       final exchange = (item['exchange'] ?? 'NSE').toString();
       final txnType = (item['transactionType'] ?? 'BUY').toString();
       final orderStatus = (item['orderStatus'] ?? 'complete').toString();
       final rebalStatus = (item['rebalance_status'] ?? 'success').toString();
 
-      parsed.add(_StockItem(
-        symbol: symbol,
-        exchange: exchange,
-        quantity: quantity,
-        avgPrice: avgPrice,
-        ltp: ltp,
-        transactionType: txnType,
-        orderStatus: orderStatus,
-        rebalanceStatus: rebalStatus,
-      ));
+      parsed.add(
+        _StockItem(
+          symbol: symbol,
+          exchange: exchange,
+          quantity: quantity,
+          avgPrice: avgPrice,
+          ltp: ltp,
+          transactionType: txnType,
+          orderStatus: orderStatus,
+          rebalanceStatus: rebalStatus,
+        ),
+      );
     }
 
     // For confirmFailed: show all. For viewing: filter out failed.
@@ -393,7 +449,10 @@ class _CurrentHoldingsPreviewPageState
   /// P&L shows zero — Bugs-Prod #14 and #16.
   Future<void> _fetchLivePricesForStocks() async {
     if (_stocks.isEmpty) return;
-    final symbols = _stocks.map((s) => s.symbol).where((s) => s.isNotEmpty).toList();
+    final symbols = _stocks
+        .map((s) => s.symbol)
+        .where((s) => s.isNotEmpty)
+        .toList();
     if (symbols.isEmpty) return;
 
     final ltps = await LivePriceService.instance.fetchLtps(symbols);
@@ -409,9 +468,11 @@ class _CurrentHoldingsPreviewPageState
   }
 
   void _parseSubscriptionData(Map<String, dynamic> subData) {
-    final userNetPf = subData['user_net_pf_model'] ??
+    final userNetPf =
+        subData['user_net_pf_model'] ??
         subData['net_pf_model'] ??
-        subData['holdings'] ?? [];
+        subData['holdings'] ??
+        [];
 
     final parsed = <_StockItem>[];
     if (userNetPf is List && userNetPf.isNotEmpty) {
@@ -420,20 +481,30 @@ class _CurrentHoldingsPreviewPageState
       if (latest is List) {
         stockList = latest;
       } else if (latest is Map) {
-        stockList = latest['stocks'] ?? latest['holdings'] ?? latest['order_results'] ?? [];
+        stockList =
+            latest['stocks'] ??
+            latest['holdings'] ??
+            latest['order_results'] ??
+            [];
       }
       for (final s in stockList) {
         if (s is! Map) continue;
         final symbol = (s['symbol'] ?? '').toString();
         if (symbol.isEmpty || symbol.contains('CASH')) continue;
         final qty = s['quantity'] ?? s['qty'] ?? 0;
-        parsed.add(_StockItem(
-          symbol: symbol,
-          exchange: (s['exchange'] ?? 'NSE').toString(),
-          quantity: qty is num ? qty.toInt() : int.tryParse(qty.toString()) ?? 0,
-          avgPrice: _toDouble(s['avgPrice'] ?? s['averagePrice'] ?? s['price'] ?? 0),
-          ltp: _toDouble(s['ltp'] ?? s['lastPrice'] ?? 0),
-        ));
+        parsed.add(
+          _StockItem(
+            symbol: symbol,
+            exchange: (s['exchange'] ?? 'NSE').toString(),
+            quantity: qty is num
+                ? qty.toInt()
+                : int.tryParse(qty.toString()) ?? 0,
+            avgPrice: _toDouble(
+              s['avgPrice'] ?? s['averagePrice'] ?? s['price'] ?? 0,
+            ),
+            ltp: _toDouble(s['ltp'] ?? s['lastPrice'] ?? 0),
+          ),
+        );
       }
     }
     setState(() => _stocks = parsed);
@@ -516,7 +587,10 @@ class _CurrentHoldingsPreviewPageState
   void _selectSymbol(Map<String, dynamic> match) {
     setState(() {
       _symbolController.text = match['symbol']?.toString() ?? '';
-      _addExchange = match['segment']?.toString() ?? match['exchange']?.toString() ?? 'NSE';
+      _addExchange =
+          match['segment']?.toString() ??
+          match['exchange']?.toString() ??
+          'NSE';
       _symbolSelected = true;
       _symbolResults = [];
     });
@@ -536,14 +610,16 @@ class _CurrentHoldingsPreviewPageState
     }
 
     setState(() {
-      _stocks.add(_StockItem(
-        symbol: symbol,
-        exchange: _addExchange.isNotEmpty ? _addExchange : 'NSE',
-        quantity: qty,
-        avgPrice: price,
-        orderStatus: 'complete',
-        rebalanceStatus: 'success',
-      ));
+      _stocks.add(
+        _StockItem(
+          symbol: symbol,
+          exchange: _addExchange.isNotEmpty ? _addExchange : 'NSE',
+          quantity: qty,
+          avgPrice: price,
+          orderStatus: 'complete',
+          rebalanceStatus: 'success',
+        ),
+      );
       _symbolController.clear();
       _addQtyController.clear();
       _addPriceController.clear();
@@ -658,7 +734,9 @@ class _CurrentHoldingsPreviewPageState
     BrokerConnection? freshBroker = _resolvedBrokerConnection;
     if (freshBroker != null && freshBroker.broker != 'DummyBroker') {
       AqApiService.instance.invalidateUserCache();
-      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+      final userDetails = await AqApiService.instance.getUserDetails(
+        widget.email,
+      );
       if (userDetails != null) {
         freshBroker = BrokerConnection(
           broker: (userDetails['user_broker'] ?? freshBroker.broker).toString(),
@@ -676,8 +754,13 @@ class _CurrentHoldingsPreviewPageState
     // doesn't re-prompt for broker selection.
     final resolvedBroker = _resolvedBroker ?? widget.userBroker;
     if (freshBroker == null &&
-        (resolvedBroker == null || resolvedBroker == 'DummyBroker' || resolvedBroker!.isEmpty)) {
-      freshBroker = BrokerConnection(broker: 'DummyBroker', status: 'connected');
+        (resolvedBroker == null ||
+            resolvedBroker == 'DummyBroker' ||
+            resolvedBroker!.isEmpty)) {
+      freshBroker = BrokerConnection(
+        broker: 'DummyBroker',
+        status: 'connected',
+      );
     }
 
     final heldSymbols = _stocks.map((s) => s.symbol.toUpperCase()).toSet();
@@ -714,7 +797,8 @@ class _CurrentHoldingsPreviewPageState
           _buildHeader(),
           // Messages
           if (_error != null) _messageBanner(_error!, Colors.red),
-          if (_successMessage != null) _messageBanner(_successMessage!, Colors.green),
+          if (_successMessage != null)
+            _messageBanner(_successMessage!, Colors.green),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -723,10 +807,10 @@ class _CurrentHoldingsPreviewPageState
                     child: _stocks.isEmpty
                         ? _buildEmptyState()
                         : _viewMode == _ViewMode.editing
-                            ? _buildEditList()
-                            : _viewMode == _ViewMode.confirmFailed
-                                ? _buildConfirmFailedList()
-                                : _buildViewList(),
+                        ? _buildEditList()
+                        : _viewMode == _ViewMode.confirmFailed
+                        ? _buildConfirmFailedList()
+                        : _buildViewList(),
                   ),
           ),
           _buildBottomCta(),
@@ -743,13 +827,22 @@ class _CurrentHoldingsPreviewPageState
       child: Row(
         children: [
           Icon(
-            color == Colors.red ? Icons.error_outline : Icons.check_circle_outline,
+            color == Colors.red
+                ? Icons.error_outline
+                : Icons.check_circle_outline,
             size: 18,
             color: color,
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(message, style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w500)),
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 13,
+                color: color,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ),
         ],
       ),
@@ -790,8 +883,8 @@ class _CurrentHoldingsPreviewPageState
                       _viewMode == _ViewMode.editing
                           ? 'Edit Holdings'
                           : _viewMode == _ViewMode.confirmFailed
-                              ? 'Confirm Failed Orders'
-                              : 'Current Holdings',
+                          ? 'Confirm Failed Orders'
+                          : 'Current Holdings',
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -800,7 +893,10 @@ class _CurrentHoldingsPreviewPageState
                     ),
                     Text(
                       widget.portfolio.modelName,
-                      style: const TextStyle(fontSize: 13, color: Color(0xFF757575)),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF757575),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -810,7 +906,8 @@ class _CurrentHoldingsPreviewPageState
               // Edit button in view mode (matches prod MPStatusModal "Edit Portfolio Holdings")
               if (_viewMode == _ViewMode.viewing && _stocks.isNotEmpty)
                 IconButton(
-                  onPressed: () => setState(() => _viewMode = _ViewMode.editing),
+                  onPressed: () =>
+                      setState(() => _viewMode = _ViewMode.editing),
                   icon: const Icon(Icons.edit_outlined, size: 20),
                   tooltip: 'Edit Portfolio Holdings',
                   style: IconButton.styleFrom(
@@ -819,7 +916,9 @@ class _CurrentHoldingsPreviewPageState
                 ),
             ],
           ),
-          if (!_loading && _totalInvested > 0 && _viewMode != _ViewMode.editing) ...[
+          if (!_loading &&
+              _totalInvested > 0 &&
+              _viewMode != _ViewMode.editing) ...[
             const SizedBox(height: 12),
             _buildSummaryCard(),
           ],
@@ -830,9 +929,13 @@ class _CurrentHoldingsPreviewPageState
               _viewMode == _ViewMode.editing
                   ? 'Edit quantities and prices. Add or remove stocks as needed.'
                   : _viewMode == _ViewMode.confirmFailed
-                      ? 'Confirm the failed orders that you have manually placed in your broker.'
-                      : 'Verify your current stock holdings. If any information appears inaccurate, tap edit to update.',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade600, height: 1.4),
+                  ? 'Confirm the failed orders that you have manually placed in your broker.'
+                  : 'Verify your current stock holdings. If any information appears inaccurate, tap edit to update.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey.shade600,
+                height: 1.4,
+              ),
             ),
           ],
         ],
@@ -842,7 +945,9 @@ class _CurrentHoldingsPreviewPageState
 
   Widget _buildSummaryCard() {
     final isProfit = _totalPnl >= 0;
-    final pnlColor = isProfit ? const Color(0xFF2E7D32) : const Color(0xFFC62828);
+    final pnlColor = isProfit
+        ? const Color(0xFF2E7D32)
+        : const Color(0xFFC62828);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -873,7 +978,8 @@ class _CurrentHoldingsPreviewPageState
               'P&L',
               '${isProfit ? '+' : ''}${_totalPnlPct.toStringAsFixed(1)}%',
               pnlColor,
-              subtitle: '${isProfit ? '+' : ''}₹${_currencyFmt.format(_totalPnl.abs().round())}',
+              subtitle:
+                  '${isProfit ? '+' : ''}₹${_currencyFmt.format(_totalPnl.abs().round())}',
             ),
           ),
         ],
@@ -881,13 +987,28 @@ class _CurrentHoldingsPreviewPageState
     );
   }
 
-  Widget _summaryItem(String label, String value, Color valueColor, {String? subtitle}) {
+  Widget _summaryItem(
+    String label,
+    String value,
+    Color valueColor, {
+    String? subtitle,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF757575))),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: Color(0xFF757575)),
+        ),
         const SizedBox(height: 2),
-        Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: valueColor)),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: valueColor,
+          ),
+        ),
         if (subtitle != null)
           Text(subtitle, style: TextStyle(fontSize: 10, color: valueColor)),
       ],
@@ -918,12 +1039,37 @@ class _CurrentHoldingsPreviewPageState
             flex: 3,
             child: Text(
               '${_stocks.length} Holding${_stocks.length != 1 ? 's' : ''}',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF424242)),
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF424242),
+              ),
             ),
           ),
-          const Expanded(flex: 2, child: Text('Qty', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF757575)))),
-          const Expanded(flex: 2, child: Text('LTP', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(0xFF757575)))),
-          const Expanded(flex: 3, child: Text('P&L', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(0xFF757575)))),
+          const Expanded(
+            flex: 2,
+            child: Text(
+              'Qty',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Color(0xFF757575)),
+            ),
+          ),
+          const Expanded(
+            flex: 2,
+            child: Text(
+              'LTP',
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 12, color: Color(0xFF757575)),
+            ),
+          ),
+          const Expanded(
+            flex: 3,
+            child: Text(
+              'P&L',
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 12, color: Color(0xFF757575)),
+            ),
+          ),
         ],
       ),
     );
@@ -931,7 +1077,9 @@ class _CurrentHoldingsPreviewPageState
 
   Widget _buildViewCard(_StockItem s) {
     final isProfit = s.pnl >= 0;
-    final pnlColor = isProfit ? const Color(0xFF2E7D32) : const Color(0xFFC62828);
+    final pnlColor = isProfit
+        ? const Color(0xFF2E7D32)
+        : const Color(0xFFC62828);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -941,7 +1089,11 @@ class _CurrentHoldingsPreviewPageState
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFFE8E8E8)),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 4, offset: const Offset(0, 2)),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
         ],
       ),
       child: Row(
@@ -951,15 +1103,35 @@ class _CurrentHoldingsPreviewPageState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(s.symbol, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1A1A2E))),
-                Text(s.exchange, style: const TextStyle(fontSize: 10, color: Color(0xFF9E9E9E))),
+                Text(
+                  s.symbol,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF1A1A2E),
+                  ),
+                ),
+                Text(
+                  s.exchange,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xFF9E9E9E),
+                  ),
+                ),
               ],
             ),
           ),
           Expanded(
             flex: 2,
-            child: Text('${s.quantity}', textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF424242))),
+            child: Text(
+              '${s.quantity}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF424242),
+              ),
+            ),
           ),
           Expanded(
             flex: 2,
@@ -975,8 +1147,14 @@ class _CurrentHoldingsPreviewPageState
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  s.ltp > 0 ? '${isProfit ? '+' : ''}${s.pnlPct.toStringAsFixed(1)}%' : '—',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pnlColor),
+                  s.ltp > 0
+                      ? '${isProfit ? '+' : ''}${s.pnlPct.toStringAsFixed(1)}%'
+                      : '—',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: pnlColor,
+                  ),
                 ),
                 if (s.ltp > 0)
                   Text(
@@ -1026,18 +1204,39 @@ class _CurrentHoldingsPreviewPageState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(s.symbol, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                    Text(s.exchange, style: const TextStyle(fontSize: 11, color: Color(0xFF9E9E9E))),
+                    Text(
+                      s.symbol,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      s.exchange,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF9E9E9E),
+                      ),
+                    ),
                   ],
                 ),
               ),
               if (s.ltp > 0)
-                Text('LTP: ₹${s.ltp.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF757575))),
+                Text(
+                  'LTP: ₹${s.ltp.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF757575),
+                  ),
+                ),
               const SizedBox(width: 8),
               IconButton(
                 onPressed: () => _handleDeleteStock(index),
-                icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFC62828)),
+                icon: const Icon(
+                  Icons.delete_outline,
+                  size: 20,
+                  color: Color(0xFFC62828),
+                ),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
                 tooltip: 'Remove',
@@ -1054,7 +1253,10 @@ class _CurrentHoldingsPreviewPageState
                   decoration: const InputDecoration(
                     labelText: 'Quantity',
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
                     border: OutlineInputBorder(),
                   ),
                   style: const TextStyle(fontSize: 14),
@@ -1064,12 +1266,19 @@ class _CurrentHoldingsPreviewPageState
               const SizedBox(width: 12),
               Expanded(
                 child: TextField(
-                  controller: TextEditingController(text: s.avgPrice.toStringAsFixed(2)),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  controller: TextEditingController(
+                    text: s.avgPrice.toStringAsFixed(2),
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: const InputDecoration(
                     labelText: 'Entry Price',
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
                     border: OutlineInputBorder(),
                   ),
                   style: const TextStyle(fontSize: 14),
@@ -1094,7 +1303,14 @@ class _CurrentHoldingsPreviewPageState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Add New Stock', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF1565C0))),
+          const Text(
+            'Add New Stock',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF1565C0),
+            ),
+          ),
           const SizedBox(height: 12),
           // Symbol search
           TextField(
@@ -1102,13 +1318,20 @@ class _CurrentHoldingsPreviewPageState
             decoration: InputDecoration(
               labelText: 'Search Symbol (min 3 chars)',
               isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 10,
+              ),
               border: const OutlineInputBorder(),
               suffixIcon: _symbolSearching
-                  ? const SizedBox(width: 20, height: 20, child: Padding(
-                      padding: EdgeInsets.all(8),
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ))
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: Padding(
+                        padding: EdgeInsets.all(8),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
                   : null,
             ),
             style: const TextStyle(fontSize: 14),
@@ -1123,7 +1346,12 @@ class _CurrentHoldingsPreviewPageState
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: const Color(0xFFE0E0E0)),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 4)],
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 4,
+                  ),
+                ],
               ),
               child: ListView.builder(
                 shrinkWrap: true,
@@ -1132,9 +1360,24 @@ class _CurrentHoldingsPreviewPageState
                   final m = _symbolResults[i];
                   return ListTile(
                     dense: true,
-                    title: Text(m['symbol']?.toString() ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                    subtitle: Text(m['name']?.toString() ?? '', style: const TextStyle(fontSize: 11)),
-                    trailing: Text(m['segment']?.toString() ?? '', style: const TextStyle(fontSize: 11, color: Color(0xFF757575))),
+                    title: Text(
+                      m['symbol']?.toString() ?? '',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      m['name']?.toString() ?? '',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: Text(
+                      m['segment']?.toString() ?? '',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF757575),
+                      ),
+                    ),
                     onTap: () => _selectSymbol(m),
                   );
                 },
@@ -1142,7 +1385,10 @@ class _CurrentHoldingsPreviewPageState
             ),
           if (_addExchange.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Text('Exchange: $_addExchange', style: const TextStyle(fontSize: 11, color: Color(0xFF757575))),
+            Text(
+              'Exchange: $_addExchange',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF757575)),
+            ),
           ],
           const SizedBox(height: 10),
           Row(
@@ -1150,11 +1396,16 @@ class _CurrentHoldingsPreviewPageState
               Expanded(
                 child: TextField(
                   controller: _addPriceController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: const InputDecoration(
                     labelText: 'Entry Price',
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
                     border: OutlineInputBorder(),
                   ),
                   style: const TextStyle(fontSize: 14),
@@ -1168,7 +1419,10 @@ class _CurrentHoldingsPreviewPageState
                   decoration: const InputDecoration(
                     labelText: 'Quantity',
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
                     border: OutlineInputBorder(),
                   ),
                   style: const TextStyle(fontSize: 14),
@@ -1187,7 +1441,9 @@ class _CurrentHoldingsPreviewPageState
                 backgroundColor: const Color(0xFF1565C0),
                 foregroundColor: Colors.white,
                 disabledBackgroundColor: const Color(0xFFBDBDBD),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
                 padding: const EdgeInsets.symmetric(vertical: 10),
               ),
             ),
@@ -1214,10 +1470,15 @@ class _CurrentHoldingsPreviewPageState
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
               '$confirmedCount of $failedCount confirmed',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF424242)),
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF424242),
+              ),
             ),
           ),
-        for (int i = 0; i < _stocks.length; i++) _buildConfirmCard(i, _stocks[i]),
+        for (int i = 0; i < _stocks.length; i++)
+          _buildConfirmCard(i, _stocks[i]),
       ],
     );
   }
@@ -1236,7 +1497,9 @@ class _CurrentHoldingsPreviewPageState
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isFailed
-              ? (isConfirmed ? const Color(0xFF81C784) : const Color(0xFFFFCC80))
+              ? (isConfirmed
+                    ? const Color(0xFF81C784)
+                    : const Color(0xFFFFCC80))
               : const Color(0xFFE8E8E8),
         ),
       ),
@@ -1248,10 +1511,19 @@ class _CurrentHoldingsPreviewPageState
               children: [
                 Row(
                   children: [
-                    Text(s.symbol, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Text(
+                      s.symbol,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: s.transactionType == 'BUY'
                             ? const Color(0xFFE8F5E9)
@@ -1272,18 +1544,33 @@ class _CurrentHoldingsPreviewPageState
                     if (isFailed && !isConfirmed)
                       Container(
                         margin: const EdgeInsets.only(left: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFFFEBEE),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text('Failed', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFFC62828))),
+                        child: const Text(
+                          'Failed',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFC62828),
+                          ),
+                        ),
                       ),
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text('${s.exchange} | Qty: ${s.quantity} | ₹${s.avgPrice.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF757575))),
+                Text(
+                  '${s.exchange} | Qty: ${s.quantity} | ₹${s.avgPrice.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF757575),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1293,17 +1580,32 @@ class _CurrentHoldingsPreviewPageState
                 setState(() => _confirmedStocks[index] = !isConfirmed);
               },
               style: TextButton.styleFrom(
-                backgroundColor: isConfirmed ? const Color(0xFF2E7D32) : const Color(0xFFF5F5F5),
-                foregroundColor: isConfirmed ? Colors.white : const Color(0xFF424242),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                backgroundColor: isConfirmed
+                    ? const Color(0xFF2E7D32)
+                    : const Color(0xFFF5F5F5),
+                foregroundColor: isConfirmed
+                    ? Colors.white
+                    : const Color(0xFF424242),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (isConfirmed) const Icon(Icons.check, size: 14),
                   if (isConfirmed) const SizedBox(width: 4),
-                  Text(isConfirmed ? 'Confirmed' : 'Confirm', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  Text(
+                    isConfirmed ? 'Confirmed' : 'Confirm',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1326,23 +1628,38 @@ class _CurrentHoldingsPreviewPageState
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 72, height: 72,
+                width: 72,
+                height: 72,
                 decoration: BoxDecoration(
                   color: const Color(0xFFE8F5E9),
                   borderRadius: BorderRadius.circular(36),
                 ),
-                child: const Icon(Icons.account_balance_wallet_outlined, size: 36, color: Color(0xFF2E7D32)),
+                child: const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  size: 36,
+                  color: Color(0xFF2E7D32),
+                ),
               ),
               const SizedBox(height: 16),
-              const Text('No Holdings Yet',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF1A1A2E))),
+              const Text(
+                'No Holdings Yet',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1A2E),
+                ),
+              ),
               const SizedBox(height: 8),
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 40),
                 child: Text(
                   'This will be your initial investment in this portfolio. Review the recommended stocks below.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14, color: Color(0xFF757575), height: 1.5),
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF757575),
+                    height: 1.5,
+                  ),
                 ),
               ),
             ],
@@ -1363,7 +1680,11 @@ class _CurrentHoldingsPreviewPageState
         color: Colors.white,
         border: const Border(top: BorderSide(color: Color(0xFFEEEEEE))),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, -2)),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 8,
+            offset: const Offset(0, -2),
+          ),
         ],
       ),
       child: SafeArea(
@@ -1371,8 +1692,8 @@ class _CurrentHoldingsPreviewPageState
         child: _viewMode == _ViewMode.editing
             ? _buildEditCta()
             : _viewMode == _ViewMode.confirmFailed
-                ? _buildConfirmFailedCta()
-                : _buildViewCta(),
+            ? _buildConfirmFailedCta()
+            : _buildViewCta(),
       ),
     );
   }
@@ -1391,14 +1712,22 @@ class _CurrentHoldingsPreviewPageState
           ),
           child: Row(
             children: [
-              const Icon(Icons.info_outline, size: 16, color: Color(0xFFF9A825)),
+              const Icon(
+                Icons.info_outline,
+                size: 16,
+                color: Color(0xFFF9A825),
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   _stocks.isEmpty
                       ? 'Review the rebalance recommendations on the next screen.'
                       : 'If holdings match your broker, tap "Confirm & Continue" to proceed.',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF5D4037), height: 1.4),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF5D4037),
+                    height: 1.4,
+                  ),
                 ),
               ),
             ],
@@ -1418,7 +1747,9 @@ class _CurrentHoldingsPreviewPageState
               backgroundColor: const Color(0xFF1565C0),
               foregroundColor: Colors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               disabledBackgroundColor: const Color(0xFFBDBDBD),
             ),
           ),
@@ -1432,14 +1763,21 @@ class _CurrentHoldingsPreviewPageState
       children: [
         Expanded(
           child: OutlinedButton(
-            onPressed: _isUpdating ? null : () => setState(() => _viewMode = _ViewMode.viewing),
+            onPressed: _isUpdating
+                ? null
+                : () => setState(() => _viewMode = _ViewMode.viewing),
             style: OutlinedButton.styleFrom(
               foregroundColor: const Color(0xFF424242),
               side: const BorderSide(color: Color(0xFFBDBDBD)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
-            child: const Text('Cancel', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
           ),
         ),
         const SizedBox(width: 12),
@@ -1450,13 +1788,25 @@ class _CurrentHoldingsPreviewPageState
               backgroundColor: const Color(0xFF1565C0),
               foregroundColor: Colors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               padding: const EdgeInsets.symmetric(vertical: 14),
               disabledBackgroundColor: const Color(0xFFBDBDBD),
             ),
             child: _isUpdating
-                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Text('Done Editing', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text(
+                    'Done Editing',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
           ),
         ),
       ],
@@ -1464,7 +1814,8 @@ class _CurrentHoldingsPreviewPageState
   }
 
   Widget _buildConfirmFailedCta() {
-    final allConfirmed = _confirmedStocks.isNotEmpty && _confirmedStocks.values.every((v) => v);
+    final allConfirmed =
+        _confirmedStocks.isNotEmpty && _confirmedStocks.values.every((v) => v);
 
     return Row(
       children: [
@@ -1474,27 +1825,46 @@ class _CurrentHoldingsPreviewPageState
             style: OutlinedButton.styleFrom(
               foregroundColor: const Color(0xFF424242),
               side: const BorderSide(color: Color(0xFFBDBDBD)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
-            child: const Text('Cancel', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: ElevatedButton(
-            onPressed: (_isUpdating || !allConfirmed) ? null : _confirmFailedOrders,
+            onPressed: (_isUpdating || !allConfirmed)
+                ? null
+                : _confirmFailedOrders,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF2E7D32),
               foregroundColor: Colors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               padding: const EdgeInsets.symmetric(vertical: 14),
               disabledBackgroundColor: const Color(0xFFBDBDBD),
             ),
             child: _isUpdating
-                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Text('Done', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text(
+                    'Done',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
           ),
         ),
       ],

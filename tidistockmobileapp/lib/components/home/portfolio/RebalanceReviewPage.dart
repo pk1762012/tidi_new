@@ -79,7 +79,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Execution status tracking
   bool _alreadyExecuted = false;
   bool _partiallyExecuted = false;
-  bool _serverCalculated = false; // true when actions came from POST /rebalance/calculate
+  bool _serverCalculated =
+      false; // true when actions came from POST /rebalance/calculate
   String? _researchReportLink;
 
   // Rebalance preference (matching alphab2b RebalanceCard.js showCheckboxModal)
@@ -131,6 +132,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   double? _requiredMinimumAmount; // required subscription amount from server
   String? _serverErrorMessage;
 
+  bool get _canModifyInvestmentForContract =>
+      _contractBlocking && _contractActionCode == 'MODIFY_INVESTMENT';
+
   @override
   void initState() {
     super.initState();
@@ -149,12 +153,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // Plans API may return rebalanceHistory without adviceEntries.
     // Fetch full strategy data (which includes adviceEntries) if needed.
     if (history.isEmpty || history.last.adviceEntries.isEmpty) {
-      debugPrint('[RebalanceReview] rebalanceHistory empty or no adviceEntries — fetching strategy details for "${widget.portfolio.modelName}"');
+      debugPrint(
+        '[RebalanceReview] rebalanceHistory empty or no adviceEntries — fetching strategy details for "${widget.portfolio.modelName}"',
+      );
       history = await _fetchEnrichedHistory() ?? history;
     }
 
     if (history.isEmpty) {
-      debugPrint('[RebalanceReview] No rebalance history available after enrichment');
+      debugPrint(
+        '[RebalanceReview] No rebalance history available after enrichment',
+      );
       setState(() => loading = false);
       return;
     }
@@ -170,14 +178,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // ModelPortfolioDetailPage._ensureBrokerConnected + CurrentHoldingsPreviewPage).
     if (widget.brokerConnection != null) {
       _connectedBroker = widget.brokerConnection;
-      debugPrint('[RebalanceReview] Using passed broker: ${_connectedBroker?.broker}');
+      debugPrint(
+        '[RebalanceReview] Using passed broker: ${_connectedBroker?.broker}',
+      );
     } else {
       // Fallback for deep links or direct navigation
       await _prefetchBroker();
       if (_connectedBroker == null && mounted) {
-        final hasNoBrokerPref = await AqApiService.instance.getNoBrokerPreference();
+        final hasNoBrokerPref = await AqApiService.instance
+            .getNoBrokerPreference();
         if (!hasNoBrokerPref) {
-          final result = await BrokerSelectionPage.show(context, email: widget.email);
+          final result = await BrokerSelectionPage.show(
+            context,
+            email: widget.email,
+          );
           if (result != null && result.broker != 'DummyBroker') {
             AqApiService.instance.invalidateUserCache();
             await _prefetchBroker();
@@ -188,8 +202,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
 
     // ── Repair mode: skip calculate, use failed trades directly ──
-    if (widget.repairMode && widget.repairTrades != null && widget.repairTrades!.isNotEmpty) {
-      debugPrint('[RebalanceReview] Repair mode: ${widget.repairTrades!.length} failed trades');
+    if (widget.repairMode &&
+        widget.repairTrades != null &&
+        widget.repairTrades!.isNotEmpty) {
+      debugPrint(
+        '[RebalanceReview] Repair mode: ${widget.repairTrades!.length} failed trades',
+      );
       _rebalanceFlag = 0; // full rebalance for repair
       _serverCalculated = true;
       _calculatedUniqueId = widget.repairUniqueId;
@@ -197,14 +215,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _calculatedPlanVersion = widget.repairPlanVersion;
       final repairActions = <_RebalanceAction>[];
       for (final trade in widget.repairTrades!) {
-        final txType = (trade['transactionType']?.toString().toUpperCase() ?? 'BUY');
-        repairActions.add(_RebalanceAction(
-          symbol: trade['symbol']?.toString() ?? trade['tradingSymbol']?.toString() ?? '',
-          type: txType == 'SELL' ? _ActionType.sell : _ActionType.buy,
-          quantity: (trade['quantity'] is num) ? (trade['quantity'] as num).toInt() : int.tryParse(trade['quantity']?.toString() ?? '') ?? 0,
-          price: (trade['price'] is num) ? (trade['price'] as num).toDouble() : double.tryParse(trade['price']?.toString() ?? '') ?? 0,
-          exchange: trade['exchange']?.toString() ?? 'NSE',
-        ));
+        final txType =
+            (trade['transactionType']?.toString().toUpperCase() ?? 'BUY');
+        repairActions.add(
+          _RebalanceAction(
+            symbol:
+                trade['symbol']?.toString() ??
+                trade['tradingSymbol']?.toString() ??
+                '',
+            type: txType == 'SELL' ? _ActionType.sell : _ActionType.buy,
+            quantity: (trade['quantity'] is num)
+                ? (trade['quantity'] as num).toInt()
+                : int.tryParse(trade['quantity']?.toString() ?? '') ?? 0,
+            price: (trade['price'] is num)
+                ? (trade['price'] as num).toDouble()
+                : double.tryParse(trade['price']?.toString() ?? '') ?? 0,
+            exchange: trade['exchange']?.toString() ?? 'NSE',
+          ),
+        );
       }
       if (mounted) {
         setState(() {
@@ -220,33 +248,45 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // the status may have been reset (e.g., after modify investment).
     final currentBrokerName = _connectedBroker?.broker ?? 'DummyBroker';
     try {
-      final freshStatuses = await RebalanceStatusService.fetchAllRebalanceStatuses(
-        widget.email,
-        connectedBroker: currentBrokerName,
-      );
+      final freshStatuses =
+          await RebalanceStatusService.fetchAllRebalanceStatuses(
+            widget.email,
+            connectedBroker: currentBrokerName,
+          );
       final freshStatus = freshStatuses[widget.portfolio.modelName];
       if (freshStatus != null) {
         if (freshStatus.cardState == RebalanceCardState.executed) {
           _alreadyExecuted = true;
-        } else if (freshStatus.cardState == RebalanceCardState.partiallyExecuted) {
+        } else if (freshStatus.cardState ==
+            RebalanceCardState.partiallyExecuted) {
           _partiallyExecuted = true;
         }
-        debugPrint('[RebalanceReview] Fresh status for ${widget.portfolio.modelName}: ${freshStatus.cardState} (broker=$currentBrokerName)');
+        debugPrint(
+          '[RebalanceReview] Fresh status for ${widget.portfolio.modelName}: ${freshStatus.cardState} (broker=$currentBrokerName)',
+        );
       }
     } catch (e) {
-      debugPrint('[RebalanceReview] Fresh status fetch failed, falling back to in-memory: $e');
+      debugPrint(
+        '[RebalanceReview] Fresh status fetch failed, falling back to in-memory: $e',
+      );
       // Fallback to in-memory data
       final allExecs = latestRebalance!.subscriberExecutions
           .where((e) => e.userEmail == widget.email)
           .toList();
       SubscriberExecution? relevantExec;
-      if (_connectedBroker != null && _connectedBroker!.broker != 'DummyBroker') {
-        relevantExec = allExecs.where((e) =>
-            e.userBroker?.toLowerCase() == _connectedBroker!.broker.toLowerCase()
-        ).firstOrNull;
+      if (_connectedBroker != null &&
+          _connectedBroker!.broker != 'DummyBroker') {
+        relevantExec = allExecs
+            .where(
+              (e) =>
+                  e.userBroker?.toLowerCase() ==
+                  _connectedBroker!.broker.toLowerCase(),
+            )
+            .firstOrNull;
       } else {
-        relevantExec = allExecs.where((e) => e.userBroker == 'DummyBroker').firstOrNull
-            ?? allExecs.firstOrNull;
+        relevantExec =
+            allExecs.where((e) => e.userBroker == 'DummyBroker').firstOrNull ??
+            allExecs.firstOrNull;
       }
       if (relevantExec != null) {
         if (relevantExec.isExecuted) {
@@ -284,7 +324,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     await _computeRebalanceActions(history);
 
     // DummyBroker mode if no broker connected or DummyBroker is the broker
-    if ((_connectedBroker == null || _connectedBroker!.broker == 'DummyBroker') && actions.isNotEmpty) {
+    if ((_connectedBroker == null ||
+            _connectedBroker!.broker == 'DummyBroker') &&
+        actions.isNotEmpty) {
       _isDummyBrokerMode = true;
       _initEditableData();
     }
@@ -317,9 +359,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// separately by ReviewBrokerRecordsSheet on broker connect.
   Future<void> _prefetchBroker() async {
     try {
-      final userDetails = await AqApiService.instance.getUserDetails(widget.email);
+      final userDetails = await AqApiService.instance.getUserDetails(
+        widget.email,
+      );
       final currentBroker = (userDetails?['user_broker'] ?? '').toString();
-      final brokerStatus = (userDetails?['connect_broker_status'] ?? '').toString();
+      final brokerStatus = (userDetails?['connect_broker_status'] ?? '')
+          .toString();
 
       if (currentBroker.isEmpty ||
           currentBroker == 'DummyBroker' ||
@@ -337,7 +382,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         serverId: (userDetails?['serverId'] ?? '').toString(),
         status: 'connected',
       );
-      debugPrint('[RebalanceReview] _prefetchBroker: ${_connectedBroker!.broker}');
+      debugPrint(
+        '[RebalanceReview] _prefetchBroker: ${_connectedBroker!.broker}',
+      );
     } catch (e) {
       debugPrint('[RebalanceReview] _prefetchBroker error: $e');
     }
@@ -360,18 +407,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 36, height: 4,
+              width: 36,
+              height: 4,
               decoration: BoxDecoration(
                 color: Colors.grey.shade300,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
             const SizedBox(height: 20),
-            const Text("Rebalance Preference",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const Text(
+              "Rebalance Preference",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
             const SizedBox(height: 8),
-            Text("Choose how to handle small weight changes",
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+            Text(
+              "Choose how to handle small weight changes",
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+            ),
             const SizedBox(height: 20),
             _preferenceOption(
               title: "Full Rebalance",
@@ -434,20 +486,36 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
                   const SizedBox(height: 2),
-                  Text(subtitle, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
                 ],
               ),
             ),
-            Icon(Icons.arrow_forward_ios, size: 16, color: color.withOpacity(0.5)),
+            Icon(
+              Icons.arrow_forward_ios,
+              size: 16,
+              color: color.withOpacity(0.5),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Future<void> _computeRebalanceActions(List<RebalanceHistoryEntry> history) async {
+  Future<void> _computeRebalanceActions(
+    List<RebalanceHistoryEntry> history,
+  ) async {
     // ── SERVER-SIDE CALCULATION (rgx_app approach) ──
     final serverActions = await _tryServerSideCalculation();
     if (serverActions != null) {
@@ -455,9 +523,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // 0 trades = portfolio already aligned. Matching prod
         // UpdateRebalanceModal.js markAsExecuted(): auto-mark as executed
         // so the card greys out with "Already Aligned".
-        debugPrint(_noActionRequired
-            ? '[RebalanceReview] Server returned canonical NONE action — no orders needed today'
-            : '[RebalanceReview] Server returned 0 actions — portfolio already aligned');
+        debugPrint(
+          _noActionRequired
+              ? '[RebalanceReview] Server returned canonical NONE action — no orders needed today'
+              : '[RebalanceReview] Server returned 0 actions — portfolio already aligned',
+        );
         await _markAsAlreadyAligned();
         setState(() {
           actions = [];
@@ -467,7 +537,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         return;
       }
 
-      debugPrint('[RebalanceReview] Using server-side calculation: ${serverActions.length} actions');
+      debugPrint(
+        '[RebalanceReview] Using server-side calculation: ${serverActions.length} actions',
+      );
       _serverCalculated = true;
 
       // ── Fill missing prices via REST LTP fallback ──
@@ -500,7 +572,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     // Canonical calculation is mandatory. Client-side holdings can be stale
     // and must never manufacture quantities or hide a server-authorized SELL.
-    debugPrint('[RebalanceReview] Canonical server calculation unavailable; execution is blocked');
+    debugPrint(
+      '[RebalanceReview] Canonical server calculation unavailable; execution is blocked',
+    );
     setState(() {
       _serverErrorMessage ??=
           'We could not verify this rebalance with your broker. Reconnect or refresh, then calculate again.';
@@ -511,22 +585,30 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   /// Check for upcoming corporate actions (splits, dividends) for trade symbols.
   /// Matching alphab2b UpdateRebalanceModal.js corporate action check.
-  Future<void> _checkUpcomingCorporateActions(List<_RebalanceAction> actionList) async {
+  Future<void> _checkUpcomingCorporateActions(
+    List<_RebalanceAction> actionList,
+  ) async {
     try {
       final symbols = actionList.map((a) => a.symbol).toList();
       if (symbols.isEmpty) return;
 
-      final resp = await AqApiService.instance.getUpcomingCorporateActions(symbols: symbols);
+      final resp = await AqApiService.instance.getUpcomingCorporateActions(
+        symbols: symbols,
+      );
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         if (data['status'] == 0 && data['data'] != null) {
           final splits = data['data']['splits'];
           final dividends = data['data']['dividends'];
           if (splits is List && splits.isNotEmpty) {
-            _upcomingSplits = splits.map((s) => Map<String, dynamic>.from(s)).toList();
+            _upcomingSplits = splits
+                .map((s) => Map<String, dynamic>.from(s))
+                .toList();
           }
           if (dividends is List && dividends.isNotEmpty) {
-            _upcomingDividends = dividends.map((d) => Map<String, dynamic>.from(d)).toList();
+            _upcomingDividends = dividends
+                .map((d) => Map<String, dynamic>.from(d))
+                .toList();
           }
         }
       }
@@ -542,13 +624,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     final zeroPriceActions = actionList.where((a) => a.price <= 0).toList();
     if (zeroPriceActions.isEmpty) return;
 
-    debugPrint('[RebalanceReview] ${zeroPriceActions.length} actions have price=0, fetching LTP fallback');
+    debugPrint(
+      '[RebalanceReview] ${zeroPriceActions.length} actions have price=0, fetching LTP fallback',
+    );
 
     try {
-      final orders = zeroPriceActions.map((a) => {
-        'symbol': a.symbol,
-        'exchange': a.exchange,
-      }).toList();
+      final orders = zeroPriceActions
+          .map((a) => {'symbol': a.symbol, 'exchange': a.exchange})
+          .toList();
 
       final ltpMap = await AqApiService.instance.fetchMarketDataLtp(orders);
 
@@ -556,7 +639,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       for (final action in actionList) {
         if (action.price <= 0) {
           // Try exact match, then without -EQ suffix
-          final ltp = ltpMap[action.symbol] ??
+          final ltp =
+              ltpMap[action.symbol] ??
               ltpMap[action.symbol.replaceAll(RegExp(r'-EQ$'), '')];
           if (ltp != null && ltp > 0) {
             action.price = ltp;
@@ -564,15 +648,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           }
         }
       }
-      debugPrint('[RebalanceReview] Filled $filled/${ zeroPriceActions.length} missing prices via LTP fallback');
+      debugPrint(
+        '[RebalanceReview] Filled $filled/${zeroPriceActions.length} missing prices via LTP fallback',
+      );
 
       // Also update editable data for DummyBroker mode
       if (_isDummyBrokerMode && _editableData.isNotEmpty) {
         for (final ed in _editableData) {
           if ((ed['editablePrice'] as num?)?.toDouble() == 0) {
             final sym = ed['symbol']?.toString() ?? '';
-            final ltp = ltpMap[sym] ??
-                ltpMap[sym.replaceAll(RegExp(r'-EQ$'), '')];
+            final ltp =
+                ltpMap[sym] ?? ltpMap[sym.replaceAll(RegExp(r'-EQ$'), '')];
             if (ltp != null && ltp > 0) {
               ed['editablePrice'] = ltp;
             }
@@ -602,11 +688,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ? widget.portfolio.advisor
         : AqApiService.instance.advisorName;
 
-    final modelId = (widget.portfolio.rebalanceHistory.isNotEmpty
-        ? widget.portfolio.rebalanceHistory.last.modelId
-        : null)
-        ?? widget.portfolio.strategyId
-        ?? widget.portfolio.id;
+    final modelId =
+        (widget.portfolio.rebalanceHistory.isNotEmpty
+            ? widget.portfolio.rebalanceHistory.last.modelId
+            : null) ??
+        widget.portfolio.strategyId ??
+        widget.portfolio.id;
 
     try {
       // Step 1: Process-trade with empty trades (matching web markAsExecuted)
@@ -633,7 +720,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       // to check and the queue's background poller could reset status back
       // to toExecute (matching prod: markAsExecuted skips queue).
 
-      debugPrint('[RebalanceReview] markAsAlreadyAligned: 2-step flow complete (broker=$broker)');
+      debugPrint(
+        '[RebalanceReview] markAsAlreadyAligned: 2-step flow complete (broker=$broker)',
+      );
 
       // Matching prod UpdateRebalanceModal.js: delayed refreshes at 1.5s, 4s, 8s
       // to allow cross-server DB sync before the user navigates back.
@@ -651,15 +740,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     for (final delay in [1500, 4000, 8000]) {
       Future.delayed(Duration(milliseconds: delay), () {
         if (!mounted) return;
-        CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
+        CacheService.instance.invalidateByPrefix(
+          'aq/model-portfolio/subscribed',
+        );
         RebalanceStatusService.fetchAllRebalanceStatuses(
-          widget.email,
-          connectedBroker: _connectedBroker?.broker,
-        ).then((_) {
-          debugPrint('[RebalanceReview] delayed refresh ($delay ms) complete');
-        }).catchError((e) {
-          debugPrint('[RebalanceReview] delayed refresh ($delay ms) error: $e');
-        });
+              widget.email,
+              connectedBroker: _connectedBroker?.broker,
+            )
+            .then((_) {
+              debugPrint(
+                '[RebalanceReview] delayed refresh ($delay ms) complete',
+              );
+            })
+            .catchError((e) {
+              debugPrint(
+                '[RebalanceReview] delayed refresh ($delay ms) error: $e',
+              );
+            });
       });
     }
   }
@@ -683,7 +780,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ? widget.portfolio.advisor
           : AqApiService.instance.advisorName;
 
-      debugPrint('[RebalanceReview] Calling rebalanceCalculate: model=${widget.portfolio.modelName}, modelId=$modelId, broker=$userBroker, advisor=$advisor, flag=$_rebalanceFlag');
+      debugPrint(
+        '[RebalanceReview] Calling rebalanceCalculate: model=${widget.portfolio.modelName}, modelId=$modelId, broker=$userBroker, advisor=$advisor, flag=$_rebalanceFlag',
+      );
 
       // Angel One rate limiting delay (matching web RebalanceCard.js).
       // Angel One has strict rate limits (~1 req/sec); the rebalance/calculate
@@ -703,8 +802,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         brokerCredentials: broker,
       );
 
-      debugPrint('[RebalanceReview] rebalanceCalculate status=${resp.statusCode}');
-      debugPrint('[RebalanceReview] rebalanceCalculate body=${resp.body.length > 500 ? resp.body.substring(0, 500) : resp.body}');
+      debugPrint(
+        '[RebalanceReview] rebalanceCalculate status=${resp.statusCode}',
+      );
+      debugPrint(
+        '[RebalanceReview] rebalanceCalculate body=${resp.body.length > 500 ? resp.body.substring(0, 500) : resp.body}',
+      );
 
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final data = jsonDecode(resp.body);
@@ -723,12 +826,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           // Broker auth error (invalid token, expired session, etc.)
           // Do NOT treat empty buy/sell as "aligned" — this is a credential issue.
           final msgLower = serverMessage.toLowerCase();
-          if (msgLower.contains('invalid') && (msgLower.contains('api_key') ||
-              msgLower.contains('access_token') || msgLower.contains('token')) ||
+          if (msgLower.contains('invalid') &&
+                  (msgLower.contains('api_key') ||
+                      msgLower.contains('access_token') ||
+                      msgLower.contains('token')) ||
               msgLower.contains('session expired') ||
               msgLower.contains('unauthorized') ||
               msgLower.contains('authentication')) {
-            _serverErrorMessage = 'Broker session expired. Please reconnect your broker and try again.';
+            _serverErrorMessage =
+                'Broker session expired. Please reconnect your broker and try again.';
             debugPrint('[RebalanceReview] Broker auth error: $serverMessage');
             return null;
           }
@@ -741,7 +847,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             if (minVal != null && minVal is num && minVal > 0) {
               _minInvestmentValue = minVal.toDouble();
             }
-            debugPrint('[RebalanceReview] Server error: subscription amount not set');
+            debugPrint(
+              '[RebalanceReview] Server error: subscription amount not set',
+            );
             return null;
           }
 
@@ -757,7 +865,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             if (minVal != null && minVal is num && minVal > 0) {
               _minInvestmentValue = minVal.toDouble();
             }
-            debugPrint('[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)');
+            debugPrint(
+              '[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)',
+            );
             return null;
           }
           // "less than required minimum" = portfolio value is below subscription
@@ -769,21 +879,28 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             if (totalVal != null && totalVal is num) {
               _portfolioCurrentValue = totalVal.toDouble();
             }
-            final reqMatch = RegExp(r'required minimum amount \((\d+\.?\d*)\)').firstMatch(serverMessage);
+            final reqMatch = RegExp(
+              r'required minimum amount \((\d+\.?\d*)\)',
+            ).firstMatch(serverMessage);
             if (reqMatch != null) {
               _requiredMinimumAmount = double.tryParse(reqMatch.group(1)!);
             }
-            debugPrint('[RebalanceReview] Portfolio value below subscription — WARNING only (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)');
+            debugPrint(
+              '[RebalanceReview] Portfolio value below subscription — WARNING only (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)',
+            );
 
             // Check if backend still returned trades despite the warning
             final buyList = data['buy'];
             final sellList = data['sell'];
-            final hasTrades = (buyList is List && buyList.isNotEmpty) ||
+            final hasTrades =
+                (buyList is List && buyList.isNotEmpty) ||
                 (sellList is List && sellList.isNotEmpty);
             if (hasTrades) {
               // Trades available — show warning card but proceed with trades
               _lowAllowedBalance = true;
-              debugPrint('[RebalanceReview] Backend returned trades despite shortfall — proceeding');
+              debugPrint(
+                '[RebalanceReview] Backend returned trades despite shortfall — proceeding',
+              );
               // Don't return null — fall through to normal trade parsing below
             } else {
               // No trades and shortfall — show the blocking card
@@ -793,18 +910,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               return null;
             }
           }
-
           // ── Generic status=1 catch-all (matching prod isRebalanceErrorResponse) ──
           // Any unmatched status:1 with a message is an error — do NOT fall through
           // to empty buy/sell which would be treated as "already aligned".
           else if (serverStatus == 1) {
             _serverErrorMessage = serverMessage;
-            debugPrint('[RebalanceReview] Server status=1 error (unmatched): $serverMessage');
+            debugPrint(
+              '[RebalanceReview] Server status=1 error (unmatched): $serverMessage',
+            );
             return null;
           }
         } else if (serverStatus == 1) {
           // status=1 with empty message — generic server error
-          _serverErrorMessage = 'Rebalance calculation failed. Please try again.';
+          _serverErrorMessage =
+              'Rebalance calculation failed. Please try again.';
           debugPrint('[RebalanceReview] Server status=1 error (no message)');
           return null;
         }
@@ -812,7 +931,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Extract CA pending info (matching alphab2b)
         final caPending = data['caPendingInfo'];
         if (caPending is List && caPending.isNotEmpty) {
-          _caPendingInfo = caPending.map((e) => Map<String, dynamic>.from(e)).toList();
+          _caPendingInfo = caPending
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
         }
 
         // Extract unique_id for execution
@@ -830,7 +951,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Server returned 0 buy/sell = portfolio already aligned.
         // Return empty list (not null) so _computeRebalanceActions can
         // detect "already aligned" and auto-mark as executed.
-        debugPrint('[RebalanceReview] Server returned 0 actions — portfolio aligned');
+        debugPrint(
+          '[RebalanceReview] Server returned 0 actions — portfolio aligned',
+        );
         return [];
       }
     } catch (e) {
@@ -842,7 +965,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Re-call server-side calculation with the actual connected broker.
   /// Called at execution time when the initial DummyBroker call failed.
   Future<List<_RebalanceAction>?> _tryServerSideCalculationWithBroker(
-      BrokerConnection broker) async {
+    BrokerConnection broker,
+  ) async {
     try {
       String? modelId;
       if (widget.portfolio.rebalanceHistory.isNotEmpty) {
@@ -854,7 +978,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ? widget.portfolio.advisor
           : AqApiService.instance.advisorName;
 
-      debugPrint('[RebalanceReview] Re-calling rebalanceCalculate with real broker=${broker.broker}');
+      debugPrint(
+        '[RebalanceReview] Re-calling rebalanceCalculate with real broker=${broker.broker}',
+      );
 
       // Angel One rate limiting delay (matching web RebalanceCard.js)
       if (broker.broker.toLowerCase().contains('angel')) {
@@ -872,7 +998,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         brokerCredentials: broker,
       );
 
-      debugPrint('[RebalanceReview] rebalanceCalculate (retry) status=${resp.statusCode}');
+      debugPrint(
+        '[RebalanceReview] rebalanceCalculate (retry) status=${resp.statusCode}',
+      );
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final data = jsonDecode(resp.body);
 
@@ -881,7 +1009,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // DummyBroker probe, if any, belongs to a different broker/plan and
         // must not be reused — see the [frozenUniqueId] doc comment on
         // OrderExecutionService.executeOrders).
-        _calculatedUniqueId = data['uniqueId']?.toString() ?? _calculatedUniqueId;
+        _calculatedUniqueId =
+            data['uniqueId']?.toString() ?? _calculatedUniqueId;
         _applyRebalanceContract(data);
         _calculatedPlanId ??= data['plan_id']?.toString();
         _calculatedPlanVersion ??= data['plan_version'];
@@ -916,13 +1045,42 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     _noActionRequired = _contractActionCode == 'NONE';
     _calculatedPlanId = plan['id']?.toString();
     _calculatedPlanVersion = plan['version'];
-    _calculatedPlanHash = plan['hash']?.toString() ??
-        data['plan_hash']?.toString();
+    _calculatedPlanHash =
+        plan['hash']?.toString() ?? data['plan_hash']?.toString();
     if (_contractBlocking) {
-      _serverErrorMessage = presentation['message']?.toString().isNotEmpty == true
+      _serverErrorMessage =
+          presentation['message']?.toString().isNotEmpty == true
           ? presentation['message'].toString()
           : _contractTitle ?? 'This rebalance needs verification.';
     }
+  }
+
+  Future<void> _openContractInvestmentUpdate() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InvestmentModal(
+          portfolio: widget.portfolio,
+          email: widget.email,
+          brokerName: _connectedBroker?.broker,
+          updateAmountOnly: true,
+        ),
+      ),
+    );
+    if (!mounted || updated != true) return;
+    setState(() {
+      loading = true;
+      actions = [];
+      _serverErrorMessage = null;
+      _contractActionCode = null;
+      _contractActionLabel = null;
+      _contractTitle = null;
+      _contractBlocking = false;
+      _subscriptionAmountNotSet = false;
+      _lowAllowedBalance = false;
+      _alreadyExecuted = false;
+    });
+    await _initRebalance();
   }
 
   /// Parse server response from POST /rebalance/calculate.
@@ -937,42 +1095,59 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         : null;
     final rawBuy = contractLegs == null
         ? data['buy']
-        : contractLegs.where((row) => row is Map &&
-            row['transactionType']?.toString().toUpperCase() == 'BUY').toList();
+        : contractLegs
+              .where(
+                (row) =>
+                    row is Map &&
+                    row['transactionType']?.toString().toUpperCase() == 'BUY',
+              )
+              .toList();
     final rawSell = contractLegs == null
         ? data['sell']
-        : contractLegs.where((row) => row is Map &&
-            row['transactionType']?.toString().toUpperCase() == 'SELL').toList();
+        : contractLegs
+              .where(
+                (row) =>
+                    row is Map &&
+                    row['transactionType']?.toString().toUpperCase() == 'SELL',
+              )
+              .toList();
 
     void addActions(dynamic raw, _ActionType type) {
       if (raw is List) {
         for (final item in raw) {
           if (item is! Map) continue;
-          final symbol = (item['tradingSymbol'] ?? item['symbol'] ?? '').toString();
+          final symbol = (item['tradingSymbol'] ?? item['symbol'] ?? '')
+              .toString();
           if (symbol.isEmpty || symbol.contains('CASH-EQ')) continue;
-          result.add(_RebalanceAction(
-            symbol: symbol,
-            exchange: (item['exchange'] ?? (symbol.endsWith('-EQ') ? 'NSE' : 'BSE')).toString(),
-            type: type,
-            quantity: _toInt(item['quantity']) ?? 0,
-            price: _toDouble(item['price']) ?? 0,
-            token: item['token']?.toString(),
-            isCaPending: item['isCaPending'] == true,
-            zerodhaTradeId: item['zerodhaTradeId']?.toString(),
-          ));
+          result.add(
+            _RebalanceAction(
+              symbol: symbol,
+              exchange:
+                  (item['exchange'] ?? (symbol.endsWith('-EQ') ? 'NSE' : 'BSE'))
+                      .toString(),
+              type: type,
+              quantity: _toInt(item['quantity']) ?? 0,
+              price: _toDouble(item['price']) ?? 0,
+              token: item['token']?.toString(),
+              isCaPending: item['isCaPending'] == true,
+              zerodhaTradeId: item['zerodhaTradeId']?.toString(),
+            ),
+          );
         }
       } else if (raw is Map) {
         for (final entry in raw.entries) {
           final symbol = entry.key.toString();
           if (symbol.isEmpty || symbol.contains('CASH-EQ')) continue;
           final qty = _toInt(entry.value) ?? 0;
-          result.add(_RebalanceAction(
-            symbol: symbol,
-            exchange: symbol.endsWith('-EQ') ? 'NSE' : 'BSE',
-            type: type,
-            quantity: qty,
-            price: 0,
-          ));
+          result.add(
+            _RebalanceAction(
+              symbol: symbol,
+              exchange: symbol.endsWith('-EQ') ? 'NSE' : 'BSE',
+              type: type,
+              quantity: qty,
+              price: 0,
+            ),
+          );
         }
       }
     }
@@ -980,7 +1155,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     addActions(rawSell, _ActionType.sell);
     addActions(rawBuy, _ActionType.buy);
 
-    debugPrint('[RebalanceReview] Parsed server actions: ${result.length} (sell=${result.where((a) => a.type == _ActionType.sell).length}, buy=${result.where((a) => a.type == _ActionType.buy).length})');
+    debugPrint(
+      '[RebalanceReview] Parsed server actions: ${result.length} (sell=${result.where((a) => a.type == _ActionType.sell).length}, buy=${result.where((a) => a.type == _ActionType.buy).length})',
+    );
     return result;
   }
 
@@ -990,13 +1167,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Retained only to decode historical local data; Release A never calls it
   // for an executable plan.
   // ignore: unused_element
-  List<_RebalanceAction> _computeClientSideActions(List<RebalanceHistoryEntry> history) {
+  List<_RebalanceAction> _computeClientSideActions(
+    List<RebalanceHistoryEntry> history,
+  ) {
     final latest = history.last;
     final previous = history.length > 1 ? history[history.length - 2] : null;
 
     // Check if user has ever executed a rebalance for this portfolio
     final execForUser = latest.getExecutionForUser(widget.email);
-    final neverExecuted = execForUser == null ||
+    final neverExecuted =
+        execForUser == null ||
         execForUser.status.toLowerCase() == 'toexecute' ||
         execForUser.status.toLowerCase() == 'pending';
 
@@ -1012,10 +1192,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       latestMap[s.symbol] = s;
     }
 
-    final allSymbols = <String>{
-      ...latestMap.keys,
-      ...previousStocks.keys,
-    };
+    final allSymbols = <String>{...latestMap.keys, ...previousStocks.keys};
 
     final List<_RebalanceAction> computed = [];
 
@@ -1028,25 +1205,30 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
       if (inLatest && !inPrevious) {
         // New stock → BUY (skip if already held from partial execution)
-        final alreadyHeld = widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
+        final alreadyHeld =
+            widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
         if (!alreadyHeld) {
-          computed.add(_RebalanceAction(
-            symbol: symbol,
-            exchange: latestMap[symbol]!.exchange ?? 'NSE',
-            type: _ActionType.buy,
-            quantity: 0,
-            price: latestMap[symbol]!.price ?? 0,
-          ));
+          computed.add(
+            _RebalanceAction(
+              symbol: symbol,
+              exchange: latestMap[symbol]!.exchange ?? 'NSE',
+              type: _ActionType.buy,
+              quantity: 0,
+              price: latestMap[symbol]!.price ?? 0,
+            ),
+          );
         }
       } else if (!inLatest && inPrevious) {
         // Removed stock → SELL
-        computed.add(_RebalanceAction(
-          symbol: symbol,
-          exchange: previousStocks[symbol]?.exchange ?? 'NSE',
-          type: _ActionType.sell,
-          quantity: 0,
-          price: previousStocks[symbol]?.price ?? 0,
-        ));
+        computed.add(
+          _RebalanceAction(
+            symbol: symbol,
+            exchange: previousStocks[symbol]?.exchange ?? 'NSE',
+            type: _ActionType.sell,
+            quantity: 0,
+            price: previousStocks[symbol]?.price ?? 0,
+          ),
+        );
       } else if (inLatest && inPrevious) {
         final newWeight = latestMap[symbol]!.weight;
         final oldWeight = previousStocks[symbol]?.weight ?? 0;
@@ -1055,32 +1237,39 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         if (neverExecuted && newWeight > 0) {
           // User never executed → they need to BUY everything in the portfolio
           // BUT skip stocks they already hold from a partial previous execution
-          final alreadyHeld = widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
+          final alreadyHeld =
+              widget.heldSymbols?.contains(symbol.toUpperCase()) ?? false;
           if (!alreadyHeld) {
-            computed.add(_RebalanceAction(
+            computed.add(
+              _RebalanceAction(
+                symbol: symbol,
+                exchange: latestMap[symbol]!.exchange ?? 'NSE',
+                type: _ActionType.buy,
+                quantity: 0,
+                price: latestMap[symbol]!.price ?? 0,
+              ),
+            );
+          }
+        } else if (weightDiff > 0.01) {
+          computed.add(
+            _RebalanceAction(
               symbol: symbol,
               exchange: latestMap[symbol]!.exchange ?? 'NSE',
               type: _ActionType.buy,
               quantity: 0,
               price: latestMap[symbol]!.price ?? 0,
-            ));
-          }
-        } else if (weightDiff > 0.01) {
-          computed.add(_RebalanceAction(
-            symbol: symbol,
-            exchange: latestMap[symbol]!.exchange ?? 'NSE',
-            type: _ActionType.buy,
-            quantity: 0,
-            price: latestMap[symbol]!.price ?? 0,
-          ));
+            ),
+          );
         } else if (weightDiff < -0.01) {
-          computed.add(_RebalanceAction(
-            symbol: symbol,
-            exchange: latestMap[symbol]!.exchange ?? 'NSE',
-            type: _ActionType.sell,
-            quantity: 0,
-            price: latestMap[symbol]!.price ?? 0,
-          ));
+          computed.add(
+            _RebalanceAction(
+              symbol: symbol,
+              exchange: latestMap[symbol]!.exchange ?? 'NSE',
+              type: _ActionType.sell,
+              quantity: 0,
+              price: latestMap[symbol]!.price ?? 0,
+            ),
+          );
         }
         // No HOLD — stocks with unchanged weight and already executed are
         // simply not shown, matching rgx_app behavior.
@@ -1115,16 +1304,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   Future<List<RebalanceHistoryEntry>?> _fetchEnrichedHistory() async {
     // 1. Try strategy details endpoint (has full rebalanceHistory)
     try {
-      CacheService.instance.invalidate('aq/model-portfolio/strategy:${widget.portfolio.modelName}');
-      final resp = await AqApiService.instance.getStrategyDetails(widget.portfolio.modelName);
-      debugPrint('[RebalanceReview] getStrategyDetails status=${resp.statusCode}');
+      CacheService.instance.invalidate(
+        'aq/model-portfolio/strategy:${widget.portfolio.modelName}',
+      );
+      final resp = await AqApiService.instance.getStrategyDetails(
+        widget.portfolio.modelName,
+      );
+      debugPrint(
+        '[RebalanceReview] getStrategyDetails status=${resp.statusCode}',
+      );
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         final raw = data is Map<String, dynamic> ? data : <String, dynamic>{};
         final strategyPortfolio = ModelPortfolio.fromJson(raw);
         if (strategyPortfolio.rebalanceHistory.isNotEmpty &&
             strategyPortfolio.rebalanceHistory.last.adviceEntries.isNotEmpty) {
-          debugPrint('[RebalanceReview] Got ${strategyPortfolio.rebalanceHistory.length} entries from strategy details, latest has ${strategyPortfolio.rebalanceHistory.last.adviceEntries.length} advice entries');
+          debugPrint(
+            '[RebalanceReview] Got ${strategyPortfolio.rebalanceHistory.length} entries from strategy details, latest has ${strategyPortfolio.rebalanceHistory.last.adviceEntries.length} advice entries',
+          );
           return strategyPortfolio.rebalanceHistory;
         }
       }
@@ -1134,23 +1331,36 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     // 2. Fallback: try subscribed-strategies endpoint
     try {
-      CacheService.instance.invalidate('aq/model-portfolio/subscribed:${widget.email}');
-      final resp = await AqApiService.instance.getSubscribedStrategies(widget.email);
-      debugPrint('[RebalanceReview] getSubscribedStrategies status=${resp.statusCode}');
+      CacheService.instance.invalidate(
+        'aq/model-portfolio/subscribed:${widget.email}',
+      );
+      final resp = await AqApiService.instance.getSubscribedStrategies(
+        widget.email,
+      );
+      debugPrint(
+        '[RebalanceReview] getSubscribedStrategies status=${resp.statusCode}',
+      );
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         final List<dynamic> list = data is List
             ? data
             : (data is Map
-                ? (data['subscribedPortfolios'] ?? data['data'] ?? data['strategies'] ?? [])
-                : []);
+                  ? (data['subscribedPortfolios'] ??
+                        data['data'] ??
+                        data['strategies'] ??
+                        [])
+                  : []);
         for (final item in list) {
           if (item is! Map) continue;
-          final portfolio = ModelPortfolio.fromJson(Map<String, dynamic>.from(item));
+          final portfolio = ModelPortfolio.fromJson(
+            Map<String, dynamic>.from(item),
+          );
           if (portfolio.modelName == widget.portfolio.modelName &&
               portfolio.rebalanceHistory.isNotEmpty &&
               portfolio.rebalanceHistory.last.adviceEntries.isNotEmpty) {
-            debugPrint('[RebalanceReview] Got ${portfolio.rebalanceHistory.length} entries from subscribed-strategies, latest has ${portfolio.rebalanceHistory.last.adviceEntries.length} advice entries');
+            debugPrint(
+              '[RebalanceReview] Got ${portfolio.rebalanceHistory.length} entries from subscribed-strategies, latest has ${portfolio.rebalanceHistory.last.adviceEntries.length} advice entries',
+            );
             return portfolio.rebalanceHistory;
           }
         }
@@ -1184,8 +1394,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       } else if (_scrollController.hasClients) {
         // Fallback: if the checkbox hasn't mounted yet, scroll toward the
         // end minus the trailing spacer + bottom CTA padding.
-        final target = (_scrollController.position.maxScrollExtent - 160)
-            .clamp(0.0, _scrollController.position.maxScrollExtent);
+        final target = (_scrollController.position.maxScrollExtent - 160).clamp(
+          0.0,
+          _scrollController.position.maxScrollExtent,
+        );
         _scrollController.animateTo(
           target,
           duration: const Duration(milliseconds: 400),
@@ -1199,9 +1411,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     if (!termsAccepted || _alreadyExecuted) return;
     if (_contractActionCode != null && _contractActionCode != 'EXECUTE') {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_contractActionLabel ?? 'This rebalance needs attention.'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _contractActionLabel ?? 'This rebalance needs attention.',
+            ),
+          ),
+        );
       }
       return;
     }
@@ -1255,7 +1471,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         if (execBroker.isNotEmpty &&
             execBroker != 'DummyBroker' &&
             execBroker.toLowerCase() != connectedBroker.broker.toLowerCase()) {
-          final proceed = await _showBrokerMismatchDialog(execBroker, connectedBroker.broker);
+          final proceed = await _showBrokerMismatchDialog(
+            execBroker,
+            connectedBroker.broker,
+          );
           if (proceed != true || !mounted) return;
         }
       }
@@ -1266,7 +1485,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     List<_RebalanceAction> execActions = actions;
     if (!_serverCalculated) {
       // Initial page load failed to get server data — retry now with real broker.
-      final freshActions = await _tryServerSideCalculationWithBroker(connectedBroker);
+      final freshActions = await _tryServerSideCalculationWithBroker(
+        connectedBroker,
+      );
       if (freshActions != null && freshActions.isNotEmpty) {
         execActions = freshActions;
         _serverCalculated = true;
@@ -1293,7 +1514,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         'price': action.price,
         if (action.token != null) 'token': action.token,
         if (action.isCaPending) 'isCaPending': true,
-        if (action.zerodhaTradeId != null) 'zerodhaTradeId': action.zerodhaTradeId,
+        if (action.zerodhaTradeId != null)
+          'zerodhaTradeId': action.zerodhaTradeId,
       });
     }
 
@@ -1301,9 +1523,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(!_serverCalculated
-                ? 'Could not calculate quantities. Please try again during market hours.'
-                : 'No trades required for this rebalance.'),
+            content: Text(
+              !_serverCalculated
+                  ? 'Could not calculate quantities. Please try again during market hours.'
+                  : 'No trades required for this rebalance.',
+            ),
             backgroundColor: !_serverCalculated ? Colors.orange.shade700 : null,
           ),
         );
@@ -1313,13 +1537,19 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     // --- CA Pending repair: verify shares credited at broker ---
     // (matching prod UpdateRebalanceModal.js checkCaPendingRepair)
-    final caPendingOrders = orders.where((o) => o['isCaPending'] == true).toList();
+    final caPendingOrders = orders
+        .where((o) => o['isCaPending'] == true)
+        .toList();
     if (caPendingOrders.isNotEmpty && connectedBroker != null) {
       try {
-        final symbols = caPendingOrders.map((o) => <String, String>{
-          'symbol': (o['symbol'] ?? '').toString(),
-          'exchange': (o['exchange'] ?? 'NSE').toString(),
-        }).toList();
+        final symbols = caPendingOrders
+            .map(
+              (o) => <String, String>{
+                'symbol': (o['symbol'] ?? '').toString(),
+                'exchange': (o['exchange'] ?? 'NSE').toString(),
+              },
+            )
+            .toList();
 
         final holdingsResp = await AqApiService.instance.checkBrokerHoldings(
           userEmail: widget.email,
@@ -1364,7 +1594,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             orders.removeWhere((order) {
               if (order['transactionType'] != 'SELL') return false;
               final sym = (order['symbol'] ?? '').toString();
-              final held = holdingsList[sym] ?? holdingsList[_normalizeSymbol(sym)] ?? 0;
+              final held =
+                  holdingsList[sym] ?? holdingsList[_normalizeSymbol(sym)] ?? 0;
               if (held <= 0) {
                 removedSymbols.add(sym);
                 return true;
@@ -1386,14 +1617,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             }
           } else {
             debugPrint(
-                '[RebalanceReview] Holdings API returned 200 but empty/unparseable — '
-                'skipping client-side sell filter, trusting server validation.');
+              '[RebalanceReview] Holdings API returned 200 but empty/unparseable — '
+              'skipping client-side sell filter, trusting server validation.',
+            );
           }
         } else {
           // Non-200 from holdings API → log warning but don't block.
           debugPrint(
-              '[RebalanceReview] Holdings API returned ${holdingsResp.statusCode} '
-              'for ${connectedBroker.broker} — relying on qty=0 pre-filter only.');
+            '[RebalanceReview] Holdings API returned ${holdingsResp.statusCode} '
+            'for ${connectedBroker.broker} — relying on qty=0 pre-filter only.',
+          );
         }
       } catch (e) {
         debugPrint('[RebalanceReview] Holdings validation error: $e');
@@ -1412,10 +1645,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
 
     // --- EDIS / DDPI / TPIN check for all brokers with sell orders ---
-    final hasSellOrdersAfterFilter = orders.any((o) => o['transactionType'] == 'SELL');
+    final hasSellOrdersAfterFilter = orders.any(
+      (o) => o['transactionType'] == 'SELL',
+    );
     final brokerLower = connectedBroker.broker.toLowerCase();
     // DummyBroker doesn't need real EDIS authorization
-    final needsEdisCheck = hasSellOrdersAfterFilter && brokerLower != 'dummybroker';
+    final needsEdisCheck =
+        hasSellOrdersAfterFilter && brokerLower != 'dummybroker';
 
     if (needsEdisCheck) {
       // Work with a potentially-refreshed broker object.
@@ -1445,9 +1681,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
 
       // Permanent DDPI (physical demat or DDPI POA) never expires.
-      final hasPermanentDdpi = effectiveBroker.ddpiEnabled ||
+      final hasPermanentDdpi =
+          effectiveBroker.ddpiEnabled ||
           (effectiveBroker.ddpiStatus != null &&
-              ['physical', 'ddpi'].contains(effectiveBroker.ddpiStatus!.toLowerCase()));
+              [
+                'physical',
+                'ddpi',
+              ].contains(effectiveBroker.ddpiStatus!.toLowerCase()));
 
       // Determine if selling is authorized — matching prod UpdateRebalanceModal.js
       // per-broker EDIS/DDPI checks.
@@ -1461,7 +1701,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         canSell = await _checkDhanEdisStatus(effectiveBroker);
       } else if (brokerLower == 'angel one' || brokerLower == 'angelone') {
         // Angel One: ddpi_enabled or is_authorized_for_sell
-        canSell = effectiveBroker.ddpiEnabled || effectiveBroker.isAuthorizedForSell;
+        canSell =
+            effectiveBroker.ddpiEnabled || effectiveBroker.isAuthorizedForSell;
       } else if (brokerLower == 'fyers') {
         // Fyers: is_authorized_for_sell
         canSell = effectiveBroker.isAuthorizedForSell;
@@ -1658,7 +1899,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     if (_connectedBroker != null &&
         _connectedBroker!.broker != 'DummyBroker' &&
         _connectedBroker!.isEffectivelyConnected) {
-      debugPrint('[RebalanceReview] _checkBrokerConnection: reusing cached _connectedBroker=${_connectedBroker!.broker}');
+      debugPrint(
+        '[RebalanceReview] _checkBrokerConnection: reusing cached _connectedBroker=${_connectedBroker!.broker}',
+      );
       return _connectedBroker;
     }
 
@@ -1677,14 +1920,19 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           currentBroker == 'DummyBroker' ||
           brokerStatus != 'connected') {
         if (!mounted) return null;
-        final result = await BrokerSelectionPage.show(context, email: widget.email);
+        final result = await BrokerSelectionPage.show(
+          context,
+          email: widget.email,
+        );
         if (result != null) _connectedBroker = result;
         return result;
       }
 
       // ── Step 2: Fetch actual broker credentials ──
       CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
-      final response = await AqApiService.instance.getConnectedBrokers(widget.email);
+      final response = await AqApiService.instance.getConnectedBrokers(
+        widget.email,
+      );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final rawData = data['data'];
@@ -1718,14 +1966,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   /// Show warning dialog when execution broker doesn't match connected broker.
-  Future<bool?> _showBrokerMismatchDialog(String executionBroker, String connectedBroker) {
+  Future<bool?> _showBrokerMismatchDialog(
+    String executionBroker,
+    String connectedBroker,
+  ) {
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700, size: 24),
+            Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.orange.shade700,
+              size: 24,
+            ),
             const SizedBox(width: 8),
             const Text("Broker Mismatch", style: TextStyle(fontSize: 18)),
           ],
@@ -1734,19 +1989,28 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           "This rebalance was set up for $executionBroker, but you are "
           "currently connected to $connectedBroker.\n\n"
           "Orders will be placed through $connectedBroker.",
-          style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4),
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.grey.shade700,
+            height: 1.4,
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600)),
+            child: Text(
+              "Cancel",
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.orange.shade700,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             child: const Text("Continue Anyway"),
           ),
@@ -1764,10 +2028,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700, size: 24),
+            Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.orange.shade700,
+              size: 24,
+            ),
             const SizedBox(width: 8),
             const Expanded(
-              child: Text("Shares Not Yet Credited", style: TextStyle(fontSize: 17)),
+              child: Text(
+                "Shares Not Yet Credited",
+                style: TextStyle(fontSize: 17),
+              ),
             ),
           ],
         ),
@@ -1778,29 +2049,46 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             Text(
               "Some stocks from a recent corporate action have not been "
               "credited to your broker yet. Proceeding may result in rejected orders.",
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.grey.shade700,
+                height: 1.4,
+              ),
             ),
             const SizedBox(height: 12),
-            ...shortfall.take(5).map((s) => Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                "\u2022 ${s is Map ? (s['symbol'] ?? s) : s}",
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.orange.shade800),
-              ),
-            )),
+            ...shortfall
+                .take(5)
+                .map(
+                  (s) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      "\u2022 ${s is Map ? (s['symbol'] ?? s) : s}",
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange.shade800,
+                      ),
+                    ),
+                  ),
+                ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600)),
+            child: Text(
+              "Cancel",
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.orange.shade700,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             child: const Text("Proceed Anyway"),
           ),
@@ -1862,13 +2150,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     for (final h in list) {
       if (h is! Map) continue;
-      final symbol = (h['tradingsymbol'] ?? h['tradingSymbol'] ?? h['symbol'] ?? '').toString();
+      final symbol =
+          (h['tradingsymbol'] ?? h['tradingSymbol'] ?? h['symbol'] ?? '')
+              .toString();
       final qty = (h['quantity'] ?? h['qty'] ?? h['t1_quantity'] ?? 0);
-      final dQty = (qty is num) ? qty.toDouble() : double.tryParse(qty.toString()) ?? 0;
+      final dQty = (qty is num)
+          ? qty.toDouble()
+          : double.tryParse(qty.toString()) ?? 0;
       if (symbol.isNotEmpty) {
         holdings[symbol] = (holdings[symbol] ?? 0) + dQty;
         // Also store normalized version
-        holdings[_normalizeSymbol(symbol)] = (holdings[_normalizeSymbol(symbol)] ?? 0) + dQty;
+        holdings[_normalizeSymbol(symbol)] =
+            (holdings[_normalizeSymbol(symbol)] ?? 0) + dQty;
       }
     }
     return holdings;
@@ -1913,9 +2206,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     if (orders.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("No trades to execute.")),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text("No trades to execute.")));
       }
       return;
     }
@@ -1943,7 +2236,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         modelId: modelId ?? '',
         advisor: widget.portfolio.advisor,
         onOrderUpdate: (completed, total, result) {
-          debugPrint('[RebalanceReview] DummyBroker order $completed/$total: ${result.status}');
+          debugPrint(
+            '[RebalanceReview] DummyBroker order $completed/$total: ${result.status}',
+          );
         },
       );
 
@@ -1951,7 +2246,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         Navigator.pop(context); // dismiss loading
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("Trades recorded successfully! Execute them manually in your broker app."),
+            content: Text(
+              "Trades recorded successfully! Execute them manually in your broker app.",
+            ),
             duration: Duration(seconds: 4),
           ),
         );
@@ -1959,8 +2256,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // DummyBrokerHoldingConfirmation.js which navigates back to portfolio).
         // Navigation stack: DetailPage → CurrentHoldingsPreview → RebalanceReview
         // Pop twice to skip CurrentHoldingsPreviewPage.
-        Navigator.pop(context); // pop RebalanceReviewPage → CurrentHoldingsPreview
-        if (mounted) Navigator.pop(context); // pop CurrentHoldingsPreview → DetailPage
+        Navigator.pop(
+          context,
+        ); // pop RebalanceReviewPage → CurrentHoldingsPreview
+        if (mounted)
+          Navigator.pop(context); // pop CurrentHoldingsPreview → DetailPage
       }
     } catch (e) {
       debugPrint('[RebalanceReview] DummyBroker execution error: $e');
@@ -1993,18 +2293,28 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ),
         content: Text(
           "Your $broker session has expired. Please reconnect your broker to continue with trade execution.",
-          style: TextStyle(fontSize: 14, color: Colors.grey.shade700, height: 1.4),
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.grey.shade700,
+            height: 1.4,
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text("Cancel", style: TextStyle(color: Colors.grey.shade600)),
+            child: Text(
+              "Cancel",
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
           ),
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
               if (!mounted) return;
-              final result = await BrokerSelectionPage.show(context, email: widget.email);
+              final result = await BrokerSelectionPage.show(
+                context,
+                email: widget.email,
+              );
               if (result != null && mounted) {
                 setState(() {
                   _connectedBroker = result;
@@ -2015,7 +2325,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.orange.shade700,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             child: const Text("Reconnect Broker"),
           ),
@@ -2072,12 +2384,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           ),
                           child: Row(
                             children: [
-                              Icon(Icons.check_circle, color: Colors.green.shade700, size: 20),
+                              Icon(
+                                Icons.check_circle,
+                                color: Colors.green.shade700,
+                                size: 20,
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   "This rebalance has already been executed.",
-                                  style: TextStyle(fontSize: 13, color: Colors.green.shade700, fontWeight: FontWeight.w600),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.green.shade700,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ],
@@ -2095,12 +2415,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           ),
                           child: Row(
                             children: [
-                              Icon(Icons.warning_rounded, color: Colors.amber.shade700, size: 20),
+                              Icon(
+                                Icons.warning_rounded,
+                                color: Colors.amber.shade700,
+                                size: 20,
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   "Partially executed. You can resume execution below.",
-                                  style: TextStyle(fontSize: 13, color: Colors.amber.shade800, fontWeight: FontWeight.w600),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.amber.shade800,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ],
@@ -2108,13 +2436,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                         ),
 
                       // Research report link
-                      if (_researchReportLink != null && _researchReportLink!.isNotEmpty)
+                      if (_researchReportLink != null &&
+                          _researchReportLink!.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 10),
                           child: InkWell(
                             onTap: () {
                               // Open research report — could use url_launcher
-                              debugPrint('[RebalanceReview] Research report: $_researchReportLink');
+                              debugPrint(
+                                '[RebalanceReview] Research report: $_researchReportLink',
+                              );
                             },
                             borderRadius: BorderRadius.circular(10),
                             child: Container(
@@ -2126,15 +2457,27 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               ),
                               child: Row(
                                 children: [
-                                  Icon(Icons.description_outlined, color: Colors.blue.shade700, size: 18),
+                                  Icon(
+                                    Icons.description_outlined,
+                                    color: Colors.blue.shade700,
+                                    size: 18,
+                                  ),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
                                       "View Research Report",
-                                      style: TextStyle(fontSize: 13, color: Colors.blue.shade700, fontWeight: FontWeight.w600),
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: Colors.blue.shade700,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
-                                  Icon(Icons.open_in_new, color: Colors.blue.shade400, size: 16),
+                                  Icon(
+                                    Icons.open_in_new,
+                                    color: Colors.blue.shade400,
+                                    size: 16,
+                                  ),
                                 ],
                               ),
                             ),
@@ -2146,18 +2489,30 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // ── "Subscription Amount Not Set" error ──
                       // Matching prod UpdateRebalanceModal.js: shown when plan expired
                       // and subscription amount was cleared.
-                      if (_subscriptionAmountNotSet) _subscriptionAmountNotSetCard(),
+                      if (_subscriptionAmountNotSet)
+                        _subscriptionAmountNotSetCard(),
 
                       // ── "Low Allowed Balance" error ──
                       // Matching prod UpdateRebalanceModal.js: investment amount is
                       // below minimum required to allocate to all stocks.
                       if (_lowAllowedBalance) _lowAllowedBalanceCard(),
 
+                      // Canonical backend decisions are authoritative, but
+                      // their explanatory presentation must remain visible.
+                      // Previously Tidi kept the message in state and rendered
+                      // only a disabled action label at the bottom.
+                      if (_contractBlocking &&
+                          !_subscriptionAmountNotSet &&
+                          !_lowAllowedBalance &&
+                          _serverErrorMessage != null)
+                        _canonicalBlockingCard(),
+
                       // CA Pending Warning (matching alphab2b UpdateRebalanceModal.js)
                       if (_caPendingInfo.isNotEmpty) _caPendingWarning(),
 
                       // Corporate Action Upcoming Warnings
-                      if (_upcomingSplits.isNotEmpty || _upcomingDividends.isNotEmpty)
+                      if (_upcomingSplits.isNotEmpty ||
+                          _upcomingDividends.isNotEmpty)
                         _corporateActionWarning(),
 
                       // Summary
@@ -2173,47 +2528,64 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       const SizedBox(height: 16),
 
                       // Terms
-                      AnimatedContainer(
-                        key: _checkboxKey,
-                        duration: const Duration(milliseconds: 300),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          border: _highlightCheckbox
-                              ? Border.all(color: Colors.red, width: 1.5)
-                              : Border.all(color: Colors.transparent, width: 1.5),
-                          color: _highlightCheckbox ? Colors.red.shade50 : Colors.transparent,
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                        child: GestureDetector(
-                          onTap: () => setState(() {
-                            termsAccepted = !termsAccepted;
-                            if (termsAccepted) _highlightCheckbox = false;
-                          }),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Checkbox(
-                                value: termsAccepted,
-                                onChanged: (v) => setState(() {
-                                  termsAccepted = v ?? false;
-                                  if (termsAccepted) _highlightCheckbox = false;
-                                }),
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 10),
-                                  child: Text(
-                                    "I have reviewed the rebalance changes and authorize "
-                                    "the execution of these trades via my connected broker.",
-                                    style: TextStyle(fontSize: 13, color: _highlightCheckbox ? Colors.red.shade700 : Colors.grey.shade700, height: 1.4),
+                      if (!_contractBlocking)
+                        AnimatedContainer(
+                          key: _checkboxKey,
+                          duration: const Duration(milliseconds: 300),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: _highlightCheckbox
+                                ? Border.all(color: Colors.red, width: 1.5)
+                                : Border.all(
+                                    color: Colors.transparent,
+                                    width: 1.5,
+                                  ),
+                            color: _highlightCheckbox
+                                ? Colors.red.shade50
+                                : Colors.transparent,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 4,
+                            horizontal: 4,
+                          ),
+                          child: GestureDetector(
+                            onTap: () => setState(() {
+                              termsAccepted = !termsAccepted;
+                              if (termsAccepted) _highlightCheckbox = false;
+                            }),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Checkbox(
+                                  value: termsAccepted,
+                                  onChanged: (v) => setState(() {
+                                    termsAccepted = v ?? false;
+                                    if (termsAccepted)
+                                      _highlightCheckbox = false;
+                                  }),
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: Text(
+                                      "I have reviewed the rebalance changes and authorize "
+                                      "the execution of these trades via my connected broker.",
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: _highlightCheckbox
+                                            ? Colors.red.shade700
+                                            : Colors.grey.shade700,
+                                        height: 1.4,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
                       const SizedBox(height: 80),
                     ],
                   ),
@@ -2224,8 +2596,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08),
-                        blurRadius: 10, offset: const Offset(0, -4))],
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.08),
+                        blurRadius: 10,
+                        offset: const Offset(0, -4),
+                      ),
+                    ],
                   ),
                   child: SafeArea(
                     top: false,
@@ -2233,9 +2610,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: (_alreadyExecuted || _subscriptionAmountNotSet ||
-                                _lowAllowedBalance || _contractBlocking)
+                        onPressed:
+                            (_alreadyExecuted ||
+                                _subscriptionAmountNotSet ||
+                                _lowAllowedBalance ||
+                                (_contractBlocking &&
+                                    !_canModifyInvestmentForContract))
                             ? null
+                            : _canModifyInvestmentForContract
+                            ? _openContractInvestmentUpdate
                             : () {
                                 if (!termsAccepted) {
                                   _scrollToCheckbox();
@@ -2244,30 +2627,94 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                                 _executeRebalance();
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: (_alreadyExecuted || _subscriptionAmountNotSet ||
-                                  _lowAllowedBalance || _contractBlocking)
+                          backgroundColor:
+                              (_alreadyExecuted ||
+                                  _subscriptionAmountNotSet ||
+                                  _lowAllowedBalance ||
+                                  (_contractBlocking &&
+                                      !_canModifyInvestmentForContract))
                               ? Colors.grey.shade400
-                              : termsAccepted ? const Color(0xFF2E7D32) : Colors.black,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                              : _canModifyInvestmentForContract
+                              ? Colors.orange.shade700
+                              : termsAccepted
+                              ? const Color(0xFF2E7D32)
+                              : Colors.black,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                           elevation: 0,
                         ),
                         child: Text(
                           _alreadyExecuted
-                              ? (_noActionRequired ? "No Action Required" : "Already Executed")
+                              ? (_noActionRequired
+                                    ? "No Action Required"
+                                    : "Already Executed")
                               : _contractBlocking
-                                  ? (_contractActionLabel ?? "Action Required")
+                              ? (_contractActionLabel ?? "Action Required")
                               : _partiallyExecuted
-                                  ? "Resume Execution"
-                                  : _isDummyBrokerMode
-                                      ? "Confirm Manual Execution"
-                                      : "Accept & Execute Rebalance",
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white)),
+                              ? "Resume Execution"
+                              : _isDummyBrokerMode
+                              ? "Confirm Manual Execution"
+                              : "Accept & Execute Rebalance",
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _canonicalBlockingCard() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.orange.shade300),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.info_outline_rounded,
+            size: 22,
+            color: Colors.orange.shade800,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _contractTitle ?? 'This rebalance needs attention',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.orange.shade900,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _serverErrorMessage!,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: Colors.orange.shade900,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2289,14 +2736,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         children: [
           Row(
             children: [
-              Icon(Icons.warning_amber_rounded, size: 22, color: Colors.orange.shade700),
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 22,
+                color: Colors.orange.shade700,
+              ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text("Subscription Amount Not Set",
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.orange.shade900)),
+                child: Text(
+                  "Subscription Amount Not Set",
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.orange.shade900,
+                  ),
+                ),
               ),
             ],
           ),
@@ -2304,7 +2758,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           Text(
             "Your subscription amount has been cleared, possibly due to plan expiry "
             "or renewal. Please update your investment amount to continue with rebalancing.",
-            style: TextStyle(fontSize: 13, color: Colors.orange.shade800, height: 1.5),
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.orange.shade800,
+              height: 1.5,
+            ),
           ),
           if (_minInvestmentValue != null && _minInvestmentValue! > 0) ...[
             const SizedBox(height: 12),
@@ -2317,13 +2775,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text("Minimum Required",
-                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
-                  Text("\u20B9${fmt.format(_minInvestmentValue!.round())}",
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.orange.shade800)),
+                  Text(
+                    "Minimum Required",
+                    style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                  ),
+                  Text(
+                    "\u20B9${fmt.format(_minInvestmentValue!.round())}",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.orange.shade800,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -2357,11 +2820,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.orange.shade700,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 elevation: 0,
               ),
-              child: const Text("Update Subscription Amount",
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              child: const Text(
+                "Update Subscription Amount",
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -2381,7 +2848,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                     "This can happen when your plan expires and is renewed. "
                     "The subscription amount needs to be set again for the system "
                     "to calculate the correct stock quantities.",
-                    style: TextStyle(fontSize: 12, color: Colors.blue.shade700, height: 1.4),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.blue.shade700,
+                      height: 1.4,
+                    ),
                   ),
                 ),
               ],
@@ -2396,7 +2867,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Matching prod UpdateRebalanceModal.js simplified UI from commit e5e972b.
   Widget _lowAllowedBalanceCard() {
     final fmt = NumberFormat('#,##,###');
-    final shortfall = (_requiredMinimumAmount != null && _portfolioCurrentValue != null)
+    final shortfall =
+        (_requiredMinimumAmount != null && _portfolioCurrentValue != null)
         ? _requiredMinimumAmount! - _portfolioCurrentValue!
         : null;
     return Container(
@@ -2412,14 +2884,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         children: [
           Row(
             children: [
-              Icon(Icons.trending_down, size: 22, color: Colors.orange.shade800),
+              Icon(
+                Icons.trending_down,
+                size: 22,
+                color: Colors.orange.shade800,
+              ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text("Portfolio Value Below Target",
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.orange.shade900)),
+                child: Text(
+                  "Portfolio Value Below Target",
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.orange.shade900,
+                  ),
+                ),
               ),
             ],
           ),
@@ -2427,7 +2906,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           Text(
             "Your portfolio's current market value has dropped below your subscription amount. "
             "Top up your investment to cover the shortfall, or the system can't calculate new stock quantities.",
-            style: TextStyle(fontSize: 13, color: Colors.orange.shade800, height: 1.5),
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.orange.shade800,
+              height: 1.5,
+            ),
           ),
           const SizedBox(height: 12),
           Container(
@@ -2439,14 +2922,26 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             child: Column(
               children: [
                 if (_portfolioCurrentValue != null)
-                  _infoRow("Current Portfolio Value", "\u20B9${fmt.format(_portfolioCurrentValue!.round())}", Colors.grey.shade700),
+                  _infoRow(
+                    "Current Portfolio Value",
+                    "\u20B9${fmt.format(_portfolioCurrentValue!.round())}",
+                    Colors.grey.shade700,
+                  ),
                 if (_requiredMinimumAmount != null) ...[
                   const SizedBox(height: 6),
-                  _infoRow("Subscription Amount", "\u20B9${fmt.format(_requiredMinimumAmount!.round())}", Colors.grey.shade700),
+                  _infoRow(
+                    "Subscription Amount",
+                    "\u20B9${fmt.format(_requiredMinimumAmount!.round())}",
+                    Colors.grey.shade700,
+                  ),
                 ],
                 if (shortfall != null && shortfall > 0) ...[
                   const Divider(height: 16),
-                  _infoRow("Shortfall", "\u20B9${fmt.format(shortfall.round())}", Colors.orange.shade800),
+                  _infoRow(
+                    "Shortfall",
+                    "\u20B9${fmt.format(shortfall.round())}",
+                    Colors.orange.shade800,
+                  ),
                 ],
               ],
             ),
@@ -2480,11 +2975,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.orange.shade700,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 elevation: 0,
               ),
-              child: const Text("Update Investment Amount",
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              child: const Text(
+                "Update Investment Amount",
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
             ),
           ),
         ],
@@ -2496,8 +2995,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
-        Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: valueColor)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: valueColor,
+          ),
+        ),
       ],
     );
   }
@@ -2517,17 +3026,31 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         children: [
           Row(
             children: [
-              Icon(Icons.warning_amber_rounded, size: 20, color: Colors.orange.shade700),
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 20,
+                color: Colors.orange.shade700,
+              ),
               const SizedBox(width: 8),
-              Text("Corporate Action Pending",
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.orange.shade800)),
+              Text(
+                "Corporate Action Pending",
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.orange.shade800,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
           Text(
             "Some stocks have pending corporate actions (splits/bonus). "
             "Shares may not have been credited to your broker yet.",
-            style: TextStyle(fontSize: 12, color: Colors.orange.shade800, height: 1.4),
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.orange.shade800,
+              height: 1.4,
+            ),
           ),
           const SizedBox(height: 10),
           // CA pending table
@@ -2543,28 +3066,114 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   padding: const EdgeInsets.all(8),
                   child: Row(
                     children: const [
-                      Expanded(flex: 2, child: Text("Stock", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
-                      Expanded(child: Text("Ratio", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
-                      Expanded(child: Text("Expected", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
-                      Expanded(child: Text("Available", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
-                      Expanded(child: Text("Pending", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          "Stock",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          "Ratio",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          "Expected",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          "Available",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          "Pending",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     ],
                   ),
                 ),
                 const Divider(height: 1),
-                ..._caPendingInfo.map((ca) => Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(flex: 2, child: Text(ca['symbol'] ?? '', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
-                      Expanded(child: Text(ca['ratio'] ?? '', style: const TextStyle(fontSize: 11), textAlign: TextAlign.center)),
-                      Expanded(child: Text('${ca['expected_qty'] ?? '-'}', style: const TextStyle(fontSize: 11), textAlign: TextAlign.center)),
-                      Expanded(child: Text('${ca['available_qty'] ?? '-'}', style: const TextStyle(fontSize: 11), textAlign: TextAlign.center)),
-                      Expanded(child: Text('${ca['pending_qty'] ?? '-'}',
-                        style: TextStyle(fontSize: 11, color: Colors.red.shade700, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
-                    ],
+                ..._caPendingInfo.map(
+                  (ca) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            ca['symbol'] ?? '',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            ca['ratio'] ?? '',
+                            style: const TextStyle(fontSize: 11),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '${ca['expected_qty'] ?? '-'}',
+                            style: const TextStyle(fontSize: 11),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '${ca['available_qty'] ?? '-'}',
+                            style: const TextStyle(fontSize: 11),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '${ca['pending_qty'] ?? '-'}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.red.shade700,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                )),
+                ),
               ],
             ),
           ),
@@ -2590,33 +3199,57 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             children: [
               Icon(Icons.event_note, size: 20, color: Colors.amber.shade800),
               const SizedBox(width: 8),
-              Text("Upcoming Corporate Actions",
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
+              Text(
+                "Upcoming Corporate Actions",
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.amber.shade900,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
           if (_upcomingSplits.isNotEmpty) ...[
-            Text("Stock Splits:", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.amber.shade900)),
-            const SizedBox(height: 4),
-            ..._upcomingSplits.map((s) => Padding(
-              padding: const EdgeInsets.only(left: 8, bottom: 2),
-              child: Text(
-                "\u2022 ${s['symbol']} — Ratio ${s['ratio']} on ${s['date']}",
-                style: TextStyle(fontSize: 12, color: Colors.amber.shade800),
+            Text(
+              "Stock Splits:",
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.amber.shade900,
               ),
-            )),
+            ),
+            const SizedBox(height: 4),
+            ..._upcomingSplits.map(
+              (s) => Padding(
+                padding: const EdgeInsets.only(left: 8, bottom: 2),
+                child: Text(
+                  "\u2022 ${s['symbol']} — Ratio ${s['ratio']} on ${s['date']}",
+                  style: TextStyle(fontSize: 12, color: Colors.amber.shade800),
+                ),
+              ),
+            ),
           ],
           if (_upcomingDividends.isNotEmpty) ...[
             if (_upcomingSplits.isNotEmpty) const SizedBox(height: 6),
-            Text("Dividends:", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.amber.shade900)),
-            const SizedBox(height: 4),
-            ..._upcomingDividends.map((d) => Padding(
-              padding: const EdgeInsets.only(left: 8, bottom: 2),
-              child: Text(
-                "\u2022 ${d['symbol']} — \u20B9${d['amount']} ex-date ${d['ex_date']}",
-                style: TextStyle(fontSize: 12, color: Colors.amber.shade800),
+            Text(
+              "Dividends:",
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.amber.shade900,
               ),
-            )),
+            ),
+            const SizedBox(height: 4),
+            ..._upcomingDividends.map(
+              (d) => Padding(
+                padding: const EdgeInsets.only(left: 8, bottom: 2),
+                child: Text(
+                  "\u2022 ${d['symbol']} — \u20B9${d['amount']} ex-date ${d['ex_date']}",
+                  style: TextStyle(fontSize: 12, color: Colors.amber.shade800),
+                ),
+              ),
+            ),
           ],
         ],
       ),
@@ -2639,10 +3272,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               Icon(Icons.sync, color: Colors.orange.shade700, size: 22),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(widget.portfolio.modelName,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
-                      color: Colors.orange.shade800),
-                  overflow: TextOverflow.ellipsis),
+                child: Text(
+                  widget.portfolio.modelName,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.orange.shade800,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
           ),
@@ -2681,11 +3319,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ),
         child: Column(
           children: [
-            Text("$count",
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: color)),
+            Text(
+              "$count",
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
             const SizedBox(height: 2),
-            Text(label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
           ],
         ),
       ),
@@ -2697,8 +3347,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text("No rebalance actions available.",
-            style: TextStyle(fontSize: 15, color: Colors.grey)),
+          child: Text(
+            "No rebalance actions available.",
+            style: TextStyle(fontSize: 15, color: Colors.grey),
+          ),
         ),
       );
     }
@@ -2709,8 +3361,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04),
-              blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
         ],
       ),
       child: Column(
@@ -2719,19 +3374,30 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           Row(
             children: [
               const Expanded(
-                child: Text("Proposed Changes",
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                child: Text(
+                  "Proposed Changes",
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
               if (_isDummyBrokerMode)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.blue.shade50,
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(color: Colors.blue.shade200),
                   ),
-                  child: Text("Manual Mode",
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.blue.shade700)),
+                  child: Text(
+                    "Manual Mode",
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.blue.shade700,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -2748,12 +3414,22 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Note: ", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade800)),
+                  Text(
+                    "Note: ",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade800,
+                    ),
+                  ),
                   Expanded(
                     child: Text(
                       "Requires \u20B9${NumberFormat('#,##,###.##').format(_calculateDummyBrokerTotal())} in your broker. "
                       "Execute manually and confirm below.",
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade700,
+                      ),
                     ),
                   ),
                 ],
@@ -2767,20 +3443,50 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: Colors.grey.shade100,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(8),
+                ),
               ),
               child: Row(
                 children: [
-                  const Expanded(flex: 3, child: Text("Stock",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
-                  const Expanded(flex: 2, child: Text("Price (\u20B9)",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
-                  const Expanded(flex: 2, child: Text("Qty",
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+                  const Expanded(
+                    flex: 3,
+                    child: Text(
+                      "Stock",
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const Expanded(
+                    flex: 2,
+                    child: Text(
+                      "Price (\u20B9)",
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const Expanded(
+                    flex: 2,
+                    child: Text(
+                      "Qty",
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 ],
               ),
             ),
-            ...actions.asMap().entries.map((entry) => _editableActionRow(entry.key, entry.value)),
+            ...actions.asMap().entries.map(
+              (entry) => _editableActionRow(entry.key, entry.value),
+            ),
           ] else
             ...actions.map((action) => _actionRow(action)),
         ],
@@ -2798,7 +3504,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade200, width: 0.5),
+        ),
       ),
       child: Row(
         children: [
@@ -2807,21 +3515,41 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(action.symbol,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                  overflow: TextOverflow.ellipsis),
-                Text(label,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+                Text(
+                  action.symbol,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
                 if (action.isCaPending)
                   Container(
                     margin: const EdgeInsets.only(top: 2),
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.orange.shade100,
                       borderRadius: BorderRadius.circular(3),
                     ),
-                    child: Text("Split Pending",
-                      style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Colors.orange.shade700)),
+                    child: Text(
+                      "Split Pending",
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange.shade700,
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -2832,20 +3560,31 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               height: 36,
               child: TextField(
                 controller: TextEditingController(
-                  text: editable != null ? (editable['editablePrice'] as num).toStringAsFixed(2) : '0.00',
+                  text: editable != null
+                      ? (editable['editablePrice'] as num).toStringAsFixed(2)
+                      : '0.00',
                 ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 13),
                 decoration: InputDecoration(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
                   isDense: true,
                 ),
                 onChanged: (val) {
                   final price = double.tryParse(val) ?? 0;
                   if (index < _editableData.length) {
-                    setState(() => _editableData[index]['editablePrice'] = price);
+                    setState(
+                      () => _editableData[index]['editablePrice'] = price,
+                    );
                   }
                 },
               ),
@@ -2864,8 +3603,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 13),
                 decoration: InputDecoration(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
                   isDense: true,
                 ),
                 onChanged: (val) {
@@ -2899,7 +3643,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         break;
     }
 
-    final qtyText = action.quantity > 0 ? 'Qty: ${action.quantity}' : action.exchange;
+    final qtyText = action.quantity > 0
+        ? 'Qty: ${action.quantity}'
+        : action.exchange;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -2917,10 +3663,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(action.symbol,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                Text("$qtyText${action.price > 0 ? ' | \u20B9${action.price.toStringAsFixed(2)}' : ''}",
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                Text(
+                  action.symbol,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  "$qtyText${action.price > 0 ? ' | \u20B9${action.price.toStringAsFixed(2)}' : ''}",
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
               ],
             ),
           ),
@@ -2930,8 +3683,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               color: color.withOpacity(0.1),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text(label,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
           ),
         ],
       ),
@@ -2948,15 +3707,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04),
-              blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text("Rebalance History",
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const Text(
+            "Rebalance History",
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 12),
           ...history.reversed.take(5).map((entry) {
             final exec = entry.getExecutionForUser(widget.email);
@@ -2965,17 +3729,22 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               child: Row(
                 children: [
                   Container(
-                    width: 8, height: 8,
+                    width: 8,
+                    height: 8,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: exec?.isExecuted == true ? Colors.green : Colors.grey.shade400,
+                      color: exec?.isExecuted == true
+                          ? Colors.green
+                          : Colors.grey.shade400,
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       entry.rebalanceDate != null
-                          ? DateFormat("dd MMM yyyy").format(entry.rebalanceDate!)
+                          ? DateFormat(
+                              "dd MMM yyyy",
+                            ).format(entry.rebalanceDate!)
                           : "Unknown date",
                       style: const TextStyle(fontSize: 13),
                     ),
@@ -2990,7 +3759,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: exec?.isExecuted == true ? Colors.green : Colors.grey,
+                      color: exec?.isExecuted == true
+                          ? Colors.green
+                          : Colors.grey,
                     ),
                   ),
                 ],
@@ -3009,9 +3780,9 @@ class _RebalanceAction {
   final String symbol;
   final String exchange;
   final _ActionType type;
-  final int quantity;   // Server-computed quantity (0 = not yet computed)
-  double price;         // Mutable: may be filled by LTP fallback when server returns 0
-  final String? token;  // Zerodha instrument token
+  final int quantity; // Server-computed quantity (0 = not yet computed)
+  double price; // Mutable: may be filled by LTP fallback when server returns 0
+  final String? token; // Zerodha instrument token
   final bool isCaPending; // Corporate action pending flag
   final String? zerodhaTradeId; // For Zerodha basket repair
 
