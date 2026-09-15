@@ -7,6 +7,7 @@ import 'package:tidistockmobileapp/service/AqSdkService.dart';
 import 'package:tidistockmobileapp/service/AuthTokenHttpClient.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/ScreenProtectionService.dart';
+import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:tidistockmobileapp/widgets/FCMHandler.dart';
 import 'package:tidistockmobileapp/firebase_options.dart';
@@ -18,7 +19,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart';
 
-final RouteObserver<ModalRoute<void>> routeObserver = RouteObserver<ModalRoute<void>>();
+final RouteObserver<ModalRoute<void>> routeObserver =
+    RouteObserver<ModalRoute<void>>();
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
@@ -38,6 +40,11 @@ Future<void> main() async {
     FirebaseMessaging messaging = FirebaseMessaging.instance;
     await messaging.requestPermission(alert: true, badge: true, sound: true);
     FCMHandler.initialize(navigatorKey);
+    FirebaseMessaging.instance.onTokenRefresh.listen((token) {
+      // FCM tokens rotate independently of login. Keep the canonical Tidi
+      // device record current without blocking startup or authentication.
+      unawaited(ApiService().updateDeviceDetails(refreshedFcmToken: token));
+    });
 
     await CacheService.instance.init();
 
@@ -49,7 +56,8 @@ Future<void> main() async {
     unawaited(
       AdvisorConfigService.instance.ensureLoaded().timeout(
         const Duration(seconds: 4),
-        onTimeout: () => debugPrint('[main] AdvisorConfigService.ensureLoaded timed out'),
+        onTimeout: () =>
+            debugPrint('[main] AdvisorConfigService.ensureLoaded timed out'),
       ),
     );
 

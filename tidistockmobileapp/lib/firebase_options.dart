@@ -35,11 +35,11 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyC7AD6b7TFDBX9D-GXJ4RFGv0-L_3XROoc',
-    appId: '1:29712834204:ios:3371528f5225b11e899759',
+    appId: '1:29712834204:ios:2e3d8027c2926ee2899759',
     messagingSenderId: '29712834204',
     projectId: 'tidi-4af58',
     storageBucket: 'tidi-4af58.firebasestorage.app',
-    iosBundleId: 'com.tidi.tidistockmobileapp',
+    iosBundleId: 'com.tidi.tidistock',
   );
 
   static const FirebaseOptions web = FirebaseOptions(

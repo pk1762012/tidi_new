@@ -1,8 +1,15 @@
 <h3 class="mb-3 fw-bold text-center">User Management</h3>
 <div class="container-fluid shadow-sm p-3 rounded bg-white">
+    <div class="row g-2 mb-3" id="notificationStats">
+        <div class="col-6 col-md"><div class="border rounded p-2 text-center"><strong id="statAll">—</strong><br><small>All reachable</small></div></div>
+        <div class="col-6 col-md"><div class="border rounded p-2 text-center"><strong id="statSubscribers">—</strong><br><small>Active plans</small></div></div>
+        <div class="col-6 col-md"><div class="border rounded p-2 text-center"><strong id="statNonSubscribers">—</strong><br><small>No active plan</small></div></div>
+        <div class="col-6 col-md"><div class="border rounded p-2 text-center"><strong id="statAndroid">—</strong><br><small>Android</small></div></div>
+        <div class="col-6 col-md"><div class="border rounded p-2 text-center"><strong id="statIos">—</strong><br><small>iOS</small></div></div>
+    </div>
     <div class="mb-3 text-end">
         <button id="notifyAllBtn" class="btn btn-info">
-            <i class="bi bi-bell-fill"></i> Notify All
+            <i class="bi bi-bell-fill"></i> Notification Centre
         </button>
     </div>
 
@@ -32,10 +39,22 @@ notify modal
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
+                <div class="mb-3" id="notifySegmentGroup">
+                    <label for="notifySegment" class="form-label">Target users</label>
+                    <select id="notifySegment" class="form-select">
+                        <option value="ALL">All reachable users</option>
+                        <option value="NON_SUBSCRIBERS">No active plan (includes never paid and expired)</option>
+                        <option value="SUBSCRIBERS">Active plan subscribers</option>
+                        <option value="ANDROID">Android devices</option>
+                        <option value="IOS">iOS devices</option>
+                    </select>
+                    <div class="form-text" id="notifyAudienceCount"></div>
+                </div>
                 <div class="mb-3">
                     <label for="notifyTitle" class="form-label">Title <span class="text-danger">*</span></label>
                     <input type="text" id="notifyTitle" name="title" class="form-control" maxlength="65" required>
                 </div>
+                <div id="notifyDeliveryResult" class="alert d-none" role="status"></div>
                 <div class="mb-3">
                     <label for="notifyBody" class="form-label">Body</label>
                     <textarea id="notifyBody" name="body" class="form-control" maxlength="180" rows="3"></textarea>
@@ -233,6 +252,42 @@ notify modal
             }
         });
 
+        let notificationStats = {};
+        const segmentStatKeys = {
+            ALL: 'all',
+            SUBSCRIBERS: 'subscribers',
+            NON_SUBSCRIBERS: 'nonSubscribers',
+            ANDROID: 'android',
+            IOS: 'ios'
+        };
+
+        function updateAudienceCount() {
+            const segment = $('#notifySegment').val();
+            const count = notificationStats[segmentStatKeys[segment]];
+            $('#notifyAudienceCount').text(
+                Number.isFinite(count) ? `${count} registered device${count === 1 ? '' : 's'} will be targeted.` : ''
+            );
+        }
+
+        function loadNotificationStats() {
+            $.ajax({
+                url: localStorage.getItem("url").replace(/\/$/, "") + "/api/admin/notification_stats",
+                method: "GET",
+                headers: getAuthHeaders(),
+                success: function (res) {
+                    notificationStats = res.data || {};
+                    $('#statAll').text(notificationStats.all || 0);
+                    $('#statSubscribers').text(notificationStats.subscribers || 0);
+                    $('#statNonSubscribers').text(notificationStats.nonSubscribers || 0);
+                    $('#statAndroid').text(notificationStats.android || 0);
+                    $('#statIos').text(notificationStats.ios || 0);
+                    updateAudienceCount();
+                }
+            });
+        }
+        loadNotificationStats();
+        $('#notifySegment').on('change', updateAudienceCount);
+
         function yesNoBadge(value) {
             return value
                 ? `<span class="badge-yes"><i class="bi bi-check-circle-fill"></i> Yes</span>`
@@ -311,6 +366,9 @@ notify modal
         $('#userTable').on('click', '.notify-user', function () {
             notifyAll = false;
             selectedNotifyUserId = $(this).data('id');
+            $('#notifyModalLabel').text('Send to selected user');
+            $('#notifySegmentGroup').addClass('d-none');
+            $('#notifyDeliveryResult').addClass('d-none').empty();
             $('#notifyTitle').val("");
             $('#notifyBody').val("");
             $('#notifyModal').modal('show');
@@ -320,6 +378,10 @@ notify modal
         $('#notifyAllBtn').on('click', function () {
             notifyAll = true;
             selectedNotifyUserId = null; // Not needed for all
+            $('#notifyModalLabel').text('Send app notification');
+            $('#notifySegmentGroup').removeClass('d-none');
+            $('#notifyDeliveryResult').addClass('d-none').empty();
+            updateAudienceCount();
             $('#notifyTitle').val("");
             $('#notifyBody').val("");
             $('#notifyModal').modal('show');
@@ -359,8 +421,8 @@ notify modal
 
                 let apiUrl;
                 if (notifyAll) {
-                    apiUrl = `/api/admin/notify_topic`;
-                    payload.topic = 'all';
+                    apiUrl = `/api/admin/notify_segment`;
+                    payload.segment = $('#notifySegment').val();
                 } else {
                     apiUrl = `/api/admin/notify_user`;
                     payload.userId = selectedNotifyUserId;
@@ -374,16 +436,35 @@ notify modal
                     headers: getAuthHeaders(),
                     contentType: "application/json",
                     data: JSON.stringify(payload),
-                    success: function () {
-                        $('#notifyModal').modal('hide');
-                        toastr.success(notifyAll ? "Notification sent to all users!" : "Notification sent successfully!");
+                    success: function (res) {
+                        if (notifyAll) {
+                            const delivery = res.data || {};
+                            const errorText = Object.entries(delivery.errors || {})
+                                .map(([code, count]) => `${code}: ${count}`)
+                                .join(', ');
+                            $('#notifyDeliveryResult')
+                                .removeClass('d-none alert-danger')
+                                .addClass(delivery.failedCount ? 'alert-warning' : 'alert-success')
+                                .text(`${delivery.acceptedCount || 0} accepted, ${delivery.failedCount || 0} failed, ${delivery.staleTokensCleared || 0} stale tokens cleared.${errorText ? ` ${errorText}` : ''}`);
+                            loadNotificationStats();
+                            toastr.success("Notification delivery completed.");
+                        } else {
+                            $('#notifyModal').modal('hide');
+                            toastr.success("Notification sent successfully!");
+                        }
                     },
                     error: function (xhr) {
                         if (xhr.status === 401) {
                             localStorage.clear();
                             window.location.href = "login.html";
                         } else {
-                            toastr.error("Error sending notification.");
+                            const response = xhr.responseJSON || {};
+                            const delivery = response.data || {};
+                            const details = delivery.failedCount !== undefined
+                                ? `${delivery.acceptedCount || 0} accepted, ${delivery.failedCount || 0} failed.`
+                                : (response.message || "Error sending notification.");
+                            $('#notifyDeliveryResult').removeClass('d-none alert-success').addClass('alert-danger').text(details);
+                            toastr.error(details);
                         }
                     },
                     complete: function () {

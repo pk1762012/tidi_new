@@ -464,10 +464,12 @@ class ApiService {
     );
   }
 
-  Future<void> updateDeviceDetails() async {
+  Future<void> updateDeviceDetails({String? refreshedFcmToken}) async {
     try {
       String? token = await _getToken();
-      String? fcmToken = await getFcmTokenSafely();
+      if (token == null || token.isEmpty) return;
+      String? fcmToken = refreshedFcmToken ?? await getFcmTokenSafely();
+      if (fcmToken == null || fcmToken.isEmpty) return;
       final String topic = dotenv.env['FIREBASE_TOPIC'] ?? 'test_all';
       FirebaseMessaging.instance.subscribeToTopic(topic);
 
