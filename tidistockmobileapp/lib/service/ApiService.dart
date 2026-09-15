@@ -193,6 +193,39 @@ class ApiService {
     );
   }
 
+  Future<http.Response> getAppNotifications({int limit = 50, int offset = 0}) async {
+    String? token = await _getToken();
+    return _resilientHttp(() => http.get(
+      Uri.parse('${apiUrl}api/user/notifications?limit=$limit&offset=$offset'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    ).timeout(const Duration(seconds: 15)));
+  }
+
+  Future<http.Response> markAppNotificationRead(String notificationId) async {
+    String? token = await _getToken();
+    return http.patch(
+      Uri.parse('${apiUrl}api/user/notifications/$notificationId/read'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    ).timeout(const Duration(seconds: 15));
+  }
+
+  Future<http.Response> markAllAppNotificationsRead() async {
+    String? token = await _getToken();
+    return http.patch(
+      Uri.parse('${apiUrl}api/user/notifications/read-all'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    ).timeout(const Duration(seconds: 15));
+  }
+
 
   Future<http.Response> deleteUserAccount() async {
     String? token = await _getToken();

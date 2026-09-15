@@ -14,6 +14,8 @@ class CustomScaffold extends StatelessWidget {
     required this.imageUrl,
     required this.menu,
     this.onProfileTap,
+    this.onNotificationsTap,
+    this.notificationUnreadCount = 0,
   });
 
   final Widget? child;
@@ -23,6 +25,8 @@ class CustomScaffold extends StatelessWidget {
   final String? menu;
 
   final VoidCallback? onProfileTap;
+  final VoidCallback? onNotificationsTap;
+  final int notificationUnreadCount;
   final FlutterSecureStorage secureStorage = const FlutterSecureStorage();
 
   @override
@@ -88,8 +92,24 @@ class CustomScaffold extends StatelessWidget {
               : null,
 
           // Right-side menu text if available
-          actions: menu != null
+          actions: menu != null || onNotificationsTap != null
               ? [
+            if (onNotificationsTap != null)
+              IconButton(
+                tooltip: 'Notifications',
+                onPressed: onNotificationsTap,
+                icon: Badge(
+                  isLabelVisible: notificationUnreadCount > 0,
+                  label: Text(notificationUnreadCount > 99 ? '99+' : '$notificationUnreadCount'),
+                  child: Icon(
+                    notificationUnreadCount > 0
+                        ? Icons.notifications_rounded
+                        : Icons.notifications_none_rounded,
+                    color: lightColorScheme.primary,
+                  ),
+                ),
+              ),
+            if (menu != null)
             Padding(
               padding: const EdgeInsets.only(right: 16),
               child: Center(

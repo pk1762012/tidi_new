@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../components/login/PaymentSuccess.dart';
 import '../components/login/splash.dart';
 import '../components/home/portfolio/RebalanceNotificationScreen.dart';
+import '../service/NotificationInboxService.dart';
 
 class FCMHandler {
   static void initialize(GlobalKey<NavigatorState> navigatorKey) {
@@ -13,6 +14,8 @@ class FCMHandler {
       final notification = message.notification;
       final context = navigatorKey.currentContext;
       final data = message.data;
+
+      NotificationInboxService.refreshUnreadCount();
 
       if (notification == null || context == null) return;
 
@@ -64,6 +67,17 @@ class FCMHandler {
 
       if (context != null && (notificationType == 'New Rebalance' || (data['modelName'] != null))) {
         _navigateToRebalanceNotification(context, data, navigatorKey);
+      } else {
+        NotificationInboxService.requestOpenInbox();
+      }
+    });
+
+    FirebaseMessaging.instance.getInitialMessage().then((message) {
+      if (message == null) return;
+      final data = message.data;
+      final notificationType = data['notificationType'] ?? '';
+      if (notificationType != 'New Rebalance' && data['modelName'] == null) {
+        NotificationInboxService.requestOpenInbox();
       }
     });
   }
@@ -328,4 +342,3 @@ class FCMHandler {
   }
 
 }
-

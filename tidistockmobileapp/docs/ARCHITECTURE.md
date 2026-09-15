@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-09-14
+> **Last updated**: 2026-09-15
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -9,6 +9,7 @@
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-09-15 | **Durable app notification inbox (`2.9.17+103`)** — every single-user or segmented admin send snapshots its reachable Tidi recipients in PostgreSQL before Firebase delivery. Authenticated users can list their own notifications and mark one/all read. Mobile adds a bell with unread badge, pull-to-refresh history, foreground badge refresh, and background/terminated generic-push routing to the inbox. Historical sends made before this schema cannot be reconstructed. | Tidi backend notification models/migration/admin+user services/routes; `NotificationInboxService`, `NotificationInboxScreen`, `FCMHandler`, `CustomScaffold`, `HomeScreen` |
 | 2026-09-14 | **NSE GMP visibility and freshness** — official NSE/BSE IPO rows remain authoritative, while unmatched current/upcoming IPO Watch rows are retained as clearly labelled unofficial display-only GMP entries with source/update metadata. Closed unmatched rows never enter the official recently-listed view. GMP freshness is bounded by a five-minute shared backend scrape cache, one-minute HTTP cache and fifteen-minute mobile fallback instead of the former multi-hour cache stack. | IPO listing/GMP merge, backend GMP source/cache, mobile cache policy |
 | 2026-09-14 | **Model Portfolio Release B (`2.9.13+99`)** — Tidi surfaces fail-closed `BOOK_VERIFICATION_REQUIRED` ownership state on portfolio list/detail screens. Unresolved historical ownership never becomes a Repair action; the customer sees Verify/ownership messaging until operations resolves the exact fingerprint through the canonical server writer. | model portfolio list/detail repair status; model portfolio mobile architecture |
 | 2026-09-14 | **Model Portfolio Release A (`2.9.12+98`)** — Tidi now consumes canonical calculate/deployment decisions, removes client-side quantity and DummyBroker completion authority, always routes Zerodha MP execution through the pinned SDK, and requires one customer gesture plus one atomic server grant per immutable Publisher batch. Legacy Zerodha placement fails closed; iOS CI no longer requires the obsolete execution flag. | model portfolio review/status/card services, aq_mobile_sdk pin, CI workflows |
@@ -248,6 +249,7 @@ AQ_CCXT_WS_URL=wss://websocket.alphaquark.in/ltp       # LTP WS
 | RebalanceStatusService | `lib/service/RebalanceStatusService.dart` | Per-broker execution status mapping |
 | OrderExecutionService | `lib/service/OrderExecutionService.dart` | Trade execution (real + DummyBroker) |
 | FCMHandler | `lib/widgets/FCMHandler.dart` | Push notification handling |
+| NotificationInboxService | `lib/service/NotificationInboxService.dart` | Durable inbox fetch/read state and bell refresh/open signals |
 | AdvisorConfigService | `lib/service/AdvisorConfigService.dart` | Remote feature flags + app-version gate (NEW, §Remote Config below) |
 
 ### Navigation
@@ -256,6 +258,32 @@ AQ_CCXT_WS_URL=wss://websocket.alphaquark.in/ltp       # LTP WS
 - `RouteObserver` for lifecycle tracking
 - Tab-based bottom navigation (5 tabs)
 - Push navigation for detail pages
+
+### Durable Notification Inbox
+
+The admin sender remains under the web dashboard's User Management page. On a
+single-user or segmented send, the Tidi backend first creates one
+`app_notifications` row and one `app_notification_recipients` row per reachable
+user in the audience snapshot, then calls Firebase. This ordering guarantees
+that a provider failure cannot make the message disappear from the app inbox.
+The snapshot is based on the same payment-independent reachable-device audience
+used for push delivery; "No active plan" includes never-paid and expired users.
+
+Authenticated mobile endpoints are:
+
+- `GET /api/user/notifications?limit=&offset=` — newest-first items plus total
+  and unread counts; user identity always comes from the JWT.
+- `PATCH /api/user/notifications/:id/read` — marks only the authenticated
+  user's recipient row.
+- `PATCH /api/user/notifications/read-all` — marks all of that user's rows.
+
+The home app bar owns the bell/unread badge. The inbox shows the newest 100
+messages, supports pull-to-refresh and mark-one/mark-all read. Foreground pushes
+refresh the badge; tapping a generic push from background or terminated state
+opens the inbox after the authenticated Home screen is ready. Rebalance pushes
+retain their specialized rebalance route. Messages sent before the persistence
+migration have delivery audits but no recipient snapshot and therefore do not
+appear retroactively.
 
 ### Remote Config (AdvisorConfigService)
 
@@ -517,6 +545,9 @@ Data source: AngelOne via ccxt-india Socket.IO client connection.
 | `courses` / `branches` | Academy data |
 | `model_portfolio_subscriptions` | AQ strategy subscriptions (links aqEmail) |
 | `configs` | Key-value configuration |
+| `notification_delivery_audits` | Operator send outcome and provider error audit |
+| `app_notifications` | Durable admin notification content and audience metadata |
+| `app_notification_recipients` | Audience snapshot and per-user read timestamp |
 
 ### MongoDB (AlphaQuark — Atlas)
 
@@ -731,7 +762,7 @@ ccxt-india (Socket.IO client)
 | **Rebalance UI** | 3-step linear flow | Modal-based (UpdateRebalanceModal) |
 | **Holdings cross-ref** | `finalQty = min(model, broker)` | Same logic, more advanced display |
 | **DummyBroker** | Editable quantities, manual confirm | Same concept, different UI |
-| **Push notifications** | FCM deep linking | FCM + email + WhatsApp |
+| **Push notifications** | FCM delivery plus durable inbox, unread badge and generic-push inbox routing | FCM + email + WhatsApp |
 | **Admin dashboard** | In-app (limited) | Full web admin panel |
 | **Advisory** | Subscription-gated list view | Cart-based selection + execution |
 | **Charting** | FL Charts (Flutter) | Chart.js + Recharts |

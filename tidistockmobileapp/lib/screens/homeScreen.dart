@@ -14,6 +14,8 @@ import '../service/AqApiService.dart';
 import '../service/RebalanceStatusService.dart';
 import '../service/SubscriptionService.dart';
 import '../components/home/profile/SubscriptionPlanScreen.dart' show showSubscriptionBottomCurtain;
+import '../components/home/notifications/NotificationInboxScreen.dart';
+import '../service/NotificationInboxService.dart';
 
 class HomeScreen extends StatefulWidget {
   final int currentIndex;
@@ -67,6 +69,27 @@ class HomeScreenState extends State<HomeScreen> {
     _loadTrialStatus();
     // Ensure AQ user exists in the background (non-blocking)
     AqApiService.ensureAqRegistration();
+    NotificationInboxService.refreshUnreadCount();
+    NotificationInboxService.openRequested.addListener(_handleInboxOpenRequest);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _handleInboxOpenRequest());
+  }
+
+  void _handleInboxOpenRequest() {
+    if (!mounted || !NotificationInboxService.openRequested.value) return;
+    NotificationInboxService.openRequested.value = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const NotificationInboxScreen()),
+      ).then((_) => NotificationInboxService.refreshUnreadCount());
+    });
+  }
+
+  @override
+  void dispose() {
+    NotificationInboxService.openRequested.removeListener(_handleInboxOpenRequest);
+    super.dispose();
   }
 
   Future<void> _loadTrialStatus() async {
@@ -95,11 +118,21 @@ class HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return CustomScaffold(
+    return ValueListenableBuilder<int>(
+      valueListenable: NotificationInboxService.unreadCount,
+      builder: (context, unreadCount, _) => CustomScaffold(
       allowBackNavigation: false,
       displayActions: true,
       imageUrl: imageUrl,
       menu: currentMenu,
+      notificationUnreadCount: unreadCount,
+      onNotificationsTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const NotificationInboxScreen()),
+        );
+        NotificationInboxService.refreshUnreadCount();
+      },
       onProfileTap: () => setState(() {
         if (currentIndex == 3) {
           // Toggle back to previous tab
@@ -138,6 +171,7 @@ class HomeScreenState extends State<HomeScreen> {
           ],
         ),
         bottomNavigationBar: _buildBottomBar(),
+      ),
       ),
     );
   }
