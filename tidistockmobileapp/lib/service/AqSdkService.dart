@@ -32,9 +32,6 @@ class AqSdkService {
   String get _baseUrl => _env('AQ_BACKEND_URL');
   String get _mintUrl => _env('AQ_SDK_MINT_URL');
   String get _advisorSubdomain => _env('AQ_ADVISOR_SUBDOMAIN');
-  String get _zerodhaApiKey => _env('ZERODHA_API_KEY');
-  String get _publisherRedirectBaseUrl =>
-      _env('AQ_PUBLISHER_REDIRECT_BASE_URL', 'https://prod.alphaquark.in');
 
   bool get configured => _baseUrl.isNotEmpty && _mintUrl.isNotEmpty;
 
@@ -52,8 +49,6 @@ class AqSdkService {
     _client = AqSdkClient(
       baseUrl: _baseUrl,
       mintSession: _mintSession,
-      zerodhaApiKey: _zerodhaApiKey,
-      publisherRedirectBaseUrl: _publisherRedirectBaseUrl,
     );
     return _client;
   }
