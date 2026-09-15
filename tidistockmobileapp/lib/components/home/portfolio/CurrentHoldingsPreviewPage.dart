@@ -765,7 +765,7 @@ class _CurrentHoldingsPreviewPageState
 
     final heldSymbols = _stocks.map((s) => s.symbol.toUpperCase()).toSet();
     if (!mounted) return;
-    Navigator.push(
+    final noTradesRequired = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => RebalanceReviewPage(
@@ -777,6 +777,9 @@ class _CurrentHoldingsPreviewPageState
         ),
       ),
     );
+    if (noTradesRequired == true && mounted) {
+      Navigator.pop(context, true);
+    }
   }
 
   // ---------------------------------------------------------------------------

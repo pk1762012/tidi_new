@@ -13,10 +13,12 @@ import 'package:tidistockmobileapp/service/BrokerSessionService.dart';
 /// Supports batching (Kite basket reliably processes ~10 orders per submission).
 class ZerodhaBasketRequiredException implements Exception {
   final String apiKey;
+
   /// Batches of basket items (each batch <= 10 items).
   /// If only 1 batch, it's equivalent to the old flat basketItems.
   final List<List<Map<String, dynamic>>> batches;
   final List<Map<String, dynamic>> stockDetails;
+
   /// Stock details split into the same batches as basket items,
   /// so each batch's record-orders call only sends its own stocks.
   final List<List<Map<String, dynamic>>> stockDetailsBatches;
@@ -33,10 +35,12 @@ class ZerodhaBasketRequiredException implements Exception {
       batches.expand((b) => b).toList();
 }
 
-/// Exception thrown when broker is Fyers and requires WebView basket flow.
-/// Matching web's Fyers Publisher SDK (batches of 10).
+/// Retained only for source compatibility with the retired Fyers WebView
+/// implementation. Current model-portfolio execution never throws this:
+/// Fyers is REST-only on mobile, matching AlphaB2B.
 class FyersBasketRequiredException implements Exception {
   final String clientId;
+
   /// Batches of basket items (each batch <= 10 items).
   final List<List<Map<String, dynamic>>> batches;
   final List<Map<String, dynamic>> stockDetails;
@@ -126,39 +130,53 @@ class OrderExecutionService {
   Future<void> _validateBrokerSession(BrokerConnection broker) async {
     // Check token expiry
     if (broker.isTokenExpired) {
-      throw Exception('session expired for ${broker.broker}. Please reconnect.');
+      throw Exception(
+        'session expired for ${broker.broker}. Please reconnect.',
+      );
     }
 
     // Check if session was established today (IST) — brokers like Angel One,
     // AliceBlue, Dhan require daily re-authentication
     final brokerLower = broker.broker.toLowerCase();
-    final needsDailyAuth = ['angel one', 'angelone', 'aliceblue', 'alice blue', 'dhan']
-        .contains(brokerLower);
+    final needsDailyAuth = [
+      'angel one',
+      'angelone',
+      'aliceblue',
+      'alice blue',
+      'dhan',
+    ].contains(brokerLower);
 
     if (needsDailyAuth) {
-      final isFresh = await BrokerSessionService.instance.isSessionFresh(broker.broker);
+      final isFresh = await BrokerSessionService.instance.isSessionFresh(
+        broker.broker,
+      );
       if (!isFresh) {
-        debugPrint('[OrderExecution] Session for ${broker.broker} is stale (not today)');
+        debugPrint(
+          '[OrderExecution] Session for ${broker.broker} is stale (not today)',
+        );
         // Don't block execution — the CCXT server will validate the actual token
         // Just log a warning for debugging
       }
     }
 
     // Validate that essential credentials exist
-    final hasToken = (broker.jwtToken != null && broker.jwtToken!.isNotEmpty) ||
+    final hasToken =
+        (broker.jwtToken != null && broker.jwtToken!.isNotEmpty) ||
         (broker.apiKey != null && broker.apiKey!.isNotEmpty);
     if (!hasToken) {
-      throw Exception('No credentials found for ${broker.broker}. Please reconnect.');
+      throw Exception(
+        'No credentials found for ${broker.broker}. Please reconnect.',
+      );
     }
   }
 
   /// Execute a list of orders through the connected broker via CCXT
   /// rebalance/process-trade endpoint (matching the RGX web app flow).
   ///
-  /// For Zerodha: throws [ZerodhaBasketRequiredException] — caller must
-  /// handle the WebView basket flow.
-  ///
-  /// For other brokers: calls CCXT rebalance/process-trade and returns results.
+  /// The protected model-portfolio review routes real brokers through the
+  /// shared SDK. This legacy-compatible entry point still calls CCXT directly;
+  /// Zerodha is blocked into its protected flow and every other broker,
+  /// including Fyers, uses rebalance/process-trade.
   ///
   /// Post-execution pipeline (matching RGX):
   ///   1. model-portfolio-db-update
@@ -171,7 +189,8 @@ class OrderExecutionService {
     required String modelName,
     required String modelId,
     required String advisor,
-    required void Function(int completed, int total, OrderResult latest) onOrderUpdate,
+    required void Function(int completed, int total, OrderResult latest)
+    onOrderUpdate,
     List<Map<String, dynamic>>? caPendingInfo,
     // Rebalance plan freeze (see RecomputeRequiredException doc comment
     // above). [frozenUniqueId] is the `uniqueId` the server returned from
@@ -211,10 +230,14 @@ class OrderExecutionService {
 
     final selected = _selectBroker(connections);
     if (selected == null) {
-      throw Exception('No connected broker found. Please reconnect your broker.');
+      throw Exception(
+        'No connected broker found. Please reconnect your broker.',
+      );
     }
 
-    debugPrint('[OrderExecution] Selected broker: ${selected.broker} (primary=${selected.isPrimary})');
+    debugPrint(
+      '[OrderExecution] Selected broker: ${selected.broker} (primary=${selected.isPrimary})',
+    );
 
     // Fetch full user details to get credentials (matching RGX flow).
     // The GET /api/user/brokers endpoint intentionally strips credentials,
@@ -223,9 +246,12 @@ class OrderExecutionService {
     final userDetails = await AqApiService.instance.getUserDetails(email);
     BrokerConnection credBroker = selected;
     if (userDetails != null) {
-      final connectedBrokers = userDetails['connected_brokers'] as List<dynamic>? ?? [];
+      final connectedBrokers =
+          userDetails['connected_brokers'] as List<dynamic>? ?? [];
       final match = connectedBrokers.cast<Map<String, dynamic>>().where(
-        (b) => (b['broker'] as String? ?? '').toLowerCase() == selected.broker.toLowerCase(),
+        (b) =>
+            (b['broker'] as String? ?? '').toLowerCase() ==
+            selected.broker.toLowerCase(),
       );
       if (match.isNotEmpty) {
         credBroker = BrokerConnection.fromJson(match.first);
@@ -233,7 +259,8 @@ class OrderExecutionService {
         // Fallback: use legacy top-level credentials from user document
         credBroker = BrokerConnection(
           broker: selected.broker,
-          clientCode: userDetails['clientCode'] as String? ?? selected.clientCode,
+          clientCode:
+              userDetails['clientCode'] as String? ?? selected.clientCode,
           apiKey: userDetails['apiKey'] as String? ?? selected.apiKey,
           secretKey: userDetails['secretKey'] as String? ?? selected.secretKey,
           jwtToken: userDetails['jwtToken'] as String? ?? selected.jwtToken,
@@ -260,7 +287,8 @@ class OrderExecutionService {
     // being attached, in which case the plan is keyed to the uniqueId the
     // server minted it against (frozenUniqueId) and we MUST reuse that one
     // verbatim (see doc comment on the [frozenUniqueId] parameter above).
-    final attachFrozenPlan = planId != null &&
+    final attachFrozenPlan =
+        planId != null &&
         AdvisorConfigService.instance.rebalanceFreezePlan &&
         frozenUniqueId != null &&
         frozenUniqueId.isNotEmpty;
@@ -269,20 +297,26 @@ class OrderExecutionService {
         : '${modelId}_${DateTime.now().millisecondsSinceEpoch}_$email';
 
     // 3. Build trade list in CCXT format (matching RGX RebalanceModal.js)
-    final trades = orders.map((o) => <String, dynamic>{
-      'user_email': email,
-      'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
-      'transactionType': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
-      'exchange': o['exchange'] ?? 'NSE',
-      'segment': 'EQUITY',
-      'productType': 'DELIVERY',
-      'orderType': o['orderType'] ?? 'MARKET',
-      'price': o['price'] ?? 0,
-      'quantity': o['quantity'] ?? 0,
-      'token': o['token'] ?? '',
-      'priority': 0,
-      'user_broker': brokerName,
-    }).toList();
+    final trades = orders
+        .map(
+          (o) => <String, dynamic>{
+            'user_email': email,
+            'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
+            'transactionType': (o['transactionType'] ?? 'BUY')
+                .toString()
+                .toUpperCase(),
+            'exchange': o['exchange'] ?? 'NSE',
+            'segment': 'EQUITY',
+            'productType': 'DELIVERY',
+            'orderType': o['orderType'] ?? 'MARKET',
+            'price': o['price'] ?? 0,
+            'quantity': o['quantity'] ?? 0,
+            'token': o['token'] ?? '',
+            'priority': 0,
+            'user_broker': brokerName,
+          },
+        )
+        .toList();
 
     // 3. Zerodha uses WebView basket — throw exception for caller to handle
     // Matching web's brokerPublisher.js: symbol conversion + batch of 60.
@@ -293,22 +327,28 @@ class OrderExecutionService {
           .map((o) => (o['symbol'] ?? o['tradingSymbol'] ?? '').toString())
           .where((s) => s.isNotEmpty)
           .toList();
-      final symbolMap = await AqApiService.instance.convertSymbolsToZerodha(symbols);
+      final symbolMap = await AqApiService.instance.convertSymbolsToZerodha(
+        symbols,
+      );
 
       // Build Kite basket items with converted symbols
       final allBasketItems = orders.map((o) {
         final origSymbol = (o['symbol'] ?? o['tradingSymbol'] ?? '').toString();
         final converted = symbolMap[origSymbol];
         // Use converted symbol if available, fallback to stripping "-EQ" suffix
-        final tradingSymbol = converted?['zerodha_symbol']?.toString() ??
+        final tradingSymbol =
+            converted?['zerodha_symbol']?.toString() ??
             origSymbol.replaceAll(RegExp(r'-EQ$'), '');
-        final exchange = converted?['exchange']?.toString() ??
+        final exchange =
+            converted?['exchange']?.toString() ??
             (o['exchange'] ?? 'NSE').toString();
         return <String, dynamic>{
           'variety': 'regular',
           'tradingsymbol': tradingSymbol,
           'exchange': exchange,
-          'transaction_type': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
+          'transaction_type': (o['transactionType'] ?? 'BUY')
+              .toString()
+              .toUpperCase(),
           'order_type': 'MARKET',
           'quantity': o['quantity'] ?? 0,
           'product': 'CNC',
@@ -322,39 +362,49 @@ class OrderExecutionService {
       const maxBatchSize = 10;
       final batches = <List<Map<String, dynamic>>>[];
       for (var i = 0; i < allBasketItems.length; i += maxBatchSize) {
-        batches.add(allBasketItems.sublist(
-          i,
-          i + maxBatchSize > allBasketItems.length
-              ? allBasketItems.length
-              : i + maxBatchSize,
-        ));
+        batches.add(
+          allBasketItems.sublist(
+            i,
+            i + maxBatchSize > allBasketItems.length
+                ? allBasketItems.length
+                : i + maxBatchSize,
+          ),
+        );
       }
 
       // Prepare stock details for record-orders call after basket
-      final stockDetails = orders.map((o) => <String, dynamic>{
-        'user_email': email,
-        'trade_given_by': advisor,
-        'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
-        'transactionType': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
-        'exchange': o['exchange'] ?? 'NSE',
-        'segment': 'EQUITY',
-        'productType': 'DELIVERY',
-        'orderType': 'MARKET',
-        'price': o['price'] ?? 0,
-        'quantity': o['quantity'] ?? 0,
-        'priority': 0,
-        'user_broker': 'Zerodha',
-      }).toList();
+      final stockDetails = orders
+          .map(
+            (o) => <String, dynamic>{
+              'user_email': email,
+              'trade_given_by': advisor,
+              'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
+              'transactionType': (o['transactionType'] ?? 'BUY')
+                  .toString()
+                  .toUpperCase(),
+              'exchange': o['exchange'] ?? 'NSE',
+              'segment': 'EQUITY',
+              'productType': 'DELIVERY',
+              'orderType': 'MARKET',
+              'price': o['price'] ?? 0,
+              'quantity': o['quantity'] ?? 0,
+              'priority': 0,
+              'user_broker': 'Zerodha',
+            },
+          )
+          .toList();
 
       // Split stockDetails into the same batch grouping as basket items
       final stockDetailsBatches = <List<Map<String, dynamic>>>[];
       for (var i = 0; i < stockDetails.length; i += maxBatchSize) {
-        stockDetailsBatches.add(stockDetails.sublist(
-          i,
-          i + maxBatchSize > stockDetails.length
-              ? stockDetails.length
-              : i + maxBatchSize,
-        ));
+        stockDetailsBatches.add(
+          stockDetails.sublist(
+            i,
+            i + maxBatchSize > stockDetails.length
+                ? stockDetails.length
+                : i + maxBatchSize,
+          ),
+        );
       }
 
       // Update DB before showing basket
@@ -370,7 +420,9 @@ class OrderExecutionService {
 
       final zerodhaApiKey = apiKey.isNotEmpty
           ? apiKey
-          : (dotenv.env['ZERODHA_API_KEY'] ?? dotenv.env['REACT_APP_ZERODHA_API_KEY'] ?? '');
+          : (dotenv.env['ZERODHA_API_KEY'] ??
+                dotenv.env['REACT_APP_ZERODHA_API_KEY'] ??
+                '');
 
       throw ZerodhaBasketRequiredException(
         apiKey: zerodhaApiKey,
@@ -380,62 +432,10 @@ class OrderExecutionService {
       );
     }
 
-    // 3b. Fyers uses WebView basket — matching web's Fyers Publisher SDK
-    if (brokerName.toLowerCase() == 'fyers') {
-      // Build Fyers basket items with "EXCHANGE:SYMBOL-EQ" format
-      // (matching web's convertToFyersBasketItem in brokerPublisher.js)
-      final allBasketItems = orders.map((o) {
-        final symbol = (o['symbol'] ?? o['tradingSymbol'] ?? '').toString();
-        final exchange = (o['exchange'] ?? 'NSE').toString();
-        final fyersSymbol = '$exchange:$symbol-EQ';
-        return <String, dynamic>{
-          'symbol': fyersSymbol,
-          'quantity': o['quantity'] ?? 0,
-          'side': (o['transactionType'] ?? 'BUY').toString().toUpperCase() == 'BUY' ? 1 : -1,
-          'type': 2, // MARKET
-          'productType': 'CNC',
-          'limitPrice': 0,
-          'stopPrice': 0,
-        };
-      }).toList();
-
-      // Batch into groups of 10 (Fyers API limit, matching web)
-      const maxBatchSize = 10;
-      final batches = <List<Map<String, dynamic>>>[];
-      for (var i = 0; i < allBasketItems.length; i += maxBatchSize) {
-        batches.add(allBasketItems.sublist(
-          i,
-          i + maxBatchSize > allBasketItems.length
-              ? allBasketItems.length
-              : i + maxBatchSize,
-        ));
-      }
-
-      final stockDetails = orders.map((o) => <String, dynamic>{
-        'user_email': email,
-        'trade_given_by': advisor,
-        'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
-        'transactionType': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
-        'exchange': o['exchange'] ?? 'NSE',
-        'segment': 'EQUITY',
-        'productType': 'DELIVERY',
-        'orderType': 'MARKET',
-        'price': o['price'] ?? 0,
-        'quantity': o['quantity'] ?? 0,
-        'priority': 0,
-        'user_broker': 'Fyers',
-      }).toList();
-
-      final fyersClientId = credBroker.clientCode ?? '';
-
-      throw FyersBasketRequiredException(
-        clientId: fyersClientId,
-        batches: batches,
-        stockDetails: stockDetails,
-      );
-    }
-
-    // 4. Non-Zerodha: call CCXT rebalance/process-trade
+    // 4. Non-Zerodha: call CCXT rebalance/process-trade. Fyers is
+    // intentionally REST-only on mobile, matching AlphaB2B. Its Publisher
+    // widget requires an approved web origin and the old loadHtmlString path
+    // could remain stuck at "awaiting confirmation".
     // Matching prod ProcessTrades.js: send both clientCode and accessToken.
     final clientCode = credBroker.clientCode ?? '';
     final response = await AqApiService.instance.processTrade(
@@ -472,22 +472,32 @@ class OrderExecutionService {
         if (decoded is Map) body409 = Map<String, dynamic>.from(decoded);
       } catch (_) {}
       if (body409?['recompute'] == true) {
-        final msg = (body409?['message'] as String?) ??
+        final msg =
+            (body409?['message'] as String?) ??
             'This rebalance is no longer current. Please review the latest '
                 'recommendation and try again.';
-        debugPrint('[OrderExecution] process-trade 409 recompute required: '
-            'code=${body409?['code']} message=$msg');
-        throw RecomputeRequiredException(msg, code: body409?['code']?.toString());
+        debugPrint(
+          '[OrderExecution] process-trade 409 recompute required: '
+          'code=${body409?['code']} message=$msg',
+        );
+        throw RecomputeRequiredException(
+          msg,
+          code: body409?['code']?.toString(),
+        );
       }
     }
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
-      debugPrint('[OrderExecution] process-trade response keys: ${data is Map ? data.keys.toList() : 'not-map'}');
+      debugPrint(
+        '[OrderExecution] process-trade response keys: ${data is Map ? data.keys.toList() : 'not-map'}',
+      );
 
       // Session expired check (matching prod UpdateRebalanceModal.js)
       if (data is Map && data['sessionExpired'] == true) {
-        throw Exception('session expired for $brokerName. Please reconnect your broker.');
+        throw Exception(
+          'session expired for $brokerName. Please reconnect your broker.',
+        );
       }
 
       // Extract order results — prod reads response.data.results (line 648 UpdateRebalanceModal.js).
@@ -503,20 +513,29 @@ class OrderExecutionService {
         return null;
       }
 
-      final tradeDetails = (data is Map
-              ? _pickList(Map<String, dynamic>.from(data),
-                  ['results', 'tradeDetails', 'order_results'])
+      final tradeDetails =
+          (data is Map
+              ? _pickList(Map<String, dynamic>.from(data), [
+                  'results',
+                  'tradeDetails',
+                  'order_results',
+                ])
               : null) ??
           (innerData is Map
-              ? _pickList(Map<String, dynamic>.from(innerData),
-                  ['results', 'tradeDetails', 'order_results'])
+              ? _pickList(Map<String, dynamic>.from(innerData), [
+                  'results',
+                  'tradeDetails',
+                  'order_results',
+                ])
               : null) ??
           (innerData is Map && innerData['user_net_pf_model'] is Map
               ? (innerData['user_net_pf_model']['order_results'] as List?)
               : null) ??
           [];
 
-      debugPrint('[OrderExecution] tradeDetails type=${tradeDetails.runtimeType} length=${tradeDetails.length}');
+      debugPrint(
+        '[OrderExecution] tradeDetails type=${tradeDetails.runtimeType} length=${tradeDetails.length}',
+      );
 
       if (tradeDetails.isNotEmpty) {
         for (int i = 0; i < tradeDetails.length; i++) {
@@ -526,7 +545,9 @@ class OrderExecutionService {
                 ? Map<String, dynamic>.from(tradeDetails[i])
                 : <String, dynamic>{},
           );
-          debugPrint('[OrderExecution] parsed result[$i]: status=${result.status} message=${result.message}');
+          debugPrint(
+            '[OrderExecution] parsed result[$i]: status=${result.status} message=${result.message}',
+          );
           results.add(result);
           onOrderUpdate(i + 1, orders.length, result);
         }
@@ -551,11 +572,14 @@ class OrderExecutionService {
       String errorMsg = 'Order placement failed (HTTP ${response.statusCode})';
       try {
         final errData = jsonDecode(response.body);
-        final serverMsg = errData['message'] ?? errData['error'] ?? errData['msg'];
+        final serverMsg =
+            errData['message'] ?? errData['error'] ?? errData['msg'];
         if (serverMsg != null) errorMsg = serverMsg.toString();
       } catch (_) {}
 
-      debugPrint('[OrderExecution] process-trade failed: ${response.statusCode} ${response.body}');
+      debugPrint(
+        '[OrderExecution] process-trade failed: ${response.statusCode} ${response.body}',
+      );
       for (int i = 0; i < orders.length; i++) {
         final result = OrderResult(
           symbol: orders[i]['symbol'] ?? orders[i]['tradingSymbol'] ?? '',
@@ -591,25 +615,32 @@ class OrderExecutionService {
     required String modelName,
     required String modelId,
     required String advisor,
-    required void Function(int completed, int total, OrderResult latest) onOrderUpdate,
+    required void Function(int completed, int total, OrderResult latest)
+    onOrderUpdate,
   }) async {
     _lastUsedBrokerName = 'DummyBroker';
 
     // Build trades in the CCXT format (matching RGX DummyBrokerHoldingConfirmation.js)
-    final trades = orders.map((o) => <String, dynamic>{
-      'user_email': email,
-      'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
-      'transactionType': (o['transactionType'] ?? 'BUY').toString().toUpperCase(),
-      'exchange': o['exchange'] ?? 'NSE',
-      'segment': 'EQUITY',
-      'productType': 'DELIVERY',
-      'orderType': o['orderType'] ?? 'MARKET',
-      'price': o['price'] ?? 0,
-      'quantity': o['quantity'] ?? 0,
-      'token': o['token'] ?? '',
-      'priority': 0,
-      'user_broker': 'DummyBroker',
-    }).toList();
+    final trades = orders
+        .map(
+          (o) => <String, dynamic>{
+            'user_email': email,
+            'tradingSymbol': o['symbol'] ?? o['tradingSymbol'] ?? '',
+            'transactionType': (o['transactionType'] ?? 'BUY')
+                .toString()
+                .toUpperCase(),
+            'exchange': o['exchange'] ?? 'NSE',
+            'segment': 'EQUITY',
+            'productType': 'DELIVERY',
+            'orderType': o['orderType'] ?? 'MARKET',
+            'price': o['price'] ?? 0,
+            'quantity': o['quantity'] ?? 0,
+            'token': o['token'] ?? '',
+            'priority': 0,
+            'user_broker': 'DummyBroker',
+          },
+        )
+        .toList();
 
     final results = <OrderResult>[];
 
@@ -636,7 +667,9 @@ class OrderExecutionService {
         onOrderUpdate(i + 1, orders.length, result);
       }
     } else {
-      debugPrint('[OrderExecution] DummyBroker process-trade failed: ${tradeResp.statusCode} ${tradeResp.body}');
+      debugPrint(
+        '[OrderExecution] DummyBroker process-trade failed: ${tradeResp.statusCode} ${tradeResp.body}',
+      );
       for (int i = 0; i < orders.length; i++) {
         final result = OrderResult(
           symbol: orders[i]['symbol'] ?? orders[i]['tradingSymbol'] ?? '',
@@ -670,9 +703,13 @@ class OrderExecutionService {
         broker: 'DummyBroker',
         executionStatus: execStatus,
       );
-      debugPrint('[OrderExecution] DummyBroker updateSubscriberExecution: HTTP ${subExecResp.statusCode} ${subExecResp.body}');
+      debugPrint(
+        '[OrderExecution] DummyBroker updateSubscriberExecution: HTTP ${subExecResp.statusCode} ${subExecResp.body}',
+      );
     } catch (e) {
-      debugPrint('[OrderExecution] DummyBroker updateSubscriberExecution failed: $e');
+      debugPrint(
+        '[OrderExecution] DummyBroker updateSubscriberExecution failed: $e',
+      );
     }
 
     // Step 3: Add to status check queue
@@ -684,7 +721,9 @@ class OrderExecutionService {
         broker: 'DummyBroker',
       );
     } catch (e) {
-      debugPrint('[OrderExecution] DummyBroker addToStatusCheckQueue failed: $e');
+      debugPrint(
+        '[OrderExecution] DummyBroker addToStatusCheckQueue failed: $e',
+      );
     }
 
     return results;

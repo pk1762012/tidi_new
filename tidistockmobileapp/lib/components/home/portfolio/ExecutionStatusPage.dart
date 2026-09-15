@@ -38,6 +38,7 @@ class ExecutionStatusPage extends StatefulWidget {
   final String? frozenUniqueId;
   final String? frozenPlanId;
   final Object? frozenPlanVersion;
+  final String? brokerName;
 
   /// Pre-computed rows returned by the guarded SDK Publisher workflow.
   /// When supplied, no order is placed from this screen.
@@ -55,6 +56,7 @@ class ExecutionStatusPage extends StatefulWidget {
     this.frozenUniqueId,
     this.frozenPlanId,
     this.frozenPlanVersion,
+    this.brokerName,
     this.sdkResult,
   });
 
@@ -113,10 +115,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   String get _modelName => widget.modelName ?? widget.portfolio.modelName;
   String get _advisor => widget.advisor ?? widget.portfolio.advisor;
+  String get _effectiveBrokerName =>
+      widget.brokerName?.trim().isNotEmpty == true
+      ? widget.brokerName!.trim()
+      : OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
+      ? OrderExecutionService.instance.lastUsedBrokerName
+      : 'DummyBroker';
   String get _modelId {
-    if (widget.modelId != null && widget.modelId!.isNotEmpty) return widget.modelId!;
+    if (widget.modelId != null && widget.modelId!.isNotEmpty)
+      return widget.modelId!;
     if (widget.portfolio.rebalanceHistory.isNotEmpty) {
-      return widget.portfolio.rebalanceHistory.last.modelId ?? widget.portfolio.id;
+      return widget.portfolio.rebalanceHistory.last.modelId ??
+          widget.portfolio.id;
     }
     return widget.portfolio.id;
   }
@@ -126,6 +136,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     super.initState();
     if (widget.sdkResult != null) {
       _hydrateSdkResult(widget.sdkResult!);
+      if (results.any((row) => !row.isSuccess && !row.isFailed)) {
+        _scheduleStatusPoll();
+      }
     }
     // Otherwise do not auto-execute; retain the legacy confirmation screen.
   }
@@ -166,9 +179,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // ---------------------------------------------------------------------------
 
   List<OrderResult> get _cautionaryStocks => results.where((r) {
-        final msg = (r.message ?? '').toLowerCase();
-        return msg.contains('cautionary') && msg.contains('listing');
-      }).toList();
+    final msg = (r.message ?? '').toLowerCase();
+    return msg.contains('cautionary') && msg.contains('listing');
+  }).toList();
 
   bool get _hasCautionaryListingFailures => _cautionaryStocks.isNotEmpty;
 
@@ -185,26 +198,25 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           email: widget.email,
           modelName: _modelName,
           advisor: _advisor,
-          broker: OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
-              ? OrderExecutionService.instance.lastUsedBrokerName
-              : 'DummyBroker',
+          broker: _effectiveBrokerName,
         );
         await Future.delayed(const Duration(seconds: 3));
         if (!mounted) return;
-        final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
-            ? OrderExecutionService.instance.lastUsedBrokerName
-            : null;
         final response = await AqApiService.instance.getLatestUserPortfolio(
           email: widget.email,
           modelName: _modelName,
-          broker: brokerName,
+          broker: _effectiveBrokerName,
         );
-        debugPrint('[ExecutionStatus] _scheduleStatusPoll fetch status=${response.statusCode}');
+        debugPrint(
+          '[ExecutionStatus] _scheduleStatusPoll fetch status=${response.statusCode}',
+        );
         if (response.statusCode == 200 && mounted) {
           final data = jsonDecode(response.body);
           _updateResultsFromPoll(data);
         } else {
-          debugPrint('[ExecutionStatus] _scheduleStatusPoll fetch failed: ${response.statusCode} body=${response.body}');
+          debugPrint(
+            '[ExecutionStatus] _scheduleStatusPoll fetch failed: ${response.statusCode} body=${response.body}',
+          );
         }
       } catch (e) {
         debugPrint('[ExecutionStatus] _scheduleStatusPoll error: $e');
@@ -218,15 +230,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       final innerData = data['data'];
 
       // Direct top-level order_results
-      orderList = data['order_results'] ??
-          data['orderResults'] ??
-          [];
+      orderList = data['order_results'] ?? data['orderResults'] ?? [];
 
       // Check inside data wrapper: data.data.order_results
       if (orderList.isEmpty && innerData is Map) {
-        orderList = innerData['order_results'] ??
-            innerData['orderResults'] ??
-            [];
+        orderList =
+            innerData['order_results'] ?? innerData['orderResults'] ?? [];
 
         // Check data.data.user_net_pf_model.order_results (Map form — actual API shape)
         if (orderList.isEmpty) {
@@ -236,7 +245,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           } else if (userNetPf is List && userNetPf.isNotEmpty) {
             final latest = userNetPf.last;
             if (latest is List) orderList = latest;
-            if (latest is Map) orderList = latest['order_results'] ?? latest['stocks'] ?? [];
+            if (latest is Map)
+              orderList = latest['order_results'] ?? latest['stocks'] ?? [];
           }
         }
       }
@@ -249,12 +259,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         } else if (userNetPf is List && userNetPf.isNotEmpty) {
           final latest = userNetPf.last;
           if (latest is List) orderList = latest;
-          if (latest is Map) orderList = latest['order_results'] ?? latest['stocks'] ?? [];
+          if (latest is Map)
+            orderList = latest['order_results'] ?? latest['stocks'] ?? [];
         }
       }
     }
 
-    debugPrint('[ExecutionStatus] _updateResultsFromPoll: found ${orderList.length} orders');
+    debugPrint(
+      '[ExecutionStatus] _updateResultsFromPoll: found ${orderList.length} orders',
+    );
 
     if (orderList.isEmpty) return;
 
@@ -268,19 +281,24 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
 
     if (newResults.isNotEmpty) {
-      debugPrint('[ExecutionStatus] rebuilt ${newResults.length} results from poll '
-          '(success=${newResults.where((r) => r.isSuccess).length}, '
-          'failed=${newResults.where((r) => r.isFailed).length}, '
-          'pending=${newResults.where((r) => !r.isSuccess && !r.isFailed).length})');
+      debugPrint(
+        '[ExecutionStatus] rebuilt ${newResults.length} results from poll '
+        '(success=${newResults.where((r) => r.isSuccess).length}, '
+        'failed=${newResults.where((r) => r.isFailed).length}, '
+        'pending=${newResults.where((r) => !r.isSuccess && !r.isFailed).length})',
+      );
 
       // Guard: don't overwrite current execution results with stale poll data.
       // If current results are ALL failed (e.g. "Market Closed"), but the poll
       // returns old successful results from a previous execution, skip the update.
-      final currentAllFailed = results.isNotEmpty && results.every((r) => r.isFailed);
+      final currentAllFailed =
+          results.isNotEmpty && results.every((r) => r.isFailed);
       final pollAllSuccess = newResults.every((r) => r.isSuccess);
       if (currentAllFailed && pollAllSuccess) {
-        debugPrint('[ExecutionStatus] Skipping poll update — current execution failed, '
-            'poll returned stale success data from previous execution');
+        debugPrint(
+          '[ExecutionStatus] Skipping poll update — current execution failed, '
+          'poll returned stale success data from previous execution',
+        );
       } else {
         results = newResults;
         completedCount = newResults.length;
@@ -331,7 +349,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         },
       );
     } on RecomputeRequiredException catch (e) {
-      debugPrint('[ExecutionStatus] recompute required: ${e.message} (code=${e.code})');
+      debugPrint(
+        '[ExecutionStatus] recompute required: ${e.message} (code=${e.code})',
+      );
       if (!mounted) return;
       setState(() {
         _state = 'error';
@@ -342,7 +362,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       });
       return;
     } on ZerodhaBasketRequiredException catch (e) {
-      debugPrint('[ExecutionStatus:Zerodha] blocked legacy Publisher handoff (${e.batches.length} batches)');
+      debugPrint(
+        '[ExecutionStatus:Zerodha] blocked legacy Publisher handoff (${e.batches.length} batches)',
+      );
       if (!mounted) return;
       setState(() {
         _state = 'error';
@@ -362,7 +384,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       return;
     } catch (e) {
       final errStr = e.toString();
-      final brokerErr = errStr.contains('No connected broker') ||
+      final brokerErr =
+          errStr.contains('No connected broker') ||
           errStr.contains('No credentials found') ||
           errStr.contains('broker credentials') ||
           errStr.contains('session expired') ||
@@ -393,9 +416,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     // backend handles status updates internally. Only enroll in status-check-queue
     // so the async poller can reconcile orders from the broker's order book.
     // (Publisher flows — Zerodha/Fyers — still call _updateExecutionStatus directly.)
-    final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
-        ? OrderExecutionService.instance.lastUsedBrokerName
-        : 'DummyBroker';
+    final brokerName = _effectiveBrokerName;
 
     try {
       await AqApiService.instance.addToStatusCheckQueue(
@@ -408,21 +429,22 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       debugPrint('[ExecutionStatus] addToStatusCheckQueue failed: $e');
     }
 
-    CacheService.instance.invalidatePortfolioData(
-      widget.email,
-      _modelName,
-    );
+    CacheService.instance.invalidatePortfolioData(widget.email, _modelName);
 
     // Extract per-order errors from failed results
     final failedResults = orderResults.where((r) => r.isFailed).toList();
     if (failedResults.isNotEmpty) {
-      _orderErrors = failedResults.map((r) => <String, dynamic>{
-        'symbol': r.symbol,
-        'transactionType': r.transactionType,
-        'quantity': r.quantity,
-        'message': r.message ?? 'Order rejected',
-        'orderStatus': r.status,
-      }).toList();
+      _orderErrors = failedResults
+          .map(
+            (r) => <String, dynamic>{
+              'symbol': r.symbol,
+              'transactionType': r.transactionType,
+              'quantity': r.quantity,
+              'message': r.message ?? 'Order rejected',
+              'orderStatus': r.status,
+            },
+          )
+          .toList();
     }
 
     if (mounted) {
@@ -442,39 +464,53 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   /// Post-execution: if sell orders were rejected, auto-trigger DDPI/EDIS auth
   /// (matching prod UpdateRebalanceModal.js: if rejectedSellCount >= 1 → show TPIN modal)
-  Future<void> _checkRejectedSellsForEdis(List<OrderResult> orderResults) async {
-    final rejectedSells = orderResults.where((r) =>
-        r.isFailed &&
-        r.transactionType.toUpperCase() == 'SELL').toList();
+  Future<void> _checkRejectedSellsForEdis(
+    List<OrderResult> orderResults,
+  ) async {
+    final rejectedSells = orderResults
+        .where((r) => r.isFailed && r.transactionType.toUpperCase() == 'SELL')
+        .toList();
 
     if (rejectedSells.isEmpty) return;
 
     // Check if there are also buy orders (mixed) or all sells
-    final hasSells = widget.orders.any((o) =>
-        (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL');
+    final hasSells = widget.orders.any(
+      (o) => (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL',
+    );
     if (!hasSells) return;
 
-    debugPrint('[ExecutionStatus] ${rejectedSells.length} sell order(s) rejected — checking EDIS/DDPI');
+    debugPrint(
+      '[ExecutionStatus] ${rejectedSells.length} sell order(s) rejected — checking EDIS/DDPI',
+    );
 
     // Get the connected broker info
-    final brokerName = OrderExecutionService.instance.lastUsedBrokerName;
+    final brokerName = _effectiveBrokerName;
     if (brokerName.isEmpty || brokerName == 'DummyBroker') return;
 
     try {
-      final brokerResp = await AqApiService.instance.getConnectedBrokers(widget.email);
+      final brokerResp = await AqApiService.instance.getConnectedBrokers(
+        widget.email,
+      );
       if (brokerResp.statusCode != 200 || !mounted) return;
 
       final brokerData = jsonDecode(brokerResp.body);
       final connections = BrokerConnection.parseApiResponse(brokerData);
-      final broker = connections.where((b) =>
-          b.broker.toLowerCase() == brokerName.toLowerCase() &&
-          b.isEffectivelyConnected).firstOrNull;
+      final broker = connections
+          .where(
+            (b) =>
+                b.broker.toLowerCase() == brokerName.toLowerCase() &&
+                b.isEffectivelyConnected,
+          )
+          .firstOrNull;
 
       if (broker == null || !mounted) return;
 
       // Collect sell order details for EDIS flow
       final sellOrderDetails = widget.orders
-          .where((o) => (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL')
+          .where(
+            (o) =>
+                (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL',
+          )
           .toList();
 
       final edisResult = await Navigator.push<bool>(
@@ -490,7 +526,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
       if (edisResult == true && mounted) {
         // Re-execute failed sell orders after DDPI auth (matching prod reopenRebalanceModal)
-        debugPrint('[ExecutionStatus] EDIS auth complete — retrying failed sell orders');
+        debugPrint(
+          '[ExecutionStatus] EDIS auth complete — retrying failed sell orders',
+        );
         _retryFailed();
       }
     } catch (e) {
@@ -511,9 +549,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   /// Then:
   ///   1. PUT /rebalance/update/subscriber-execution
   ///   2. POST /rebalance/add-user/status-check-queue (always)
-  Future<void> _updateExecutionStatus(List<OrderResult> orderResults, String broker) async {
+  Future<void> _updateExecutionStatus(
+    List<OrderResult> orderResults,
+    String broker,
+  ) async {
     final successCount = orderResults.where((r) => r.isSuccess).length;
-    final pendingCount = orderResults.where((r) => !r.isSuccess && !r.isFailed).length;
+    final pendingCount = orderResults
+        .where((r) => !r.isSuccess && !r.isFailed)
+        .length;
     String execStatus;
     if (successCount == orderResults.length && orderResults.isNotEmpty) {
       execStatus = 'executed';
@@ -524,7 +567,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     } else {
       execStatus = 'toExecute';
     }
-    debugPrint('[ExecutionStatus] _updateExecutionStatus: $execStatus (success=$successCount, pending=$pendingCount, failed=${orderResults.length - successCount - pendingCount}, total=${orderResults.length}, broker=$broker)');
+    debugPrint(
+      '[ExecutionStatus] _updateExecutionStatus: $execStatus (success=$successCount, pending=$pendingCount, failed=${orderResults.length - successCount - pendingCount}, total=${orderResults.length}, broker=$broker)',
+    );
 
     try {
       await AqApiService.instance.updateSubscriberExecution(
@@ -563,25 +608,34 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   /// Start polling the broker order book after the Kite basket WebView opens.
   /// Captures baseline orders, then polls every 5s for new matching orders.
-  Future<void> _startOrderPolling(List<Map<String, dynamic>> stockDetails) async {
+  Future<void> _startOrderPolling(
+    List<Map<String, dynamic>> stockDetails,
+  ) async {
     final broker = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
         ? OrderExecutionService.instance.lastUsedBrokerName
         : 'Zerodha';
 
     // 1. Capture baseline order book
-    final baseline = await AqApiService.instance.fetchOrderBook(broker, widget.email);
+    final baseline = await AqApiService.instance.fetchOrderBook(
+      broker,
+      widget.email,
+    );
     _baselineOrderIds = baseline
         .map((o) => (o['orderId'] ?? o['order_id'] ?? '').toString())
         .where((id) => id.isNotEmpty)
         .toSet();
-    debugPrint('[OrderPolling] Baseline: ${_baselineOrderIds.length} existing orders');
+    debugPrint(
+      '[OrderPolling] Baseline: ${_baselineOrderIds.length} existing orders',
+    );
 
     // 2. Build expected symbols set (normalised, lowercase, no -EQ/-BE suffix)
     final expectedSymbols = stockDetails
-        .map((s) => (s['tradingSymbol'] ?? s['symbol'] ?? '')
-            .toString()
-            .toLowerCase()
-            .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), ''))
+        .map(
+          (s) => (s['tradingSymbol'] ?? s['symbol'] ?? '')
+              .toString()
+              .toLowerCase()
+              .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), ''),
+        )
         .where((s) => s.isNotEmpty)
         .toSet();
 
@@ -594,7 +648,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           return;
         }
 
-        final current = await AqApiService.instance.fetchOrderBook(broker, widget.email);
+        final current = await AqApiService.instance.fetchOrderBook(
+          broker,
+          widget.email,
+        );
         final newOrders = current.where((o) {
           final id = (o['orderId'] ?? o['order_id'] ?? '').toString();
           return id.isNotEmpty && !_baselineOrderIds.contains(id);
@@ -604,15 +661,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
         // Check if any new orders match our expected stocks
         final matchingOrders = newOrders.where((o) {
-          final sym = (o['tradingsymbol'] ?? o['symbol'] ?? o['tradingSymbol'] ?? '')
-              .toString()
-              .toLowerCase()
-              .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), '');
+          final sym =
+              (o['tradingsymbol'] ?? o['symbol'] ?? o['tradingSymbol'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .replaceAll(RegExp(r'-eq$|-be$', caseSensitive: false), '');
           return expectedSymbols.contains(sym);
         }).toList();
 
         if (matchingOrders.isNotEmpty && !_publisherProcessed) {
-          debugPrint('[OrderPolling] Detected ${matchingOrders.length} new matching orders — triggering post-order flow');
+          debugPrint(
+            '[OrderPolling] Detected ${matchingOrders.length} new matching orders — triggering post-order flow',
+          );
           _stopOrderPolling();
           // Call handler directly — it will set _publisherProcessed itself
           _handleZerodhaBasketSuccess();
@@ -652,12 +712,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // Zerodha WebView Basket Flow
   // ---------------------------------------------------------------------------
 
-  void _setupZerodhaWebView(String apiKey, List<Map<String, dynamic>> basketItems) {
+  void _setupZerodhaWebView(
+    String apiKey,
+    List<Map<String, dynamic>> basketItems,
+  ) {
     // Reset dedup flag for this execution attempt
     _publisherProcessed = false;
 
     final basketJson = jsonEncode(basketItems);
-    final html = '''
+    final html =
+        '''
 <html>
 <body>
 <form id="zerodhaForm" method="POST" action="https://kite.zerodha.com/connect/basket">
@@ -672,25 +736,27 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     _zerodhaWebController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(NavigationDelegate(
-        onNavigationRequest: (request) {
-          if (_isZerodhaSuccessUrl(request.url)) {
-            _handleZerodhaBasketSuccess();
-            return NavigationDecision.prevent;
-          }
-          return NavigationDecision.navigate;
-        },
-        onPageFinished: (url) {
-          if (_isZerodhaSuccessUrl(url)) {
-            _handleZerodhaBasketSuccess();
-          }
-        },
-        onWebResourceError: (error) {
-          if (error.url != null && _isZerodhaSuccessUrl(error.url!)) {
-            _handleZerodhaBasketSuccess();
-          }
-        },
-      ))
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (request) {
+            if (_isZerodhaSuccessUrl(request.url)) {
+              _handleZerodhaBasketSuccess();
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+          onPageFinished: (url) {
+            if (_isZerodhaSuccessUrl(url)) {
+              _handleZerodhaBasketSuccess();
+            }
+          },
+          onWebResourceError: (error) {
+            if (error.url != null && _isZerodhaSuccessUrl(error.url!)) {
+              _handleZerodhaBasketSuccess();
+            }
+          },
+        ),
+      )
       ..loadHtmlString(html);
 
     setState(() => _state = 'zerodha_webview');
@@ -699,7 +765,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     // If the Kite redirect fires first, _handleZerodhaBasketSuccess sets
     // _publisherProcessed=true and stops polling. If it doesn't, polling
     // detects new orders and triggers the same flow.
-    debugPrint('[OrderPolling] Kite basket WebView opened — starting order book polling');
+    debugPrint(
+      '[OrderPolling] Kite basket WebView opened — starting order book polling',
+    );
     _startOrderPolling(_zerodhaStockDetails ?? widget.orders);
   }
 
@@ -733,9 +801,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     final batchNum = _currentBatchIndex + 1;
     final totalBatches = _zerodhaBatches?.length ?? 1;
-    debugPrint('[ExecutionStatus:Zerodha] Recording batch $batchNum/$totalBatches');
+    debugPrint(
+      '[ExecutionStatus:Zerodha] Recording batch $batchNum/$totalBatches',
+    );
 
-    final uniqueId = '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}';
+    final uniqueId =
+        '${_modelId}_${DateTime.now().millisecondsSinceEpoch}_${widget.email}';
 
     // ── Step 1: Record publisher orders for CURRENT BATCH only ──
     // POST /zerodha/publisher/record-orders → backend fetches actual order
@@ -751,12 +822,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         uniqueId: uniqueId,
       );
 
-      debugPrint('[ExecutionStatus:Zerodha] record-orders status=${recordResp.statusCode}');
+      debugPrint(
+        '[ExecutionStatus:Zerodha] record-orders status=${recordResp.statusCode}',
+      );
 
       if (recordResp.statusCode == 200) {
         final data = jsonDecode(recordResp.body);
         final innerData = data['data'];
-        final orderData = data['tradeDetails'] ??
+        final orderData =
+            data['tradeDetails'] ??
             data['response'] ??
             data['order_results'] ??
             data['results'] ??
@@ -764,15 +838,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             (innerData is List ? innerData : null) ??
             (innerData is Map
                 ? (innerData['tradeDetails'] ??
-                    innerData['order_results'] ??
-                    innerData['results'] ??
-                    [])
+                      innerData['order_results'] ??
+                      innerData['results'] ??
+                      [])
                 : []);
         if (orderData is List && orderData.isNotEmpty) {
           for (int i = 0; i < orderData.length; i++) {
-            results.add(OrderResult.fromJson(
-              orderData[i] is Map ? Map<String, dynamic>.from(orderData[i]) : {},
-            ));
+            results.add(
+              OrderResult.fromJson(
+                orderData[i] is Map
+                    ? Map<String, dynamic>.from(orderData[i])
+                    : {},
+              ),
+            );
           }
         } else {
           // No order data in response — create pending entries for this batch
@@ -791,15 +869,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     } catch (e) {
       debugPrint('[ExecutionStatus:Zerodha] record-orders API failed: $e');
       for (final stock in batchStockDetails) {
-        results.add(OrderResult(
-          symbol: stock['tradingSymbol'] ?? stock['symbol'] ?? '',
-          transactionType: stock['transactionType'] ?? 'BUY',
-          quantity: (stock['quantity'] ?? 0) is int
-              ? stock['quantity'] as int
-              : int.tryParse(stock['quantity'].toString()) ?? 0,
-          status: 'pending',
-          message: 'Order sent via Zerodha. Please check your Kite app for actual status.',
-        ));
+        results.add(
+          OrderResult(
+            symbol: stock['tradingSymbol'] ?? stock['symbol'] ?? '',
+            transactionType: stock['transactionType'] ?? 'BUY',
+            quantity: (stock['quantity'] ?? 0) is int
+                ? stock['quantity'] as int
+                : int.tryParse(stock['quantity'].toString()) ?? 0,
+            status: 'pending',
+            message:
+                'Order sent via Zerodha. Please check your Kite app for actual status.',
+          ),
+        );
       }
 
       // Matching prod: even on error, mark as "pending" so async poller checks
@@ -816,11 +897,17 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     // ── Check if more batches remain ──
     _currentBatchIndex++;
-    if (_zerodhaBatches != null && _currentBatchIndex < _zerodhaBatches!.length) {
-      debugPrint('[ExecutionStatus:Zerodha] Showing next batch ${_currentBatchIndex + 1}/$totalBatches');
+    if (_zerodhaBatches != null &&
+        _currentBatchIndex < _zerodhaBatches!.length) {
+      debugPrint(
+        '[ExecutionStatus:Zerodha] Showing next batch ${_currentBatchIndex + 1}/$totalBatches',
+      );
       // Reset dedup flags and show next batch WebView
       _publisherProcessed = false;
-      _setupZerodhaWebView(_zerodhaApiKey!, _zerodhaBatches![_currentBatchIndex]);
+      _setupZerodhaWebView(
+        _zerodhaApiKey!,
+        _zerodhaBatches![_currentBatchIndex],
+      );
       return;
     }
 
@@ -883,11 +970,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   /// Key fix: Overrides `window.open` BEFORE SDK loads because the SDK
   /// creates a popup via window.open — Flutter WebView blocks popups.
   /// The override navigates in-place instead.
-  void _setupFyersWebView(String clientId, List<Map<String, dynamic>> basketItems) {
+  void _setupFyersWebView(
+    String clientId,
+    List<Map<String, dynamic>> basketItems,
+  ) {
     _publisherProcessed = false;
 
     final basketJson = jsonEncode(basketItems);
-    final html = '''
+    final html =
+        '''
 <html>
 <head>
 <script>
@@ -933,26 +1024,31 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     _fyersWebController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(NavigationDelegate(
-        onNavigationRequest: (request) {
-          if (request.url.contains('fyers-callback')) {
-            _handleFyersBasketSuccess();
-            return NavigationDecision.prevent;
-          }
-          return NavigationDecision.navigate;
-        },
-        onPageFinished: (url) {
-          if (url.contains('fyers-callback') || url.contains('status=success')) {
-            _handleFyersBasketSuccess();
-          }
-        },
-      ))
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (request) {
+            if (request.url.contains('fyers-callback')) {
+              _handleFyersBasketSuccess();
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+          onPageFinished: (url) {
+            if (url.contains('fyers-callback') ||
+                url.contains('status=success')) {
+              _handleFyersBasketSuccess();
+            }
+          },
+        ),
+      )
       ..loadHtmlString(html);
 
     setState(() => _state = 'fyers_webview');
 
     // Start order book polling as fallback (same as Zerodha)
-    debugPrint('[OrderPolling] Fyers basket WebView opened — starting order book polling');
+    debugPrint(
+      '[OrderPolling] Fyers basket WebView opened — starting order book polling',
+    );
     _startOrderPolling(_fyersStockDetails ?? widget.orders);
   }
 
@@ -964,13 +1060,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
     // For Fyers, create pending results — actual status reconciled via poller
     for (final order in widget.orders) {
-      results.add(OrderResult(
-        symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
-        transactionType: order['transactionType'] ?? 'BUY',
-        quantity: order['quantity'] ?? 0,
-        status: 'pending',
-        message: 'Order sent via Fyers. Please check your Fyers app for actual status.',
-      ));
+      results.add(
+        OrderResult(
+          symbol: order['symbol'] ?? order['tradingSymbol'] ?? '',
+          transactionType: order['transactionType'] ?? 'BUY',
+          quantity: order['quantity'] ?? 0,
+          status: 'pending',
+          message:
+              'Order sent via Fyers. Please check your Fyers app for actual status.',
+        ),
+      );
     }
 
     await _updateExecutionStatus(results, 'Fyers');
@@ -987,18 +1086,23 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   }
 
   /// Helper: add pending result entries for a list of orders/stocks.
-  void _addPendingResultsForOrders(List<Map<String, dynamic>> orders, String message) {
+  void _addPendingResultsForOrders(
+    List<Map<String, dynamic>> orders,
+    String message,
+  ) {
     for (final order in orders) {
-      results.add(OrderResult(
-        symbol: order['tradingSymbol'] ?? order['symbol'] ?? '',
-        transactionType: order['transactionType'] ?? 'BUY',
-        quantity: (order['quantity'] ?? 0) is int
-            ? order['quantity'] as int
-            : int.tryParse(order['quantity'].toString()) ?? 0,
-        price: (order['price'] as num?)?.toDouble(),
-        status: 'pending',
-        message: message,
-      ));
+      results.add(
+        OrderResult(
+          symbol: order['tradingSymbol'] ?? order['symbol'] ?? '',
+          transactionType: order['transactionType'] ?? 'BUY',
+          quantity: (order['quantity'] ?? 0) is int
+              ? order['quantity'] as int
+              : int.tryParse(order['quantity'].toString()) ?? 0,
+          price: (order['price'] as num?)?.toDouble(),
+          status: 'pending',
+          message: message,
+        ),
+      );
     }
   }
 
@@ -1009,22 +1113,24 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   /// Show MPStatusModal for viewing/editing/confirming orders
   /// (matching alphab2b MPStatusModal.js)
   Future<void> _showMPStatusModal(String mode) async {
-    final brokerName = OrderExecutionService.instance.lastUsedBrokerName.isNotEmpty
-        ? OrderExecutionService.instance.lastUsedBrokerName
-        : 'DummyBroker';
+    final brokerName = _effectiveBrokerName;
 
     // Build stock data from current results
-    final stockData = results.map((r) => <String, dynamic>{
-      'symbol': r.symbol,
-      'transactionType': r.transactionType,
-      'quantity': r.quantity,
-      'filledShares': r.quantity,
-      'averagePrice': r.price ?? 0,
-      'averageEntryPrice': r.price ?? 0,
-      'exchange': r.exchange ?? 'NSE',
-      'orderStatus': r.status.toUpperCase(),
-      'orderId': r.orderId ?? '',
-    }).toList();
+    final stockData = results
+        .map(
+          (r) => <String, dynamic>{
+            'symbol': r.symbol,
+            'transactionType': r.transactionType,
+            'quantity': r.quantity,
+            'filledShares': r.quantity,
+            'averagePrice': r.price ?? 0,
+            'averageEntryPrice': r.price ?? 0,
+            'exchange': r.exchange ?? 'NSE',
+            'orderStatus': r.status.toUpperCase(),
+            'orderId': r.orderId ?? '',
+          },
+        )
+        .toList();
 
     final result = await MPStatusModal.show(
       context,
@@ -1043,9 +1149,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       for (final stock in result) {
         if (stock is Map) {
           final status = (stock['orderStatus'] ?? '').toString().toLowerCase();
-          if (status == 'complete' || status == 'confirmed' ||
-              status != 'failure' && status != 'failed' && status != 'rejected' && status != 'cancelled') {
-            final sym = (stock['symbol'] ?? stock['tradingsymbol'] ?? '').toString();
+          if (status == 'complete' ||
+              status == 'confirmed' ||
+              status != 'failure' &&
+                  status != 'failed' &&
+                  status != 'rejected' &&
+                  status != 'cancelled') {
+            final sym = (stock['symbol'] ?? stock['tradingsymbol'] ?? '')
+                .toString();
             if (sym.isNotEmpty) confirmedSymbols.add(sym.toUpperCase());
           }
         }
@@ -1053,7 +1164,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
       if (confirmedSymbols.isNotEmpty) {
         for (int i = 0; i < results.length; i++) {
-          if (confirmedSymbols.contains(results[i].symbol.toUpperCase()) && results[i].isFailed) {
+          if (confirmedSymbols.contains(results[i].symbol.toUpperCase()) &&
+              results[i].isFailed) {
             results[i] = OrderResult(
               symbol: results[i].symbol,
               transactionType: results[i].transactionType,
@@ -1117,7 +1229,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             // Handle
             Container(
               margin: const EdgeInsets.only(top: 12),
-              width: 36, height: 4,
+              width: 36,
+              height: 4,
               decoration: BoxDecoration(
                 color: Colors.grey.shade300,
                 borderRadius: BorderRadius.circular(2),
@@ -1128,18 +1241,26 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
               child: Row(
                 children: [
-                  Icon(Icons.error_outline, color: Colors.red.shade600, size: 24),
+                  Icon(
+                    Icons.error_outline,
+                    color: Colors.red.shade600,
+                    size: 24,
+                  ),
                   const SizedBox(width: 10),
-                  const Text("Order Errors",
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  const Text(
+                    "Order Errors",
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
                 ],
               ),
             ),
             if (errorMessage != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Text(errorMessage!,
-                  style: TextStyle(fontSize: 13, color: Colors.red.shade700)),
+                child: Text(
+                  errorMessage!,
+                  style: TextStyle(fontSize: 13, color: Colors.red.shade700),
+                ),
               ),
             // Funds required
             if (_fundsRequired != null)
@@ -1153,16 +1274,32 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.account_balance_wallet, color: Colors.amber.shade700, size: 20),
+                    Icon(
+                      Icons.account_balance_wallet,
+                      color: Colors.amber.shade700,
+                      size: 20,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text("Funds Required",
-                            style: TextStyle(fontSize: 12, color: Colors.amber.shade800, fontWeight: FontWeight.w600)),
-                          Text("\u20B9${NumberFormat('#,##,###.##').format(_fundsRequired)}",
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.amber.shade900)),
+                          Text(
+                            "Funds Required",
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.amber.shade800,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            "\u20B9${NumberFormat('#,##,###.##').format(_fundsRequired)}",
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.amber.shade900,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -1189,18 +1326,32 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
-                              color: (err['transactionType'] ?? 'BUY').toString().toUpperCase() == 'BUY'
+                              color:
+                                  (err['transactionType'] ?? 'BUY')
+                                          .toString()
+                                          .toUpperCase() ==
+                                      'BUY'
                                   ? Colors.green.shade100
                                   : Colors.red.shade100,
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              (err['transactionType'] ?? 'BUY').toString().toUpperCase(),
+                              (err['transactionType'] ?? 'BUY')
+                                  .toString()
+                                  .toUpperCase(),
                               style: TextStyle(
-                                fontSize: 10, fontWeight: FontWeight.w600,
-                                color: (err['transactionType'] ?? 'BUY').toString().toUpperCase() == 'BUY'
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color:
+                                    (err['transactionType'] ?? 'BUY')
+                                            .toString()
+                                            .toUpperCase() ==
+                                        'BUY'
                                     ? Colors.green.shade700
                                     : Colors.red.shade700,
                               ),
@@ -1212,20 +1363,35 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  err['symbol']?.toString() ?? err['tradingSymbol']?.toString() ?? '',
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                  err['symbol']?.toString() ??
+                                      err['tradingSymbol']?.toString() ??
+                                      '',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                                if (err['message'] != null || err['error'] != null)
+                                if (err['message'] != null ||
+                                    err['error'] != null)
                                   Text(
                                     (err['message'] ?? err['error']).toString(),
-                                    style: TextStyle(fontSize: 11, color: Colors.red.shade700, height: 1.3),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.red.shade700,
+                                      height: 1.3,
+                                    ),
                                   ),
                               ],
                             ),
                           ),
                           if (err['quantity'] != null)
-                            Text("Qty: ${err['quantity']}",
-                              style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                            Text(
+                              "Qty: ${err['quantity']}",
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
                         ],
                       ),
                     );
@@ -1235,8 +1401,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             else
               const Padding(
                 padding: EdgeInsets.all(20),
-                child: Text("No detailed error information available.",
-                  style: TextStyle(fontSize: 13, color: Colors.grey)),
+                child: Text(
+                  "No detailed error information available.",
+                  style: TextStyle(fontSize: 13, color: Colors.grey),
+                ),
               ),
             // Close button
             Padding(
@@ -1249,9 +1417,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.red.shade600,
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                  child: const Text("Close", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  child: const Text(
+                    "Close",
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
                 ),
               ),
             ),
@@ -1307,7 +1480,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
       setState(() => _state = 'done');
     } on RecomputeRequiredException catch (e) {
-      debugPrint('[ExecutionStatus] retry recompute required: ${e.message} (code=${e.code})');
+      debugPrint(
+        '[ExecutionStatus] retry recompute required: ${e.message} (code=${e.code})',
+      );
       if (!mounted) return;
       setState(() {
         _state = 'error';
@@ -1317,7 +1492,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         errorMessage = e.message;
       });
     } on ZerodhaBasketRequiredException catch (e) {
-      debugPrint('[ExecutionStatus:Zerodha] blocked legacy retry (${e.batches.length} batches)');
+      debugPrint(
+        '[ExecutionStatus:Zerodha] blocked legacy retry (${e.batches.length} batches)',
+      );
       if (!mounted) return;
       setState(() {
         _state = 'error';
@@ -1344,10 +1521,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   bool get _hasPendingOrPartialOrders {
     if (results.isEmpty) return false;
-    return results.any((r) =>
-        r.status == 'partial' ||
-        r.status == 'pending' ||
-        (!r.isSuccess && !r.isFailed));
+    return results.any(
+      (r) =>
+          r.status == 'partial' ||
+          r.status == 'pending' ||
+          (!r.isSuccess && !r.isFailed),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1367,9 +1546,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             : "Place Orders — Zerodha",
         child: Column(
           children: [
-            Expanded(
-              child: WebViewWidget(controller: _zerodhaWebController!),
-            ),
+            Expanded(child: WebViewWidget(controller: _zerodhaWebController!)),
             Container(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               decoration: BoxDecoration(
@@ -1392,7 +1569,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
                       "I've completed placing orders",
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF2E7D32),
@@ -1420,9 +1600,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         menu: "Place Orders — Fyers",
         child: Column(
           children: [
-            Expanded(
-              child: WebViewWidget(controller: _fyersWebController!),
-            ),
+            Expanded(child: WebViewWidget(controller: _fyersWebController!)),
             Container(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               decoration: BoxDecoration(
@@ -1445,7 +1623,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
                       "I've completed placing orders",
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF2E7D32),
@@ -1491,7 +1672,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 if (!executing && _state == 'done') _infoRow(),
 
                 // Cautionary listing alert
-                if (_hasCautionaryListingFailures && !executing) _cautionaryListingAlert(),
+                if (_hasCautionaryListingFailures && !executing)
+                  _cautionaryListingAlert(),
 
                 // Broker error message
                 if (hasError && errorMessage != null)
@@ -1506,21 +1688,29 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(errorMessage!,
-                            style: TextStyle(fontSize: 13, color: Colors.red.shade700)),
+                        Text(
+                          errorMessage!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.red.shade700,
+                          ),
+                        ),
                         if (isBrokerError) ...[
                           const SizedBox(height: 10),
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
                               onPressed: () async {
-                                final brokerName = OrderExecutionService.instance.lastUsedBrokerName;
+                                final brokerName = OrderExecutionService
+                                    .instance
+                                    .lastUsedBrokerName;
                                 final config = brokerName.isNotEmpty
                                     ? BrokerRegistry.getByName(brokerName)
                                     : null;
 
                                 bool? result;
-                                if (config != null && config.authType == BrokerAuthType.oauth) {
+                                if (config != null &&
+                                    config.authType == BrokerAuthType.oauth) {
                                   result = await Navigator.push<bool>(
                                     context,
                                     MaterialPageRoute(
@@ -1541,14 +1731,17 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                                     ),
                                   );
                                 } else {
-                                  final connection = await BrokerSelectionPage.show(
-                                    context,
-                                    email: widget.email,
-                                  );
+                                  final connection =
+                                      await BrokerSelectionPage.show(
+                                        context,
+                                        email: widget.email,
+                                      );
                                   result = connection != null;
                                 }
                                 if (result == true && mounted) {
-                                  CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+                                  CacheService.instance.invalidate(
+                                    'aq/user/brokers:${widget.email}',
+                                  );
                                   setState(() {
                                     _state = 'executing';
                                     hasError = false;
@@ -1566,7 +1759,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                                 backgroundColor: Colors.orange.shade700,
                                 foregroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10)),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
                             ),
                           ),
@@ -1590,7 +1784,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   ...List.generate(
                     widget.orders.length - results.length,
                     (i) => _pendingOrderCard(
-                        widget.orders[results.length + i]['symbol'] ?? ''),
+                      widget.orders[results.length + i]['symbol'] ?? '',
+                    ),
                   ),
               ],
             ),
@@ -1615,7 +1810,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         iconBgColor: const Color(0xFF1A237E),
         iconColor: Colors.white,
         title: "Review & Confirm Orders",
-        subtitle: "${widget.orders.length} orders ready. Tap \"Place Order\" below to execute.",
+        subtitle:
+            "${widget.orders.length} orders ready. Tap \"Place Order\" below to execute.",
       );
     }
 
@@ -1627,14 +1823,22 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
           boxShadow: [
-            BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 3)),
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
           ],
         ),
         child: Row(
           children: [
             const SizedBox(
-              width: 36, height: 36,
-              child: CircularProgressIndicator(strokeWidth: 3, color: Color(0xFF1A237E)),
+              width: 36,
+              height: 36,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: Color(0xFF1A237E),
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -1642,7 +1846,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 _state == 'recording'
                     ? "Recording Zerodha orders..."
                     : "Placing orders... ($completedCount/${widget.orders.length})",
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -1658,7 +1865,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         iconBgColor: const Color(0xFF1A237E),
         iconColor: Colors.white,
         title: "Review Needed",
-        subtitle: errorMessage ??
+        subtitle:
+            errorMessage ??
             "This rebalance is no longer current. Please review the latest "
                 "recommendation and try again.",
       );
@@ -1688,7 +1896,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
 
     // All confirmed success
-    if (_failedCount == 0 && _successCount > 0 && _successCount == results.length) {
+    if (_failedCount == 0 &&
+        _successCount > 0 &&
+        _successCount == results.length) {
       return _statusRow(
         icon: Icons.check,
         iconBgColor: const Color(0xFF29A400),
@@ -1699,7 +1909,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
 
     // All failed
-    if (_failedCount == results.length && results.isNotEmpty && !_hasCautionaryListingFailures) {
+    if (_failedCount == results.length &&
+        results.isNotEmpty &&
+        !_hasCautionaryListingFailures) {
       final msg = results.first.message ?? '';
       return _statusRow(
         icon: Icons.cancel,
@@ -1713,7 +1925,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
 
     // Partial — some placed, some not
-    if (_successCount > 0 && _successCount < results.length && !_hasCautionaryListingFailures) {
+    if (_successCount > 0 &&
+        _successCount < results.length &&
+        !_hasCautionaryListingFailures) {
       return _statusRow(
         icon: Icons.warning_rounded,
         iconBgColor: const Color(0xFFFFCD28),
@@ -1748,7 +1962,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         children: [
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: iconBgColor, shape: BoxShape.circle),
+            decoration: BoxDecoration(
+              color: iconBgColor,
+              shape: BoxShape.circle,
+            ),
             child: Icon(icon, size: 24, color: iconColor),
           ),
           const SizedBox(width: 12),
@@ -1758,12 +1975,20 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.black),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.black,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   subtitle,
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade700, height: 1.4),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.grey.shade700,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),
@@ -1784,8 +2009,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     final statusText = sc == total
         ? 'Placed'
         : (sc > 0
-            ? 'Partially Placed'
-            : (_pendingCount == total ? 'Pending' : 'Failed'));
+              ? 'Partially Placed'
+              : (_pendingCount == total ? 'Pending' : 'Failed'));
     final successFraction = total > 0 ? sc / total : 0.0;
     final failureFraction = total > 0 ? _failedCount / total : 0.0;
 
@@ -1808,11 +2033,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Placed On",
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  Text(
+                    "Placed On",
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                  ),
                   const SizedBox(height: 2),
-                  Text(dateStr,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF464646))),
+                  Text(
+                    dateStr,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF464646),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1825,11 +2058,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Status",
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  Text(
+                    "Status",
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                  ),
                   const SizedBox(height: 2),
-                  Text(statusText,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF464646))),
+                  Text(
+                    statusText,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF464646),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1842,8 +2083,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("$sc of $total Executed",
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  Text(
+                    "$sc of $total Executed",
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                  ),
                   const SizedBox(height: 6),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),
@@ -1889,10 +2132,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     final isFailed = result.isFailed;
 
     final bgColor = isSuccess
-        ? const Color(0xFFB6FF92)  // green — confirmed placed
+        ? const Color(0xFFB6FF92) // green — confirmed placed
         : (isPending
-            ? const Color(0xFFFFF9C4)  // light yellow — submitted, awaiting confirmation
-            : const Color(0xFFFFEBEB)); // light red — failed / rejected
+              ? const Color(
+                  0xFFFFF9C4,
+                ) // light yellow — submitted, awaiting confirmation
+              : const Color(0xFFFFEBEB)); // light red — failed / rejected
 
     final failureReason = result.message ?? '';
     final dateStr = DateFormat("d MMM yyyy").format(_executionDate);
@@ -1902,7 +2147,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
       decoration: BoxDecoration(
         color: bgColor,
-        border: Border(bottom: BorderSide(color: Colors.grey.shade300, width: 0.5)),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade300, width: 0.5),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1916,20 +2163,32 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     Text(
                       result.symbol,
                       style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w500, letterSpacing: 0.5),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.5,
+                      ),
                     ),
                     if (isFailed) ...[
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFFEE2E2),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          (result.status.isNotEmpty ? result.status : 'REJECTED').toUpperCase(),
+                          (result.status.isNotEmpty
+                                  ? result.status
+                                  : 'REJECTED')
+                              .toUpperCase(),
                           style: const TextStyle(
-                              color: Color(0xFFDC2626), fontSize: 10, fontWeight: FontWeight.w500),
+                            color: Color(0xFFDC2626),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ],
@@ -1937,7 +2196,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 2,
+                ),
                 decoration: BoxDecoration(
                   color: result.transactionType.toUpperCase() == 'BUY'
                       ? const Color(0xFF29A400)
@@ -1947,7 +2209,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 child: Text(
                   result.transactionType.toUpperCase(),
                   style: const TextStyle(
-                      color: Colors.white, fontSize: 12, fontWeight: FontWeight.w400),
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w400,
+                  ),
                 ),
               ),
             ],
@@ -1957,11 +2222,21 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           const SizedBox(height: 2),
           Row(
             children: [
-              Text("Qty.",
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w400)),
+              Text(
+                "Qty.",
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade600,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
               Text(
                 " ${result.quantity}",
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF15171A)),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF15171A),
+                ),
               ),
             ],
           ),
@@ -1973,15 +2248,25 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             children: [
               Row(
                 children: [
-                  Text("Ord. Type:",
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                  Text(
+                    "Ord. Type:",
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
                   Text(
                     " ${result.orderType ?? 'MARKET'} |",
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF15171A)),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF15171A),
+                    ),
                   ),
                   Text(
                     " ${result.exchange ?? 'NSE'}",
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF15171A)),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF15171A),
+                    ),
                   ),
                 ],
               ),
@@ -2005,13 +2290,20 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.error_outline, size: 14, color: Color(0xFFDC2626)),
+                  const Icon(
+                    Icons.error_outline,
+                    size: 14,
+                    color: Color(0xFFDC2626),
+                  ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       failureReason,
                       style: const TextStyle(
-                          color: Color(0xFF991B1B), fontSize: 11, height: 1.4),
+                        color: Color(0xFF991B1B),
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -2049,18 +2341,24 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 width: 36,
                 height: 36,
                 decoration: const BoxDecoration(
-                    color: Color(0xFFFEF3C7), shape: BoxShape.circle),
-                child: const Icon(Icons.warning_amber_rounded,
-                    color: Color(0xFFD97706), size: 20),
+                  color: Color(0xFFFEF3C7),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.warning_amber_rounded,
+                  color: Color(0xFFD97706),
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
                   "Cautionary Listing Restriction",
                   style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF92400E)),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF92400E),
+                  ),
                 ),
               ),
             ],
@@ -2068,15 +2366,21 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           const SizedBox(height: 10),
           RichText(
             text: const TextSpan(
-              style: TextStyle(fontSize: 12, color: Color(0xFFB45309), height: 1.5),
+              style: TextStyle(
+                fontSize: 12,
+                color: Color(0xFFB45309),
+                height: 1.5,
+              ),
               children: [
                 TextSpan(text: "Your broker does not allow stocks under "),
                 TextSpan(
-                    text: "Exchange Cautionary Listing",
-                    style: TextStyle(fontWeight: FontWeight.w600)),
+                  text: "Exchange Cautionary Listing",
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
                 TextSpan(
-                    text:
-                        " to be placed through the broker API. The following stocks need to be traded directly:"),
+                  text:
+                      " to be placed through the broker API. The following stocks need to be traded directly:",
+                ),
               ],
             ),
           ),
@@ -2085,17 +2389,26 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
             spacing: 6,
             runSpacing: 6,
             children: stocks
-                .map((s) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                      decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(16)),
-                      child: Text(s.symbol,
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF92400E))),
-                    ))
+                .map(
+                  (s) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      s.symbol,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                )
                 .toList(),
           ),
           const SizedBox(height: 10),
@@ -2111,26 +2424,47 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               children: const [
                 Row(
                   children: [
-                    Icon(Icons.info_outline, size: 14, color: Color(0xFF2563EB)),
+                    Icon(
+                      Icons.info_outline,
+                      size: 14,
+                      color: Color(0xFF2563EB),
+                    ),
                     SizedBox(width: 6),
-                    Text("What you need to do:",
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF1E40AF))),
+                    Text(
+                      "What you need to do:",
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1E40AF),
+                      ),
+                    ),
                   ],
                 ),
                 SizedBox(height: 4),
-                Text("1. Open your broker app or web platform directly",
-                    style: TextStyle(
-                        fontSize: 11, color: Color(0xFF1D4ED8), height: 1.6)),
-                Text("2. Place the order for the above stock(s) manually",
-                    style: TextStyle(
-                        fontSize: 11, color: Color(0xFF1D4ED8), height: 1.6)),
                 Text(
-                    "3. This is a default restriction by your broker for cautionary listed stocks",
-                    style: TextStyle(
-                        fontSize: 11, color: Color(0xFF1D4ED8), height: 1.6)),
+                  "1. Open your broker app or web platform directly",
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF1D4ED8),
+                    height: 1.6,
+                  ),
+                ),
+                Text(
+                  "2. Place the order for the above stock(s) manually",
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF1D4ED8),
+                    height: 1.6,
+                  ),
+                ),
+                Text(
+                  "3. This is a default restriction by your broker for cautionary listed stocks",
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF1D4ED8),
+                    height: 1.6,
+                  ),
+                ),
               ],
             ),
           ),
@@ -2146,9 +2480,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
               child: Text(
                 "$_successCount of ${results.length} order(s) were placed successfully. Only the above stock(s) require manual placement.",
                 style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF166534)),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF166534),
+                ),
               ),
             ),
           ],
@@ -2162,7 +2497,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // ---------------------------------------------------------------------------
 
   Widget _confirmOrderCard(Map<String, dynamic> order) {
-    final symbol = order['symbol']?.toString() ?? order['tradingSymbol']?.toString() ?? '';
+    final symbol =
+        order['symbol']?.toString() ?? order['tradingSymbol']?.toString() ?? '';
     final txType = (order['transactionType'] ?? 'BUY').toString().toUpperCase();
     final qty = order['quantity']?.toString() ?? '';
     final price = order['price'];
@@ -2173,7 +2509,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade200, width: 0.5),
+        ),
       ),
       child: Row(
         children: [
@@ -2194,18 +2532,28 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(symbol,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            child: Text(
+              symbol,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
           ),
           if (qty.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: Text("Qty: $qty",
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+              child: Text(
+                "Qty: $qty",
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
             ),
           if (price != null)
-            Text("\u20B9${NumberFormat('#,##,###.##').format(price)}",
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
+            Text(
+              "\u20B9${NumberFormat('#,##,###.##').format(price)}",
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: Colors.grey.shade700,
+              ),
+            ),
         ],
       ),
     );
@@ -2220,22 +2568,34 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
       decoration: BoxDecoration(
         color: Colors.grey.shade50,
-        border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 0.5)),
+        border: Border(
+          bottom: BorderSide(color: Colors.grey.shade200, width: 0.5),
+        ),
       ),
       child: Row(
         children: [
           SizedBox(
             width: 18,
             height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.grey.shade400),
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.grey.shade400,
+            ),
           ),
           const SizedBox(width: 12),
-          Text(symbol,
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w500, color: Colors.grey.shade500)),
+          Text(
+            symbol,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: Colors.grey.shade500,
+            ),
+          ),
           const Spacer(),
-          Text("Pending",
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
+          Text(
+            "Pending",
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+          ),
         ],
       ),
     );
@@ -2247,8 +2607,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   /// Check if Indian market is currently open (9:15 AM – 3:30 PM IST, Mon–Fri).
   bool get _isMarketOpen {
-    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-    if (now.weekday == DateTime.saturday || now.weekday == DateTime.sunday) return false;
+    final now = DateTime.now().toUtc().add(
+      const Duration(hours: 5, minutes: 30),
+    );
+    if (now.weekday == DateTime.saturday || now.weekday == DateTime.sunday)
+      return false;
     final minutes = now.hour * 60 + now.minute;
     return minutes >= 555 && minutes <= 930; // 9:15 to 15:30
   }
@@ -2349,9 +2712,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           color: Colors.white,
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withOpacity(0.08),
-                blurRadius: 10,
-                offset: const Offset(0, -4)),
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 10,
+              offset: const Offset(0, -4),
+            ),
           ],
         ),
         child: SafeArea(
@@ -2364,12 +2728,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 child: ElevatedButton.icon(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text("Review Again",
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  label: const Text(
+                    "Review Again",
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF1A237E),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     elevation: 0,
                   ),
                 ),
@@ -2379,16 +2747,22 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 width: double.infinity,
                 height: 46,
                 child: OutlinedButton(
-                  onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  onPressed: () =>
+                      Navigator.of(context).popUntil((route) => route.isFirst),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFF1A237E)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                  child: const Text("Back to Portfolios",
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1A237E))),
+                  child: const Text(
+                    "Back to Portfolios",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1A237E),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -2405,9 +2779,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           color: Colors.white,
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withOpacity(0.08),
-                blurRadius: 10,
-                offset: const Offset(0, -4))
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 10,
+              offset: const Offset(0, -4),
+            ),
           ],
         ),
         child: SafeArea(
@@ -2419,16 +2794,24 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 height: 52,
                 child: ElevatedButton.icon(
                   onPressed: _isMarketOpen ? _executeOrders : null,
-                  icon: Icon(_isMarketOpen ? Icons.send_rounded : Icons.schedule, size: 20),
+                  icon: Icon(
+                    _isMarketOpen ? Icons.send_rounded : Icons.schedule,
+                    size: 20,
+                  ),
                   label: Text(
                     _isMarketOpen ? "Place Order" : "Market Closed",
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2E7D32),
                     disabledBackgroundColor: Colors.grey.shade400,
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     elevation: 0,
                   ),
                 ),
@@ -2441,13 +2824,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   onPressed: () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFF1A237E)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                  child: const Text("Go Back",
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1A237E))),
+                  child: const Text(
+                    "Go Back",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1A237E),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -2462,9 +2850,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         color: Colors.white,
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(0.08),
-              blurRadius: 10,
-              offset: const Offset(0, -4))
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 10,
+            offset: const Offset(0, -4),
+          ),
         ],
       ),
       child: SafeArea(
@@ -2481,12 +2870,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   child: OutlinedButton.icon(
                     onPressed: _showOrderErrorModal,
                     icon: const Icon(Icons.error_outline, size: 18),
-                    label: const Text("View Error Details",
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    label: const Text(
+                      "View Error Details",
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(color: Colors.red.shade400),
                       foregroundColor: Colors.red.shade600,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
                   ),
                 ),
@@ -2501,13 +2897,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                     onPressed: _retryFailed,
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Colors.orange),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
-                    child: Text("Retry $_failedCount Failed Orders",
-                        style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.orange)),
+                    child: Text(
+                      "Retry $_failedCount Failed Orders",
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2520,12 +2921,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   child: OutlinedButton.icon(
                     onPressed: () => _showMPStatusModal('confirmFailed'),
                     icon: const Icon(Icons.check_circle_outline, size: 18),
-                    label: const Text("Confirm Failed Orders Manually",
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    label: const Text(
+                      "Confirm Failed Orders Manually",
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(color: Colors.red.shade400),
                       foregroundColor: Colors.red.shade600,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
                   ),
                 ),
@@ -2540,12 +2948,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 child: OutlinedButton.icon(
                   onPressed: () => _showMPStatusModal('viewing'),
                   icon: const Icon(Icons.edit_note, size: 18),
-                  label: const Text("View / Edit Orders",
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  label: const Text(
+                    "View / Edit Orders",
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.blue.shade400),
                     foregroundColor: Colors.blue.shade600,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
               ),
@@ -2564,9 +2976,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                           builder: (_) => PendingOrdersPage(
                             portfolio: widget.portfolio,
                             email: widget.email,
-                            broker: OrderExecutionService.instance.lastUsedBrokerName
+                            broker:
+                                OrderExecutionService
+                                    .instance
+                                    .lastUsedBrokerName
                                     .isNotEmpty
-                                ? OrderExecutionService.instance.lastUsedBrokerName
+                                ? OrderExecutionService
+                                      .instance
+                                      .lastUsedBrokerName
                                 : 'DummyBroker',
                             advisor: _advisor,
                           ),
@@ -2574,12 +2991,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                       );
                     },
                     icon: const Icon(Icons.hourglass_top, size: 18),
-                    label: const Text("Check Order Status",
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    label: const Text(
+                      "Check Order Status",
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(color: Colors.amber.shade700),
                       foregroundColor: Colors.amber.shade700,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
                   ),
                 ),
@@ -2600,12 +3024,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                   );
                 },
                 icon: const Icon(Icons.visibility_rounded, size: 18),
-                label: const Text("View Updated Portfolio",
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                label: const Text(
+                  "View Updated Portfolio",
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF2E7D32),
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                   elevation: 0,
                 ),
               ),
@@ -2620,13 +3048,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
                 },
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: Color(0xFF1A237E)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
-                child: const Text("Back to Portfolios",
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1A237E))),
+                child: const Text(
+                  "Back to Portfolios",
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF1A237E),
+                  ),
+                ),
               ),
             ),
           ],

@@ -127,6 +127,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Server error states (matching prod UpdateRebalanceModal.js error branches)
   bool _subscriptionAmountNotSet = false;
   bool _lowAllowedBalance = false;
+  bool _calculationFailed = false;
   double? _minInvestmentValue;
   double? _portfolioCurrentValue; // current market value from server
   double? _requiredMinimumAmount; // required subscription amount from server
@@ -134,6 +135,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _canModifyInvestmentForContract =>
       _contractBlocking && _contractActionCode == 'MODIFY_INVESTMENT';
+
+  bool get _canRetryCalculation => _calculationFailed && !_contractBlocking;
+
+  bool get _primaryActionDisabled =>
+      _alreadyExecuted ||
+      _subscriptionAmountNotSet ||
+      _lowAllowedBalance ||
+      (_contractBlocking && !_canModifyInvestmentForContract) ||
+      (actions.isEmpty &&
+          !_canRetryCalculation &&
+          !_canModifyInvestmentForContract);
 
   @override
   void initState() {
@@ -200,6 +212,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         }
       }
     }
+    // "Continue without connecting" is a complete DummyBroker choice, not a
+    // temporary missing-broker state. Preserve it through review/execution so
+    // no later stage can reopen the broker chooser implicitly.
+    _isDummyBrokerMode = _connectedBroker?.broker == 'DummyBroker';
 
     // ── Repair mode: skip calculate, use failed trades directly ──
     if (widget.repairMode &&
@@ -324,10 +340,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     await _computeRebalanceActions(history);
 
     // DummyBroker mode if no broker connected or DummyBroker is the broker
-    if ((_connectedBroker == null ||
-            _connectedBroker!.broker == 'DummyBroker') &&
-        actions.isNotEmpty) {
-      _isDummyBrokerMode = true;
+    if (_isDummyBrokerMode && actions.isNotEmpty) {
       _initEditableData();
     }
   }
@@ -529,11 +542,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               : '[RebalanceReview] Server returned 0 actions — portfolio already aligned',
         );
         await _markAsAlreadyAligned();
-        setState(() {
-          actions = [];
-          loading = false;
-          _alreadyExecuted = true;
-        });
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No rebalance trades are required.')),
+        );
+        // Do not make the customer pass through a meaningless 0 BUY / 0 SELL
+        // review. Signal the holdings page to close as well.
+        Navigator.pop(context, true);
         return;
       }
 
@@ -578,9 +593,19 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     setState(() {
       _serverErrorMessage ??=
           'We could not verify this rebalance with your broker. Reconnect or refresh, then calculate again.';
+      _calculationFailed = true;
       actions = [];
       loading = false;
     });
+  }
+
+  Future<void> _retryCalculation() async {
+    setState(() {
+      loading = true;
+      _calculationFailed = false;
+      _serverErrorMessage = null;
+    });
+    await _initRebalance();
   }
 
   /// Check for upcoming corporate actions (splits, dividends) for trade symbols.
@@ -1408,6 +1433,19 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   }
 
   Future<void> _executeRebalance() async {
+    // An empty or failed calculation is never executable. In particular this
+    // guard runs before broker validation, preventing the old second broker
+    // prompt after a DummyBroker calculation failure.
+    if (actions.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('There are no verified trades to execute.'),
+          ),
+        );
+      }
+      return;
+    }
     if (!termsAccepted || _alreadyExecuted) return;
     if (_contractActionCode != null && _contractActionCode != 'EXECUTE') {
       if (mounted) {
@@ -1746,39 +1784,19 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
     modelId ??= widget.portfolio.id;
 
-    // Zerodha model-portfolio execution must use the guarded Publisher
-    // orchestrator. The frozen backend calculation remains authoritative;
-    // the SDK receives these exact legs and identities and does not
-    // calculate quantities again.
-    if (connectedBroker.broker.toLowerCase() == 'zerodha') {
-      await _executeSdkZerodhaRebalance(
-        connectedBroker: connectedBroker,
-        modelId: modelId,
-        orders: orders,
-      );
-      return;
-    }
-
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ExecutionStatusPage(
-          portfolio: widget.portfolio,
-          email: widget.email,
-          orders: orders,
-          modelId: modelId,
-          modelName: widget.portfolio.modelName,
-          advisor: widget.portfolio.advisor,
-          caPendingInfo: _caPendingInfo,
-          frozenUniqueId: _calculatedUniqueId,
-          frozenPlanId: _calculatedPlanId,
-          frozenPlanVersion: _calculatedPlanVersion,
-        ),
-      ),
+    // All real-broker model-portfolio execution goes through the shared
+    // guarded orchestrator, matching AlphaB2B's canonical writer. Zerodha is
+    // dispatched to the protected Publisher workflow; every other broker is
+    // placed through /sdk/v1/orders/place-rebalance, including the backend
+    // portfolio update, subscriber state and reconciliation-queue lifecycle.
+    await _executeSdkRebalance(
+      connectedBroker: connectedBroker,
+      modelId: modelId,
+      orders: orders,
     );
   }
 
-  Future<void> _executeSdkZerodhaRebalance({
+  Future<void> _executeSdkRebalance({
     required BrokerConnection connectedBroker,
     required String modelId,
     required List<Map<String, dynamic>> orders,
@@ -1852,6 +1870,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             frozenUniqueId: _calculatedUniqueId,
             frozenPlanId: _calculatedPlanId,
             frozenPlanVersion: _calculatedPlanVersion,
+            brokerName: connectedBroker.broker,
             sdkResult: result,
           ),
         ),
@@ -2501,7 +2520,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // their explanatory presentation must remain visible.
                       // Previously Tidi kept the message in state and rendered
                       // only a disabled action label at the bottom.
-                      if (_contractBlocking &&
+                      if ((_contractBlocking || _calculationFailed) &&
                           !_subscriptionAmountNotSet &&
                           !_lowAllowedBalance &&
                           _serverErrorMessage != null)
@@ -2515,20 +2534,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           _upcomingDividends.isNotEmpty)
                         _corporateActionWarning(),
 
-                      // Summary
-                      _summary(),
-                      const SizedBox(height: 16),
+                      if (!_calculationFailed) ...[
+                        // Summary
+                        _summary(),
+                        const SizedBox(height: 16),
 
-                      // Actions list
-                      _actionsSection(),
-                      const SizedBox(height: 16),
+                        // Actions list
+                        _actionsSection(),
+                        const SizedBox(height: 16),
+                      ],
 
                       // Rebalance history
                       _historySection(),
                       const SizedBox(height: 16),
 
                       // Terms
-                      if (!_contractBlocking)
+                      if (!_contractBlocking &&
+                          !_calculationFailed &&
+                          actions.isNotEmpty)
                         AnimatedContainer(
                           key: _checkboxKey,
                           duration: const Duration(milliseconds: 300),
@@ -2610,13 +2633,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed:
-                            (_alreadyExecuted ||
-                                _subscriptionAmountNotSet ||
-                                _lowAllowedBalance ||
-                                (_contractBlocking &&
-                                    !_canModifyInvestmentForContract))
+                        onPressed: _primaryActionDisabled
                             ? null
+                            : _canRetryCalculation
+                            ? _retryCalculation
                             : _canModifyInvestmentForContract
                             ? _openContractInvestmentUpdate
                             : () {
@@ -2627,13 +2647,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                                 _executeRebalance();
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              (_alreadyExecuted ||
-                                  _subscriptionAmountNotSet ||
-                                  _lowAllowedBalance ||
-                                  (_contractBlocking &&
-                                      !_canModifyInvestmentForContract))
+                          backgroundColor: _primaryActionDisabled
                               ? Colors.grey.shade400
+                              : _canRetryCalculation
+                              ? Colors.orange.shade700
                               : _canModifyInvestmentForContract
                               ? Colors.orange.shade700
                               : termsAccepted
@@ -2645,7 +2662,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           elevation: 0,
                         ),
                         child: Text(
-                          _alreadyExecuted
+                          _canRetryCalculation
+                              ? 'Retry Calculation'
+                              : _alreadyExecuted
                               ? (_noActionRequired
                                     ? "No Action Required"
                                     : "Already Executed")
@@ -2653,6 +2672,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               ? (_contractActionLabel ?? "Action Required")
                               : _partiallyExecuted
                               ? "Resume Execution"
+                              : actions.isEmpty
+                              ? "No Verified Trades"
                               : _isDummyBrokerMode
                               ? "Confirm Manual Execution"
                               : "Accept & Execute Rebalance",
