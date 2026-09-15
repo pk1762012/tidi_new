@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
@@ -128,6 +129,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   bool _subscriptionAmountNotSet = false;
   bool _lowAllowedBalance = false;
   bool _calculationFailed = false;
+  bool _closingEmptyReview = false;
   double? _minInvestmentValue;
   double? _portfolioCurrentValue; // current market value from server
   double? _requiredMinimumAmount; // required subscription amount from server
@@ -178,7 +180,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint(
         '[RebalanceReview] No rebalance history available after enrichment',
       );
-      setState(() => loading = false);
+      _closeWithoutTradeReview();
       return;
     }
 
@@ -326,15 +328,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     // If already executed with the SAME broker context, skip calculate.
     if (_alreadyExecuted) {
-      setState(() => loading = false);
+      _closeWithoutTradeReview();
       return;
     }
     if (_partiallyExecuted) {
-      setState(() {
-        _serverErrorMessage =
-            'Broker-verified orders still need Repair. Return to the portfolio and choose Repair; a fresh rebalance was not calculated.';
-        loading = false;
-      });
+      _closeWithoutTradeReview();
       return;
     }
 
@@ -549,14 +547,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               ? '[RebalanceReview] Server returned canonical NONE action — no orders needed today'
               : '[RebalanceReview] Server returned 0 actions — portfolio already aligned',
         );
-        await _markAsAlreadyAligned();
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No rebalance trades are required.')),
-        );
-        // Do not make the customer pass through a meaningless 0 BUY / 0 SELL
-        // review. Signal the holdings page to close as well.
-        Navigator.pop(context, true);
+        // Persist the aligned state in the background. Navigation must not wait
+        // for two cross-service status writes; that wait was exposing the empty
+        // 0 BUY / 0 SELL page and could leave the customer stranded there.
+        unawaited(_markAsAlreadyAligned());
+        _closeWithoutTradeReview();
         return;
       }
 
@@ -604,6 +599,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _calculationFailed = true;
       actions = [];
       loading = false;
+    });
+  }
+
+  /// Close the calculation route without ever rendering an empty trade review.
+  ///
+  /// The short delay lets the incoming route transition settle before popping;
+  /// an immediate pop from initState can be ignored while Navigator is locked.
+  /// Returning `true` also tells CurrentHoldingsPreviewPage to close, taking the
+  /// customer back to the refreshed portfolio card instead of a dead-end step.
+  void _closeWithoutTradeReview() {
+    if (_closingEmptyReview) return;
+    _closingEmptyReview = true;
+    Future<void>.delayed(const Duration(milliseconds: 250), () {
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
     });
   }
 
