@@ -1699,6 +1699,38 @@ class AqApiService {
     return result;
   }
 
+  /// Uncached Kite quote preflight for Publisher MARKET legs. A fresh REST LTP
+  /// response can still contain a days-old last trade, so never use the generic
+  /// market-data endpoint to set broker execution limits.
+  Future<Map<String, double>> fetchSafeZerodhaPublisherPrices(
+      List<Map<String, String>> orders) async {
+    if (orders.isEmpty) return {};
+    if (userEmail.isEmpty) {
+      throw StateError('Sign in again before opening a Zerodha basket.');
+    }
+    final response = await http.post(
+      Uri.parse('${ccxtUrl}zerodha/publisher-safe-quotes'),
+      headers: _headers(),
+      body: jsonEncode({'userEmail': userEmail, 'orders': orders}),
+    ).timeout(const Duration(seconds: 15));
+    final data = jsonDecode(response.body);
+    if (response.statusCode != 200 || data is! Map || data['status'] != 0) {
+      final blocked = data is Map && data['blocked'] is List
+          ? (data['blocked'] as List)
+              .map((entry) => '${entry['symbol']}: ${entry['reason']}')
+              .join('; ')
+          : '';
+      throw StateError('Zerodha basket blocked: ${blocked.isNotEmpty ? blocked : 'broker quote unavailable'}. No order was sent.');
+    }
+    final prices = <String, double>{};
+    for (final entry in (data['prices'] as Map).entries) {
+      if (entry.value is num) {
+        prices[entry.key.toString().split(':').last] = (entry.value as num).toDouble();
+      }
+    }
+    return prices;
+  }
+
   /// Fetch index quote from tidistock-node backend.
   /// GET API_URL/index/quote/:symbol — returns cmp, prev_close, change, change_percent.
   /// This is the primary reliable source for index data (30s server cache, NSE API + Yahoo fallback).

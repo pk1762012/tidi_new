@@ -57,7 +57,7 @@ class AqSdkService {
       mintSession: _mintSession,
       zerodhaApiKey: _zerodhaApiKey,
       publisherRedirectBaseUrl: _publisherRedirectBaseUrl,
-      publisherQuoteLookup: AqApiService.instance.fetchMarketDataLtp,
+      publisherQuoteLookup: AqApiService.instance.fetchSafeZerodhaPublisherPrices,
     );
     return _client;
   }
