@@ -24,6 +24,7 @@ AQ_PUBLISHER_REDIRECT_BASE_URL=https://advisor.example.test
     expect(client, isNotNull);
     expect(client!.zerodhaApiKey, 'test-kite-publisher-key');
     expect(client.publisherRedirectBaseUrl, 'https://advisor.example.test');
+    expect(client.publisherQuoteLookup, isNotNull);
   });
 
   test('supports the legacy Zerodha key name and production redirect', () {

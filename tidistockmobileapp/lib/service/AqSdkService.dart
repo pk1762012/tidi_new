@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 
+import 'AqApiService.dart';
+
 /// Owns the single SDK client used by broker connection and guarded execution.
 ///
 /// The advisor secret never ships in the app. The app authenticates to the
@@ -55,6 +57,7 @@ class AqSdkService {
       mintSession: _mintSession,
       zerodhaApiKey: _zerodhaApiKey,
       publisherRedirectBaseUrl: _publisherRedirectBaseUrl,
+      publisherQuoteLookup: AqApiService.instance.fetchMarketDataLtp,
     );
     return _client;
   }
