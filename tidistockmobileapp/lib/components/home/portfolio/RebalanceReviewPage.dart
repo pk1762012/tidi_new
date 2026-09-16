@@ -17,6 +17,7 @@ import 'BrokerSelectionPage.dart';
 import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
 import 'InvestmentModal.dart';
+import 'repair_resume_plan.dart';
 
 class RebalanceReviewPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -80,6 +81,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Execution status tracking
   bool _alreadyExecuted = false;
   bool _partiallyExecuted = false;
+  bool _checkingRepair = false;
+  String? _repairStatusMessage;
   bool _serverCalculated =
       false; // true when actions came from POST /rebalance/calculate
   String? _researchReportLink;
@@ -149,10 +152,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _primaryActionDisabled =>
       _alreadyExecuted ||
+      _checkingRepair ||
       _subscriptionAmountNotSet ||
       _lowAllowedBalance ||
       (_contractBlocking && !_canModifyInvestmentForContract) ||
-      (!_hasExecutableActions &&
+      (!_partiallyExecuted &&
+          !_hasExecutableActions &&
           !_canRetryCalculation &&
           !_canModifyInvestmentForContract);
 
@@ -244,7 +249,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _calculatedPlanId = widget.repairPlanId;
       _calculatedPlanVersion = widget.repairPlanVersion;
       final repairActions = <_RebalanceAction>[];
-      for (final trade in widget.repairTrades!) {
+      for (final rawTrade in widget.repairTrades!) {
+        final trade = normalizeRepairTrade(rawTrade);
+        if (trade == null) continue;
         final txType =
             (trade['transactionType']?.toString().toUpperCase() ?? 'BUY');
         repairActions.add(
@@ -261,12 +268,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                 ? (trade['price'] as num).toDouble()
                 : double.tryParse(trade['price']?.toString() ?? '') ?? 0,
             exchange: trade['exchange']?.toString() ?? 'NSE',
+            token: trade['token']?.toString(),
+            isCaPending: trade['isCaPending'] == true,
+            zerodhaTradeId: trade['zerodhaTradeId']?.toString(),
           ),
         );
       }
+      if (repairActions.isNotEmpty) await _fillMissingPrices(repairActions);
       if (mounted) {
         setState(() {
           actions = repairActions;
+          if (repairActions.length != widget.repairTrades!.length ||
+              repairActions.isEmpty) {
+            _contractBlocking = true;
+            _contractActionCode = 'REFRESH_REPAIR';
+            _serverErrorMessage =
+                'The broker-verified repair plan contains an invalid trade. '
+                'Return to the portfolio and check Repair again.';
+          }
           loading = false;
         });
       }
@@ -343,7 +362,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     if (_partiallyExecuted) {
       setState(() {
         _serverErrorMessage =
-            'Broker-verified orders still need Repair. Return to the portfolio and choose Repair; a fresh rebalance was not calculated.';
+            'The original basket cannot be submitted again. Check the broker-verified remaining orders below.';
         loading = false;
       });
       return;
@@ -378,6 +397,61 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       };
     }).toList();
     if (mounted) setState(() {});
+  }
+
+  Future<void> _resumePartialExecution() async {
+    final broker = _connectedBroker;
+    if (broker == null || broker.broker == 'DummyBroker') {
+      setState(() {
+        _repairStatusMessage =
+            'A connected broker is required to verify remaining orders. '
+            'Return to the portfolio and check the broker connection.';
+      });
+      return;
+    }
+    setState(() {
+      _checkingRepair = true;
+      _repairStatusMessage = null;
+    });
+    try {
+      final resolution = await fetchRepairResumePlan(
+        portfolio: widget.portfolio,
+        email: widget.email,
+        broker: broker.broker,
+      );
+      if (!mounted) return;
+      final plan = resolution.plan;
+      if (plan == null) {
+        setState(() => _repairStatusMessage = resolution.message);
+        return;
+      }
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RebalanceReviewPage(
+            portfolio: widget.portfolio,
+            email: widget.email,
+            brokerConnection: broker,
+            repairMode: true,
+            repairTrades: plan.trades,
+            repairUniqueId: plan.uniqueId,
+            repairPlanId: plan.planId,
+            repairPlanVersion: plan.planVersion,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _repairStatusMessage =
+              'Could not verify remaining orders with the broker. '
+              'No new basket was opened. Please check again.';
+        });
+      }
+      debugPrint('[RebalanceReview] repair lookup failed: $error');
+    } finally {
+      if (mounted) setState(() => _checkingRepair = false);
+    }
   }
 
   /// Pre-fetch the user's connected broker so we can pass credentials
@@ -2449,7 +2523,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  "Partially executed. You can resume execution below.",
+                                  "Partially executed. Check the broker-verified remaining orders below.",
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: Colors.amber.shade800,
@@ -2533,6 +2607,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           _serverErrorMessage != null)
                         _canonicalBlockingCard(),
 
+                      if (_partiallyExecuted && _repairStatusMessage != null)
+                        Container(
+                          margin: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.amber.shade200),
+                          ),
+                          child: Text(
+                            _repairStatusMessage!,
+                            style: TextStyle(color: Colors.amber.shade900),
+                          ),
+                        ),
+
                       // CA Pending Warning (matching alphab2b UpdateRebalanceModal.js)
                       if (_caPendingInfo.isNotEmpty) _caPendingWarning(),
 
@@ -2541,7 +2630,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           _upcomingDividends.isNotEmpty)
                         _corporateActionWarning(),
 
-                      if (!_calculationFailed) ...[
+                      if (!_calculationFailed &&
+                          !(_partiallyExecuted && !_hasExecutableActions)) ...[
                         // Summary
                         _summary(),
                         const SizedBox(height: 16),
@@ -2642,6 +2732,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       child: ElevatedButton(
                         onPressed: _primaryActionDisabled
                             ? null
+                            : _partiallyExecuted
+                            ? _resumePartialExecution
                             : _canRetryCalculation
                             ? _retryCalculation
                             : _canModifyInvestmentForContract
@@ -2678,7 +2770,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               : _contractBlocking
                               ? (_contractActionLabel ?? "Action Required")
                               : _partiallyExecuted
-                              ? "Resume Execution"
+                              ? (_checkingRepair
+                                    ? 'Checking Broker Orders...'
+                                    : 'Check & Resume Remaining Orders')
                               : !_hasExecutableActions
                               ? "No Verified Trades"
                               : _isDummyBrokerMode

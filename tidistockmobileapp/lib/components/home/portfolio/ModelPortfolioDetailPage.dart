@@ -32,6 +32,7 @@ import 'InvestInPlanSheet.dart';
 import 'InvestmentModal.dart';
 import 'PendingOrdersPage.dart';
 import 'PortfolioHoldingsPage.dart';
+import 'repair_resume_plan.dart';
 
 class ModelPortfolioDetailPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -1220,20 +1221,34 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 onPressed: () async {
                   final broker = await _ensureBrokerConnected();
                   if (broker == null || !mounted) return;
-                  final failedTrades = <Map<String, dynamic>>[];
-                  for (final rt in _repairTrades) {
-                    if (rt['failedTrades'] is List) {
-                      for (final ft in rt['failedTrades']) {
-                        failedTrades.add(Map<String, dynamic>.from(ft));
-                      }
-                    }
+                  RepairResumeResolution resolution;
+                  try {
+                    resolution = await fetchRepairResumePlan(
+                      portfolio: portfolio,
+                      email: userEmail!,
+                      broker: broker.broker,
+                    );
+                  } catch (error) {
+                    debugPrint('[DetailPage] repair refresh failed: $error');
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Could not verify remaining broker orders. No new basket was opened.',
+                        ),
+                      ),
+                    );
+                    return;
                   }
-                  if (failedTrades.isEmpty) return;
-                  final repair = _repairTrades.firstWhere(
-                    (rt) =>
-                        rt['failedTrades'] is List &&
-                        (rt['failedTrades'] as List).isNotEmpty,
-                  );
+                  if (!mounted) return;
+                  final repair = resolution.plan;
+                  if (repair == null) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text(resolution.message)));
+                    await _fetchRepairTrades();
+                    return;
+                  }
                   Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -1242,10 +1257,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                         email: userEmail!,
                         brokerConnection: broker,
                         repairMode: true,
-                        repairTrades: failedTrades,
-                        repairUniqueId: repair['uniqueId']?.toString(),
-                        repairPlanId: repair['planId']?.toString(),
-                        repairPlanVersion: repair['planVersion'],
+                        repairTrades: repair.trades,
+                        repairUniqueId: repair.uniqueId,
+                        repairPlanId: repair.planId,
+                        repairPlanVersion: repair.planVersion,
                       ),
                     ),
                   ).then((_) {
