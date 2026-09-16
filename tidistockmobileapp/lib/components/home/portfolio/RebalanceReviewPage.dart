@@ -1864,7 +1864,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         if (_calculatedPlanHash?.isNotEmpty == true)
           'planHash': _calculatedPlanHash,
         'trades': trades,
-      });
+      }, pollTimeoutMs: 45000);
 
       if (!mounted) return;
       Navigator.pushReplacement(

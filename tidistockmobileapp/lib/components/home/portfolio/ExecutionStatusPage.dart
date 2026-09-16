@@ -149,7 +149,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       final row = Map<String, dynamic>.from(rawRow);
       final sdkStatus = (row['status'] ?? '').toString().trim().toUpperCase();
       row['orderStatus'] = switch (sdkStatus) {
-        'FILLED' || 'PLACED' || 'AMO_QUEUED' => 'complete',
+        'FILLED' => 'complete',
+        'PLACED' || 'AMO_QUEUED' => 'pending',
         'PARTIAL' => 'partial',
         'REJECTED' || 'CANCELLED' || 'NOT_SUBMITTED' => 'rejected',
         _ => 'pending',
@@ -300,8 +301,13 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
           'poll returned stale success data from previous execution',
         );
       } else {
-        results = newResults;
-        completedCount = newResults.length;
+        if (widget.sdkResult != null &&
+            _effectiveBrokerName.toLowerCase() == 'zerodha') {
+          results = mergePublisherOrderResults(results, newResults);
+        } else {
+          results = newResults;
+        }
+        completedCount = results.length;
       }
     }
 
@@ -1925,6 +1931,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
     }
 
     // Partial — some placed, some not
+    if (_successCount > 0 && _pendingCount > 0) {
+      return _statusRow(
+        icon: Icons.hourglass_top_rounded,
+        iconBgColor: const Color(0xFFFFCD28),
+        iconColor: Colors.black,
+        title: '$_successCount of ${results.length} orders confirmed',
+        subtitle:
+            '$_pendingCount order${_pendingCount == 1 ? '' : 's'} '
+            'still awaiting broker verification. Do not place the basket again. '
+            'Check Kite Orders and use Repair only after the missing order is resolved.',
+      );
+    }
+
     if (_successCount > 0 &&
         _successCount < results.length &&
         !_hasCautionaryListingFailures) {

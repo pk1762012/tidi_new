@@ -4,6 +4,7 @@ class OrderResult {
   final int quantity;
   final double? price;
   final String? orderId;
+  final String? publisherTag;
   final String status; // pending, success, failed, partial
   final String? exchange;
   final String? productType;
@@ -16,6 +17,7 @@ class OrderResult {
     required this.quantity,
     this.price,
     this.orderId,
+    this.publisherTag,
     this.status = 'pending',
     this.exchange,
     this.productType,
@@ -25,23 +27,67 @@ class OrderResult {
 
   factory OrderResult.fromJson(Map<String, dynamic> json) {
     return OrderResult(
-      symbol: json['tradingSymbol'] ?? json['trading_symbol'] ?? json['symbol'] ?? '',
-      transactionType: json['transactionType'] ?? json['transaction_type'] ?? json['type'] ?? 'buy',
-      quantity: (json['quantity'] ?? json['filledQuantity'] ?? json['filled_quantity'] ?? json['tradedQty'] ?? json['qty'] ?? 0).toInt(),
-      price: _safeDouble(json['averageEntryPrice'] ?? json['averagePrice'] ?? json['average_price'] ?? json['avgPrice'] ?? json['avg_price'] ?? json['executedPrice'] ?? json['tradedPrice'] ?? json['price']),
-      orderId: (json['orderId'] ?? json['order_id'] ?? json['uniqueOrderId'] ?? '').toString(),
+      symbol:
+          json['tradingSymbol'] ??
+          json['trading_symbol'] ??
+          json['symbol'] ??
+          '',
+      transactionType:
+          json['transactionType'] ??
+          json['transaction_type'] ??
+          json['type'] ??
+          'buy',
+      quantity: _safeInt(
+        json['quantity'] ??
+            json['filledQuantity'] ??
+            json['filled_quantity'] ??
+            json['tradedQty'] ??
+            json['qty'],
+      ),
+      price: _safeDouble(
+        json['averageEntryPrice'] ??
+            json['averagePrice'] ??
+            json['average_price'] ??
+            json['avgPrice'] ??
+            json['avg_price'] ??
+            json['executedPrice'] ??
+            json['tradedPrice'] ??
+            json['price'],
+      ),
+      orderId:
+          (json['orderId'] ??
+                  json['order_id'] ??
+                  json['uniqueOrderId'] ??
+                  json['brokerOrderId'] ??
+                  '')
+              .toString(),
+      publisherTag:
+          (json['publisherTag'] ??
+                  json['tag'] ??
+                  json['orderTag'] ??
+                  json['order_tag'])
+              ?.toString(),
       // Check all possible status field names returned by different brokers.
       // Also check rebalance_status — prod MPStatusModal.js treats
       // rebalance_status "failed"/"failure" as failed (lines 38-39).
       status: _parseStatusWithRebalance(
-          json['orderStatus'] ?? json['order_status'] ?? json['trade_place_status'] ?? json['status'],
-          json['rebalance_status']),
+        json['orderStatus'] ??
+            json['order_status'] ??
+            json['trade_place_status'] ??
+            json['status'],
+        json['rebalance_status'],
+      ),
       exchange: json['exchange'],
       productType: json['productType'] ?? json['product_type'],
       orderType: json['orderType'] ?? json['order_type'],
       // Prioritize orderStatusMessage (contains broker rejection reasons like
       // "insufficient funds") over message (often a generic fetch status).
-      message: json['orderStatusMessage'] ?? json['rejectionReason'] ?? json['status_message'] ?? json['message_aq'] ?? json['message'],
+      message:
+          json['orderStatusMessage'] ??
+          json['rejectionReason'] ??
+          json['status_message'] ??
+          json['message_aq'] ??
+          json['message'],
     );
   }
 
@@ -52,9 +98,17 @@ class OrderResult {
     return null;
   }
 
+  static int _safeInt(dynamic value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
   /// Combines orderStatus and rebalance_status to determine final status.
   /// Matches prod MPStatusModal.js isStockFailed() which checks both fields.
-  static String _parseStatusWithRebalance(dynamic orderStatus, dynamic rebalanceStatus) {
+  static String _parseStatusWithRebalance(
+    dynamic orderStatus,
+    dynamic rebalanceStatus,
+  ) {
     final parsed = _parseStatus(orderStatus);
     if (parsed != 'pending') return parsed;
     // If orderStatus is ambiguous/pending but rebalance_status signals failure,
@@ -120,11 +174,32 @@ class OrderResult {
     'rebalance_status': status == 'success'
         ? 'success'
         : (status == 'partial'
-            ? 'partial'
-            : (status == 'pending' ? 'pending' : 'failed')),
+              ? 'partial'
+              : (status == 'pending' ? 'pending' : 'failed')),
     'orderStatusMessage': message ?? '',
   };
 
   bool get isSuccess => status == 'success';
   bool get isFailed => status == 'failed';
+}
+
+/// A portfolio snapshot can omit an unobserved Publisher leg. Preserve every
+/// original leg and update only exact tagged matches from the broker-backed
+/// snapshot; never infer identity from symbol or shrink the protected basket.
+List<OrderResult> mergePublisherOrderResults(
+  List<OrderResult> current,
+  List<OrderResult> polled,
+) {
+  final byTag = <String, OrderResult>{
+    for (final row in polled)
+      if (row.publisherTag != null && row.publisherTag!.isNotEmpty)
+        row.publisherTag!: row,
+  };
+  return [
+    for (final row in current)
+      if (row.publisherTag != null && byTag.containsKey(row.publisherTag))
+        byTag[row.publisherTag]!
+      else
+        row,
+  ];
 }
