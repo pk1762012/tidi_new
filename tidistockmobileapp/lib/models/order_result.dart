@@ -203,3 +203,85 @@ List<OrderResult> mergePublisherOrderResults(
         row,
   ];
 }
+
+/// Refresh only the Publisher legs whose exact tags are present in Zerodha's
+/// current order book. A missing tag is not a failed order and an old OPEN
+/// snapshot must never roll a terminal result back to pending.
+List<OrderResult> mergePublisherBrokerStatuses(
+  List<OrderResult> current,
+  List<Map<String, dynamic>> brokerOrders,
+) {
+  final byTag = <String, Map<String, dynamic>>{};
+  for (final order in brokerOrders) {
+    final tag =
+        (order['tag'] ??
+                order['publisherTag'] ??
+                order['orderTag'] ??
+                order['order_tag'])
+            ?.toString();
+    if (tag != null && tag.isNotEmpty) byTag[tag] = order;
+  }
+
+  return [
+    for (final previous in current)
+      if (previous.isSuccess ||
+          previous.isFailed ||
+          previous.publisherTag == null ||
+          !byTag.containsKey(previous.publisherTag))
+        previous
+      else
+        _publisherBrokerResult(previous, byTag[previous.publisherTag]!),
+  ];
+}
+
+OrderResult _publisherBrokerResult(
+  OrderResult previous,
+  Map<String, dynamic> brokerOrder,
+) {
+  final rawStatus =
+      (brokerOrder['orderStatus'] ??
+              brokerOrder['order_status'] ??
+              brokerOrder['status'])
+          ?.toString();
+  if (rawStatus == null || rawStatus.isEmpty) return previous;
+
+  final filled = OrderResult._safeInt(
+    brokerOrder['filledShares'] ??
+        brokerOrder['filledQuantity'] ??
+        brokerOrder['filled_quantity'],
+  );
+  final normalizedStatus =
+      rawStatus.toUpperCase() == 'OPEN' &&
+          previous.quantity > 0 &&
+          filled >= previous.quantity
+      ? 'COMPLETE'
+      : rawStatus.toUpperCase() == 'OPEN' && filled > 0
+      ? 'PARTIAL'
+      : rawStatus;
+
+  return OrderResult.fromJson({
+    'symbol': previous.symbol,
+    'transactionType': previous.transactionType,
+    'quantity': previous.quantity,
+    'publisherTag': previous.publisherTag,
+    'orderId':
+        brokerOrder['orderId'] ??
+        brokerOrder['order_id'] ??
+        brokerOrder['brokerOrderId'] ??
+        previous.orderId,
+    'orderStatus': normalizedStatus,
+    'filledQuantity': filled,
+    'averagePrice':
+        brokerOrder['averagePrice'] ??
+        brokerOrder['average_price'] ??
+        previous.price,
+    'exchange': brokerOrder['exchange'] ?? previous.exchange,
+    'orderType': brokerOrder['orderType'] ?? previous.orderType,
+    'productType': brokerOrder['productType'] ?? previous.productType,
+    'orderStatusMessage':
+        brokerOrder['orderStatusMessage'] ??
+        brokerOrder['status_message'] ??
+        brokerOrder['message'] ??
+        previous.message,
+  });
+}

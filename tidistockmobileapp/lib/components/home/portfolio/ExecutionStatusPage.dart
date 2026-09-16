@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:aq_mobile_sdk/aq_mobile_sdk.dart' show AqSdkScope;
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
@@ -64,7 +65,8 @@ class ExecutionStatusPage extends StatefulWidget {
   State<ExecutionStatusPage> createState() => _ExecutionStatusPageState();
 }
 
-class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
+class _ExecutionStatusPageState extends State<ExecutionStatusPage>
+    with WidgetsBindingObserver {
   List<OrderResult> results = [];
   int completedCount = 0;
 
@@ -95,6 +97,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   // Delayed status poll timer
   Timer? _statusPollTimer;
+  Timer? _sdkStatusPollTimer;
+  bool _sdkStatusPollInFlight = false;
+  bool _appResumed = true;
+  static const _sdkStatusPollInterval = Duration(seconds: 15);
 
   // ── Order book polling fallback (matching prod UpdateRebalanceModal.js) ──
   // When Kite basket redirect doesn't fire, we poll the broker order book
@@ -134,10 +140,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.sdkResult != null) {
       _hydrateSdkResult(widget.sdkResult!);
       if (results.any((row) => !row.isSuccess && !row.isFailed)) {
-        _scheduleStatusPoll();
+        if (_isSdkPublisher) {
+          _scheduleSdkStatusPoll(const Duration(seconds: 3));
+        } else {
+          _scheduleStatusPoll();
+        }
       }
     }
     // Otherwise do not auto-execute; retain the legacy confirmation screen.
@@ -170,9 +181,21 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _statusPollTimer?.cancel();
+    _sdkStatusPollTimer?.cancel();
     _stopOrderPolling();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (!_appResumed) {
+      _sdkStatusPollTimer?.cancel();
+    } else if (_isSdkPublisher && _hasUnsettledSdkOrders) {
+      _scheduleSdkStatusPoll(Duration.zero);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -189,6 +212,72 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
   // ---------------------------------------------------------------------------
   // Status poll
   // ---------------------------------------------------------------------------
+
+  bool get _isSdkPublisher =>
+      widget.sdkResult != null &&
+      _effectiveBrokerName.toLowerCase() == 'zerodha' &&
+      results.any((row) => row.publisherTag?.isNotEmpty == true);
+
+  bool get _hasUnsettledSdkOrders =>
+      results.any((row) => !row.isSuccess && !row.isFailed);
+
+  List<Map<String, dynamic>> get _sdkPublisherLegs => [
+    for (final row in results)
+      if (row.publisherTag?.isNotEmpty == true)
+        {
+          'publisherTag': row.publisherTag,
+          'symbol': row.symbol,
+          'transactionType': row.transactionType.toUpperCase(),
+          'quantity': row.quantity,
+        },
+  ];
+
+  void _scheduleSdkStatusPoll(Duration delay) {
+    _sdkStatusPollTimer?.cancel();
+    if (!mounted || !_appResumed || !_hasUnsettledSdkOrders) return;
+    _sdkStatusPollTimer = Timer(delay, _pollSdkPublisherStatus);
+  }
+
+  /// AlphaB2B's Publisher path checks Zerodha by exact order tag. Keep doing
+  /// that while this page is visible; the one-shot portfolio snapshot can be
+  /// stale and must never be used to infer a fill from a matching symbol.
+  Future<void> _pollSdkPublisherStatus() async {
+    if (!mounted || !_appResumed || _sdkStatusPollInFlight) return;
+    _sdkStatusPollInFlight = true;
+    var retryDelay = _sdkStatusPollInterval;
+    try {
+      final sdk = AqSdkScope.of(context);
+      if (!sdk.ready) {
+        retryDelay = const Duration(seconds: 30);
+      } else {
+        final response = await sdk.client.getPublisherStatus(
+          brokerName: 'Zerodha',
+          legs: _sdkPublisherLegs,
+        );
+        final brokerOrders =
+            (response['orders'] as List?)
+                ?.whereType<Map>()
+                .map((row) => Map<String, dynamic>.from(row))
+                .toList() ??
+            const <Map<String, dynamic>>[];
+        if (mounted && brokerOrders.isNotEmpty) {
+          setState(() {
+            results = mergePublisherBrokerStatuses(results, brokerOrders);
+            completedCount = results.length;
+          });
+        }
+      }
+    } catch (error) {
+      // Broker or network failure is not evidence that an order failed.
+      debugPrint('[ExecutionStatus] exact-tag Publisher poll failed: $error');
+      retryDelay = const Duration(seconds: 30);
+    } finally {
+      _sdkStatusPollInFlight = false;
+      if (mounted && _appResumed && _hasUnsettledSdkOrders) {
+        _scheduleSdkStatusPoll(retryDelay);
+      }
+    }
+  }
 
   void _scheduleStatusPoll() {
     _statusPollTimer?.cancel();
@@ -1909,7 +1998,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
         icon: Icons.check,
         iconBgColor: const Color(0xFF29A400),
         iconColor: Colors.white,
-        title: "All Orders Placed Successfully",
+        title: _isSdkPublisher
+            ? "All Orders Filled"
+            : "All Orders Placed Successfully",
         subtitle: "Please review the order details below.",
       );
     }
@@ -1962,8 +2053,15 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage> {
       icon: Icons.hourglass_top_rounded,
       iconBgColor: Colors.blueGrey,
       iconColor: Colors.white,
-      title: "Orders Submitted — Awaiting Confirmation",
-      subtitle: "Check back in a moment for the updated status.",
+      title:
+          _isSdkPublisher &&
+              results.every((row) => row.orderId?.isNotEmpty == true)
+          ? "Orders Accepted — Awaiting Fill"
+          : "Orders Submitted — Awaiting Confirmation",
+      subtitle: _isSdkPublisher
+          ? "Zerodha order status refreshes automatically here. An open "
+                "limit order may not fill immediately; do not place it again."
+          : "Check back in a moment for the updated status.",
     );
   }
 
