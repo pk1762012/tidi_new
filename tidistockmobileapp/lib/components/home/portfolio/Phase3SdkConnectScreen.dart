@@ -59,6 +59,7 @@ import 'package:aq_mobile_sdk/aq_mobile_sdk.dart';
 
 import '../../../models/broker_config.dart';
 import '../../../service/AqApiService.dart';
+import '../../../service/AqSdkService.dart';
 import '../../../service/BrokerCryptoService.dart';
 import '../../../service/BrokerSessionService.dart';
 import '../../../service/CacheService.dart';
@@ -583,12 +584,86 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
     }
   }
 
+  /// Post-persistence verification — the SDK reported success, now prove
+  /// AlphaQuark actually SAVED the session before anything downstream
+  /// treats this as a connected broker. Port of Alphab2bapp
+  /// `Phase3SdkBrokerModal.onSuccess` → `refreshAndReconcile` →
+  /// `verifyPersistedBrokerConnection` (2026-09-17, commits 1d5a943 /
+  /// feafe73 / 7558458): a Kite WebView can re-authenticate from still-
+  /// valid cookies, which only proves the BROKER login completed — not
+  /// that the exchange-token write landed. Reads `GET /sdk/v1/user/status`
+  /// (session-bound, tenant resolved server-side) with one bounded retry.
+  ///
+  /// Returns true when the connect may proceed:
+  ///   - verified (record names this broker, connected)         → true
+  ///   - unreadable (network / 404 / 5xx — no evidence either way) → true,
+  ///     fail OPEN; the rebalance-entry gate re-reads canonical state
+  ///     before any order path and remains the backstop.
+  ///   - contradicted (record read, names another broker / not
+  ///     connected)                                              → false,
+  ///     fail CLOSED: the error banner is shown, the OAuth phase is
+  ///     cleared, and this screen stays open so the customer can retry.
+  ///     We never `pop(true)` on this path, so BrokerSelectionPage
+  ///     cannot hand a fabricated connection to the rebalance flow.
+  ///
+  /// The retry covers only the idempotent status read — never the
+  /// broker's single-use OAuth request token.
+  Future<bool> _verifyPersisted() async {
+    final brokerName = _brokerName;
+    if (brokerName == null) return true;
+    final client = AqSdkService.instance.client;
+    if (client == null) {
+      debugPrint(
+        '[Phase3SdkConnectScreen] SDK client unavailable — skipping '
+        'persistence verification (fail open)',
+      );
+      return true;
+    }
+    try {
+      final verified = await client.verifyPersistedBrokerConnection(
+        brokerName,
+        onUnreadable: (message) => debugPrint(
+          '[Phase3SdkConnectScreen] persistence verification unreadable '
+          '(fail open): $message',
+        ),
+      );
+      if (kDebugMode && verified != null) {
+        debugPrint(
+          '[Phase3SdkConnectScreen] ${brokerName.wireName} verified as '
+          'canonical (${verified.connectBrokerStatus})',
+        );
+      }
+      return true;
+    } on BrokerPersistenceNotVerifiedError catch (e) {
+      debugPrint(
+        '[Phase3SdkConnectScreen] ${brokerName.wireName} persistence '
+        'CONTRADICTED: observed primary='
+        '${e.observed?.primaryBrokerRaw} status='
+        '${e.observed?.connectBrokerStatus}',
+      );
+      if (!mounted) return false;
+      setState(() {
+        _lastError =
+            'Connection could not be verified. ${e.message} '
+            'Please retry now or reconnect later.';
+        _oauthExtraBody = null;
+        _showingSuccess = false;
+      });
+      return false;
+    }
+  }
+
   Future<void> _onSuccess() async {
     if (kDebugMode) {
       debugPrint(
-        '[Phase3SdkConnectScreen] ${widget.brokerConfig.name} connect OK via SDK — running post-success housekeeping',
+        '[Phase3SdkConnectScreen] ${widget.brokerConfig.name} connect OK via SDK — verifying persistence',
       );
     }
+    // The verification read must not be served from the warm user cache.
+    AqApiService.instance.invalidateUserCache();
+    if (!await _verifyPersisted()) return;
+    if (!mounted) return;
+
     // Mirror BrokerAuthPage._onConnectionSuccess so the SDK path leaves
     // the app in the same state legacy does after a connect:
     //

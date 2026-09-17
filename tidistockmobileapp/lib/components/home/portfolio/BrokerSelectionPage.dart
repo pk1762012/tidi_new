@@ -7,6 +7,7 @@ import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'BrokerAuthPage.dart';
@@ -185,33 +186,59 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     if (result == true) {
       // Broker connected successfully — clear "no broker" preference
       AqApiService.instance.setNoBrokerPreference(false);
-      // Refresh and return the connection
-      await _fetchConnectedBrokers();
+      // Refresh and return the connection. The SDK lane has already
+      // verified persistence (Phase3SdkConnectScreen._verifyPersisted), so
+      // the canonical brokers list is expected to carry the new slot; one
+      // bounded re-read absorbs a transient miss.
+      final newConnection = await _readConnectionAfterConnect(brokerConfig);
       if (!mounted) return;
-      final newConnection = connectedBrokers.where((b) =>
-          b.broker.toLowerCase() == brokerConfig.name.toLowerCase() &&
-          b.isConnected).firstOrNull;
       if (newConnection != null) {
         Navigator.pop(context, newConnection);
-      } else {
-        // Fallback: return any connected broker
-        final any = connectedBrokers.where((b) => b.isConnected).firstOrNull;
-        if (any != null) {
-          Navigator.pop(context, any);
-        } else {
-          // Auth succeeded (result == true) but server hasn't propagated yet.
-          // Return a minimal connection so the caller can proceed — matching
-          // the fact that BrokerAuthPage already called connect-broker API.
-          Navigator.pop(context, BrokerConnection(
-            id: '',
-            broker: brokerConfig.name,
-            clientCode: '',
-            status: 'connected',
-          ));
-        }
+        return;
       }
+      // Do NOT fabricate a credential-less "connected" stub here. A broker
+      // WebView login is not a saved connection (2026-09-17 — RN port
+      // 1d5a943): handing the rebalance flow a credential-less stub let it
+      // advance with the new broker in local state while the database
+      // still named the old one, then block at "Login to <broker>". Stay
+      // in the modal so the customer can retry; the rebalance-entry gate
+      // re-reads canonical state before any order path.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${brokerConfig.name} login completed, but the saved connection '
+            'could not be confirmed yet. Please tap ${brokerConfig.name} '
+            'again to retry.',
+          ),
+          backgroundColor: Colors.orange.shade800,
+        ),
+      );
     }
     // If result != true (user cancelled auth), stay in modal so they can pick another broker
+  }
+
+  /// Re-read `/api/user/brokers` after a successful connect and return the
+  /// connected slot for [brokerConfig]. Retries the idempotent read once
+  /// (never the OAuth exchange) to absorb a transient miss. Returns null
+  /// when the slot is still absent — the caller must not proceed on that.
+  Future<BrokerConnection?> _readConnectionAfterConnect(
+    BrokerConfig brokerConfig,
+  ) async {
+    for (var attempt = 0; attempt < 2; attempt += 1) {
+      CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
+      await _fetchConnectedBrokers();
+      if (!mounted) return null;
+      final match = connectedBrokers
+          .where((b) =>
+              b.broker.toLowerCase() == brokerConfig.name.toLowerCase() &&
+              b.isConnected)
+          .firstOrNull;
+      if (match != null) return match;
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+      }
+    }
+    return null;
   }
 
   /// Handle "Continue without connecting broker" — saves DummyBroker preference.

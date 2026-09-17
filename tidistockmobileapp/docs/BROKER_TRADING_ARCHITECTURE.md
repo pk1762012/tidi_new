@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-09-14
+> **Last updated**: 2026-09-17
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-17 | **Verified persistence before connect success (`3.0.16+119`) + unreadable ≠ brokerless + same-broker token-rotation retry** (port of Alphab2bapp 1d5a943 / feafe73 / 7558458 / 6035f9f, Flutter SDK `verifyPersistedBrokerConnection`). A broker WebView/credential login is no longer treated as a saved connection: the SDK lane (`Phase3SdkConnectScreen`) re-reads `GET /sdk/v1/user/status` and the legacy lane (`BrokerAuthPage` / `BrokerCredentialPage`) re-reads `api/user/getUser` before any success housekeeping; a contradicting record keeps the sheet open with a retry, an unreadable record fails OPEN. `BrokerSelectionPage` no longer fabricates a credential-less "connected" stub after auth. Rebalance broker discovery distinguishes an unreadable canonical record (retry, selection preserved) from a brokerless account (picker). The pre-trade funds probe retries once with fresh canonical credentials when the token rotated under the same broker before declaring "Session Expired". | §4 (Mobile Flow — persistence verification), §9, §15, §19, §21 |
 | 2026-09-14 | **Release A Publisher safety parity (`2.9.12+98`)** — Zerodha MP execution always uses the pinned SDK, with prepare-only intent, fresh customer authorization and atomic exact-leg dispatch grant for every SELL/BUY batch; backend reconciliation owns completion and legacy handoffs fail closed. The obsolete execution flag is not a runtime or CI prerequisite. | §10–11, §17, §19 |
 | 2026-08-12 | **Flutter SDK broker + guarded Zerodha Publisher port** — connection and reconnection can now use the common Flutter SDK; the SDK scope is bound to the canonical AQ email through the mint service; broker-specific help, OAuth redirects, credential prefill, and dedicated-IP claims were ported. A separately gated model-portfolio lane uses exact-tag Kite Publisher reconciliation and never falls into the legacy direct-retry path. | §3–5, §10–11, §17–18 |
 | 2026-07-24 | **Corrected stale "EDIS/DDPI is Web Only" claim** — `DdpiAuthPage.dart` (905 lines, pre-existing) actually implements a unified EDIS/DDPI/TPIN flow for Zerodha (OAuth WebView), Dhan/Fyers (TPIN HTML-form WebViews), Angel One (CDSL form WebView), and a manual fallback for other brokers. No code change; corrected the section heading, ToC entry, and "### Mobile" content to match reality. | §16 |
@@ -174,11 +175,57 @@ ccxt-india (Python - ccxtprod.alphaquark.in)
    POST /{broker}/gen-access-token { request_token: code }
 8. ccxt-india exchanges code for access_token with broker API
 9. Access token stored in MongoDB user document
-10. Mobile shows success, navigates back
+10. Mobile VERIFIES the save (below), THEN shows success and navigates back
 
 Redirect URL for mobile:
   Configured per broker (e.g., https://server.alphaquark.in/api/trading/angelone/callback)
 ```
+
+#### Persistence verification before success (2026-09-17)
+
+Step 5 landing (the broker callback) proves the **broker** accepted the login,
+not that AlphaQuark **saved** the session. Kite can re-authenticate from
+still-valid cookies, so an exchange that never persisted looks identical to one
+that did; a production account advanced into rebalance with Zerodha in local
+state while the database still named Groww with an expired token (Alphab2bapp
+`1d5a943`, same day). Both mobile lanes now re-read the canonical record before
+ANY post-success housekeeping (cache invalidation, `saveSessionTime`,
+`changeBrokerModelPortfolio`, the success splash, `ReviewBrokerRecordsSheet`,
+`Navigator.pop(true)`):
+
+| Lane | Reader | Where |
+|---|---|---|
+| SDK (`USE_SDK_BROKER_FLOW=true`, production) | `AqSdkClient.verifyPersistedBrokerConnection(broker)` → `GET /sdk/v1/user/status` (session-bound, tenant resolved server-side) | `Phase3SdkConnectScreen._verifyPersisted` |
+| Legacy (`USE_SDK_BROKER_FLOW=false`) | `verifyLegacyPersistedBrokerConnection` → `AqApiService.readUserDetails` (`api/user/getUser`, cache bypassed) | `lib/utils/broker_persistence_check.dart`, called from `BrokerAuthPage._onConnectionSuccess` + `BrokerCredentialPage._onConnectionSuccess` |
+
+Policy (identical in both lanes, pinned by `test/broker_connection_verification_test.dart`
+and the SDK's `test/connection_verification_test.dart`):
+
+- **Verified** — `connect_broker_status == "connected"`, canonical broker
+  (`primary_broker || user_broker`) matches (alias-aware: `angelone`, `Hdfc`,
+  `Kotak Neo`), and when `connected_brokers[]` exists the slot for this broker
+  is not `expired`/`disconnected` → proceed.
+- **Contradicted** (record READ, names another broker / not connected) →
+  **fail CLOSED**: error banner "Connection could not be verified … retry now
+  or reconnect later", OAuth phase cleared, sheet stays open, **no
+  `pop(true)`**. Unlike the RN legacy lane (whose modals dismiss before the
+  callback), tidi's legacy pages own their route, so both lanes are fully
+  blocking.
+- **Unreadable** (network / 404 / 5xx / bad body) → **fail OPEN**: proceed and
+  log. Unreadability is no evidence either way; blocking on it converts any
+  read-path defect into a fleet-wide inability to connect (what happened to
+  the first RN cut). The rebalance-entry gate re-reads canonical state before
+  any order path and remains the backstop.
+- The one retry (450 ms) covers only the idempotent read — never the
+  single-use OAuth request token.
+- `noBrokerRequired` is NOT consulted (it is a preference, not connection
+  state; the backend clears it on connect — `aq_backend_github 8273ee4`).
+
+`BrokerSelectionPage._onBrokerTap` then re-reads `/api/user/brokers` (cache
+invalidated, one bounded retry) and returns the connected slot. It **no longer
+fabricates** a credential-less `status: 'connected'` `BrokerConnection` when
+the slot is missing — it stays in the modal with "could not be confirmed yet,
+tap again to retry". That stub was exactly the "login ≠ saved" path.
 
 ### Web Flow
 
@@ -654,6 +701,30 @@ User connects broker → Token stored in MongoDB with expiry timestamp
 
 Users must re-authenticate with their broker daily (for OAuth brokers). This is a broker-imposed limitation (e.g., Zerodha tokens expire at end of trading day).
 
+### Same-broker OAuth refresh invariant (2026-09-17)
+
+Broker identity equality is not credential freshness proof. After a reconnect
+the broker name is unchanged but the token rotated; a funds probe that reuses a
+`BrokerConnection` snapshot captured **before** the login (the cached
+`_connectedBroker` in `RebalanceReviewPage`, or a sheet result built from a
+stale list) fails auth and was classified "Session Expired" seconds after a
+successful reconnect (RN `6035f9f`; on RN the trigger was a parallel
+`getUser`/funds race, on tidi it is the cached snapshot).
+
+`RebalanceReviewPage._executeRebalance` funds check now: on `status 1|2`,
+`_readCanonicalCredentials(broker)` re-reads `api/user/getUser` (cache
+bypassed); if the record still names this broker as connected **and**
+`jwtToken` differs from the probed one, the probe is repeated with the fresh
+credentials and `_connectedBroker` is replaced. Only if that also fails does
+`_showTokenExpiredDialog` open. Pinned by the "Same-broker OAuth refresh
+invariant" group in `test/broker_connection_verification_test.dart`.
+
+Server-side (deployed same day, reaches every installed build): `/api/user/*`
+responses now carry `Cache-Control: no-store` and no ETag
+(`aq_backend_github 8941604`), so no client can revalidate `getUser` into an
+empty 304 body. Dart `http` never cached, so tidi was not exposed to the RN
+OkHttp variant, but the header now protects both.
+
 ---
 
 ## 16. EDIS / DDPI / TPIN
@@ -773,6 +844,10 @@ separate connection-UI rollout control.
 | Invalid credentials | Show validation error |
 | Broker API down | Timeout + error message |
 | Token expired mid-trade | Return 401, prompt reconnection |
+| Broker login completed but the canonical record contradicts it (2026-09-17) | Fail CLOSED: "Connection could not be verified", sheet stays open, retry; never `pop(true)` (§4 persistence verification) |
+| Canonical record unreadable during connect verification | Fail OPEN: proceed + log; rebalance-entry gate backstops |
+| Canonical record unreadable at rebalance broker discovery (`_checkBrokerConnection` / `_prefetchBroker`) | Snackbar "Unable to verify broker connection. Please retry. Your broker selection was not changed." — the all-broker picker is NOT opened; `AqApiService.readUserDetails` (`UserDetailsRead.failed`) keeps "could not read" apart from "read and empty" |
+| Funds probe says token expired right after a same-broker reconnect | Re-read canonical credentials once; retry probe if the token rotated (§15) |
 
 ### Trade Execution Failures
 
@@ -856,8 +931,11 @@ separate connection-UI rollout control.
 | File | Purpose |
 |------|---------|
 | `lib/components/home/portfolio/BrokerSelectionPage.dart` | Broker selection grid |
-| `lib/components/home/portfolio/BrokerAuthPage.dart` | Broker OAuth/credential auth |
-| `lib/service/AqApiService.dart` | All AQ/ccxt API calls |
+| `lib/components/home/portfolio/BrokerAuthPage.dart` | Broker OAuth/credential auth (legacy lane; verifies persistence before success) |
+| `lib/components/home/portfolio/BrokerCredentialPage.dart` | Legacy credential-broker page (verifies persistence before success) |
+| `lib/components/home/portfolio/Phase3SdkConnectScreen.dart` | SDK lane connect screen (`_verifyPersisted` → `AqSdkClient.verifyPersistedBrokerConnection`) |
+| `lib/utils/broker_persistence_check.dart` | Legacy-lane persistence policy on the `getUser` doc (`verifyLegacyPersistedBrokerConnection`, `legacyUserNamesBroker`) |
+| `lib/service/AqApiService.dart` | All AQ/ccxt API calls; `readUserDetails` → `UserDetailsRead` (failed vs empty) |
 | `lib/service/RebalanceStatusService.dart` | Per-broker status lookup |
 | `lib/service/OrderExecutionService.dart` | Trade execution (real + DummyBroker) |
 | `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3: order review + execution |

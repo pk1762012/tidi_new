@@ -13,6 +13,25 @@ import 'BrokerCryptoService.dart';
 import 'CacheService.dart';
 import 'UserIdentityService.dart';
 
+/// Result of [AqApiService.readUserDetails].
+///
+/// [failed] is true only when the read itself could not complete (network,
+/// timeout, 5xx, bad body). A successful read with no record is
+/// `failed == false && user == null`.
+class UserDetailsRead {
+  final Map<String, dynamic>? user;
+  final bool failed;
+  final String? error;
+
+  const UserDetailsRead.ok(this.user)
+      : failed = false,
+        error = null;
+
+  const UserDetailsRead.failed(this.error)
+      : user = null,
+        failed = true;
+}
+
 class AqApiService {
   AqApiService._();
   static final AqApiService instance = AqApiService._();
@@ -382,8 +401,26 @@ class AqApiService {
   /// Get full user details from AQ backend.
   /// Matches RGX getUserDeatils(): GET api/user/getUser/{email}.
   /// Returns user object with fields like _id, ddpi_status, apiKey, secretKey, etc.
+  ///
+  /// Returns null BOTH when the account genuinely has no record AND when
+  /// the read itself failed. Money-path guards must not treat that null as
+  /// "brokerless" — use [readUserDetails], which keeps the two apart.
   Future<Map<String, dynamic>?> getUserDetails(String email) async {
-    if (_cachedUserDetails != null) return _cachedUserDetails;
+    final read = await readUserDetails(email);
+    return read.user;
+  }
+
+  /// Canonical-user read that distinguishes "could not read" from "read and
+  /// empty". Mirrors Alphab2bapp `useRefreshBrokerStatus` `refreshFailed`
+  /// (2026-09-17): a transient network error, a 5xx, or an unparseable
+  /// body is NOT evidence that the account is brokerless, and a caller
+  /// that opens the all-broker picker on it silently discards the
+  /// customer's saved selection. Serves the in-memory cache when warm;
+  /// call [invalidateUserCache] first for a fresh read.
+  Future<UserDetailsRead> readUserDetails(String email) async {
+    if (_cachedUserDetails != null) {
+      return UserDetailsRead.ok(_cachedUserDetails!);
+    }
     try {
       final encodedEmail = Uri.encodeComponent(email);
       final resp = await http.get(
@@ -394,19 +431,31 @@ class AqApiService {
         final data = jsonDecode(resp.body);
         // Backend may return { User: {...} } or the user object directly
         final user = data is Map && data.containsKey('User')
-            ? Map<String, dynamic>.from(data['User'])
+            ? (data['User'] is Map
+                ? Map<String, dynamic>.from(data['User'])
+                : null)
             : (data is Map ? Map<String, dynamic>.from(data) : null);
         if (user != null) {
           _cachedUserDetails = user;
           _cachedObjectId = user['_id'] as String?;
           debugPrint('[AqApiService] getUserDetails: id=$_cachedObjectId');
-          return user;
+          return UserDetailsRead.ok(user);
         }
+        // 200 with no user object: the record was read and is empty.
+        return const UserDetailsRead.ok(null);
       }
+      if (resp.statusCode == 404) {
+        // A positive "no such account" — read succeeded, nothing there.
+        return const UserDetailsRead.ok(null);
+      }
+      debugPrint(
+        '[AqApiService] getUserDetails: HTTP ${resp.statusCode} — unreadable',
+      );
+      return UserDetailsRead.failed('HTTP ${resp.statusCode}');
     } catch (e) {
       debugPrint('[AqApiService] getUserDetails error: $e');
+      return UserDetailsRead.failed(e.toString());
     }
-    return null;
   }
 
   /// Clear cached user details (call after broker reconnect).

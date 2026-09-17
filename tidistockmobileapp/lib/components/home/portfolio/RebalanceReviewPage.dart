@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
     show AqSdkScope, OrchestrationError, SdkRequestError;
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
@@ -214,8 +215,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       );
     } else {
       // Fallback for deep links or direct navigation
-      await _prefetchBroker();
-      if (_connectedBroker == null && mounted) {
+      final prefetchReadFailed = await _prefetchBroker();
+      if (prefetchReadFailed && mounted) {
+        // Same rule as _checkBrokerConnection: an unreadable record is not
+        // a brokerless account. Do not open the picker; the Execute tap
+        // re-reads and retries.
+        _showBrokerRefreshFailed();
+      } else if (_connectedBroker == null && mounted) {
         final hasNoBrokerPref = await AqApiService.instance
             .getNoBrokerPreference();
         if (!hasNoBrokerPref) {
@@ -458,11 +464,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// to /rebalance/calculate. Matching prod: credentials come from
   /// getUserDetails (api/user/getUser/{email}). Migration is handled
   /// separately by ReviewBrokerRecordsSheet on broker connect.
-  Future<void> _prefetchBroker() async {
+  ///
+  /// Returns true when the canonical record could NOT be read (as opposed
+  /// to read-and-brokerless), so the caller can preserve the selection
+  /// instead of opening the picker.
+  Future<bool> _prefetchBroker() async {
     try {
-      final userDetails = await AqApiService.instance.getUserDetails(
-        widget.email,
-      );
+      final read = await AqApiService.instance.readUserDetails(widget.email);
+      if (read.failed) {
+        debugPrint(
+          '[RebalanceReview] _prefetchBroker: canonical user read failed '
+          '(${read.error})',
+        );
+        return true;
+      }
+      final userDetails = read.user;
       final currentBroker = (userDetails?['user_broker'] ?? '').toString();
       final brokerStatus = (userDetails?['connect_broker_status'] ?? '')
           .toString();
@@ -470,7 +486,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       if (currentBroker.isEmpty ||
           currentBroker == 'DummyBroker' ||
           brokerStatus != 'connected') {
-        return;
+        return false;
       }
 
       _connectedBroker = BrokerConnection(
@@ -486,8 +502,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint(
         '[RebalanceReview] _prefetchBroker: ${_connectedBroker!.broker}',
       );
+      return false;
     } catch (e) {
       debugPrint('[RebalanceReview] _prefetchBroker error: $e');
+      return true;
     }
   }
 
@@ -1556,32 +1574,48 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
 
     // --- Broker pre-check ---
-    final connectedBroker = await _checkBrokerConnection();
-    if (connectedBroker == null || !mounted) return;
+    final resolvedBroker = await _checkBrokerConnection();
+    if (resolvedBroker == null || !mounted) return;
+    // Reassignable: the funds probe below may swap in fresher canonical
+    // credentials for the same broker.
+    var connectedBroker = resolvedBroker;
 
     // --- Funds check (matching alphab2b RebalanceCard.js fetchFunds) ---
     try {
-      final fundsResp = await AqApiService.instance.fetchFunds(
-        broker: connectedBroker.broker,
-        email: widget.email,
-        clientCode: connectedBroker.clientCode,
-        apiKey: connectedBroker.apiKey,
-        jwtToken: connectedBroker.jwtToken,
-        secretKey: connectedBroker.secretKey,
-        sid: connectedBroker.sid,
-        serverId: connectedBroker.serverId,
-      );
-      if (fundsResp.statusCode == 200) {
-        final fundsData = jsonDecode(fundsResp.body);
-        final fundsStatus = fundsData['status'];
-        // status 1 or 2 means token expired (matching alphab2b)
-        if (fundsStatus == 1 || fundsStatus == 2) {
-          if (mounted) {
-            _fundsCheckFailed = true;
-            await _showTokenExpiredDialog(connectedBroker.broker);
+      var fundsResp = await _fetchFundsFor(connectedBroker);
+      var fundsStatus = _fundsStatusOf(fundsResp);
+      // status 1 or 2 means token expired (matching alphab2b)
+      if (fundsStatus == 1 || fundsStatus == 2) {
+        // Same-broker OAuth refresh invariant (RN 6035f9f, 2026-09-17):
+        // broker identity equality is not credential freshness proof. The
+        // connection we probed may be a snapshot captured BEFORE a reconnect
+        // (cached `_connectedBroker`, or a stale sheet result). Re-read the
+        // canonical credentials once; if the token rotated, repeat the probe
+        // with the fresh token before telling the customer their session
+        // expired seconds after a successful reconnect.
+        final fresh = await _readCanonicalCredentials(connectedBroker.broker);
+        final tokenRotated = fresh != null &&
+            (fresh.jwtToken ?? '').isNotEmpty &&
+            fresh.jwtToken != connectedBroker.jwtToken;
+        if (tokenRotated) {
+          debugPrint(
+            '[RebalanceReview] funds probe used a stale token for '
+            '${connectedBroker.broker}; retrying with canonical credentials',
+          );
+          fundsResp = await _fetchFundsFor(fresh);
+          fundsStatus = _fundsStatusOf(fundsResp);
+          if (fundsStatus != 1 && fundsStatus != 2) {
+            _connectedBroker = fresh;
+            connectedBroker = fresh;
           }
-          return;
         }
+      }
+      if (fundsStatus == 1 || fundsStatus == 2) {
+        if (mounted) {
+          _fundsCheckFailed = true;
+          await _showTokenExpiredDialog(connectedBroker.broker);
+        }
+        return;
       }
     } catch (e) {
       debugPrint('[RebalanceReview] fetchFunds error: $e');
@@ -2012,9 +2046,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     try {
       // ── Step 1: Check user-level broker status (matching prod refreshBrokerStatus) ──
       AqApiService.instance.invalidateUserCache();
-      final userDetails = await AqApiService.instance
-          .getUserDetails(widget.email)
+      final read = await AqApiService.instance
+          .readUserDetails(widget.email)
           .timeout(const Duration(seconds: 10));
+
+      // An UNREADABLE canonical record is not evidence that the account is
+      // brokerless. Opening the all-broker picker here would silently
+      // discard the customer's saved selection on a transient read failure
+      // (RN port 1d5a943, 2026-09-17: `refreshFailed` → "Unable to verify
+      // broker connection", selection preserved). Ask them to retry
+      // instead; the selection is untouched.
+      if (read.failed) {
+        debugPrint(
+          '[RebalanceReview] _checkBrokerConnection: canonical user read '
+          'failed (${read.error}) — preserving selection, not opening picker',
+        );
+        _showBrokerRefreshFailed();
+        return null;
+      }
+      final userDetails = read.user;
 
       final currentBroker = userDetails?['user_broker'];
       final brokerStatus = userDetails?['connect_broker_status'];
@@ -2067,6 +2117,22 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     final result = await BrokerSelectionPage.show(context, email: widget.email);
     if (result != null) _connectedBroker = result;
     return result;
+  }
+
+  /// Canonical-user read failed mid-flow. Preserve the current broker
+  /// selection and ask for a retry — never reinterpret unreadability as
+  /// "no broker" (see `_checkBrokerConnection`).
+  void _showBrokerRefreshFailed() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Unable to verify broker connection. Please retry. '
+          'Your broker selection was not changed.',
+        ),
+        backgroundColor: Colors.orange.shade800,
+      ),
+    );
   }
 
   /// Show warning dialog when execution broker doesn't match connected broker.
@@ -2373,6 +2439,62 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ),
         );
       }
+    }
+  }
+
+  Future<http.Response> _fetchFundsFor(BrokerConnection connection) {
+    return AqApiService.instance.fetchFunds(
+      broker: connection.broker,
+      email: widget.email,
+      clientCode: connection.clientCode,
+      apiKey: connection.apiKey,
+      jwtToken: connection.jwtToken,
+      secretKey: connection.secretKey,
+      sid: connection.sid,
+      serverId: connection.serverId,
+    );
+  }
+
+  /// `status` from a funds response, or null when it is not a 200/JSON.
+  int? _fundsStatusOf(http.Response resp) {
+    if (resp.statusCode != 200) return null;
+    try {
+      final data = jsonDecode(resp.body);
+      final status = data is Map ? data['status'] : null;
+      return status is num ? status.toInt() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fresh read of the canonical top-level credentials for [broker] from
+  /// `api/user/getUser` (cache bypassed). Returns null when the record is
+  /// unreadable, names a different broker, or is not connected.
+  Future<BrokerConnection?> _readCanonicalCredentials(String broker) async {
+    try {
+      AqApiService.instance.invalidateUserCache();
+      final read = await AqApiService.instance.readUserDetails(widget.email);
+      final user = read.user;
+      if (read.failed || user == null) return null;
+      final canonical = (user['primary_broker'] ?? user['user_broker'] ?? '')
+          .toString();
+      if (canonical.toLowerCase() != broker.toLowerCase()) return null;
+      if ((user['connect_broker_status'] ?? '').toString() != 'connected') {
+        return null;
+      }
+      return BrokerConnection(
+        broker: canonical,
+        jwtToken: (user['jwtToken'] ?? '').toString(),
+        clientCode: (user['clientCode'] ?? '').toString(),
+        apiKey: (user['apiKey'] ?? '').toString(),
+        secretKey: (user['secretKey'] ?? '').toString(),
+        sid: (user['sid'] ?? '').toString(),
+        serverId: (user['serverId'] ?? '').toString(),
+        status: 'connected',
+      );
+    } catch (e) {
+      debugPrint('[RebalanceReview] _readCanonicalCredentials error: $e');
+      return null;
     }
   }
 

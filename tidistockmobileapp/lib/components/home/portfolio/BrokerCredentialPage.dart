@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/utils/broker_persistence_check.dart';
 import 'package:tidistockmobileapp/service/BrokerCryptoService.dart';
 import 'package:tidistockmobileapp/service/BrokerSessionService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
@@ -453,6 +454,26 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
 
   /// Called on successful broker connection.
   Future<void> _onConnectionSuccess() async {
+    // Verify AlphaQuark actually SAVED the session before announcing
+    // success (fail CLOSED only on a contradicting record; unreadable
+    // proceeds). See lib/utils/broker_persistence_check.dart — port of
+    // Alphab2bapp 2026-09-17 1d5a943 / feafe73.
+    final check = await verifyLegacyPersistedBrokerConnection(
+      email: widget.email,
+      broker: widget.brokerConfig.name,
+    );
+    if (!mounted) return;
+    if (check.contradicted) {
+      setState(() {
+        _status = 'error';
+        _errorMessage =
+            'Connection could not be verified. ${widget.brokerConfig.name} '
+            'login completed, but the saved broker connection could not be '
+            'confirmed. Please retry now or reconnect later.';
+      });
+      return;
+    }
+
     CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
     AqApiService.instance.invalidateUserCache();
     // Clear "no broker" preference since user just connected one

@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-09-14
+> **Last updated**: 2026-09-17
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-17 | **Canonical broker gate after connection.** `change_broker_model_pf` and every other post-connect step now run only AFTER the connect lane has verified the saved record (SDK: `/sdk/v1/user/status`; legacy: `getUser`) — a contradicting record keeps the connect sheet open and never reaches this flow. Rebalance broker discovery (`_prefetchBroker`, `_checkBrokerConnection`) treats an unreadable canonical record as "retry, selection preserved" instead of opening the all-broker picker (`AqApiService.readUserDetails` → `UserDetailsRead.failed`). The Step-3 funds probe retries once with fresh canonical credentials when the same broker's token rotated before showing "Session Expired". Port of Alphab2bapp 1d5a943 / feafe73 / 6035f9f. Canonical detail: `BROKER_TRADING_ARCHITECTURE.md` §4 / §15 / §19. | `RebalanceReviewPage.dart`, `BrokerSelectionPage.dart`, `Phase3SdkConnectScreen.dart`, `BrokerAuthPage.dart`, `BrokerCredentialPage.dart`, `AqApiService.dart`, `utils/broker_persistence_check.dart`, `test/broker_connection_verification_test.dart` |
 | 2026-09-14 | **Release B ownership-verification UX (`2.9.13+99`).** `get-repair` HTTP 409 `BOOK_VERIFICATION_REQUIRED` is an action gate, not an empty repair result. The list records each returned `model_name` and shows a Verify badge; detail clears repair legs and shows the server-owned explanation. Neither surface offers an execution action until the canonical server writer resolves the fingerprinted quarantine. | `ModelPortfolioListPage.dart`, `ModelPortfolioDetailPage.dart` |
 | 2026-09-14 | **Release A safety parity (`2.9.12+98`)** — Zerodha always uses the guarded SDK lane; every SELL/BUY batch needs a fresh customer tap and exact server dispatch grant. Canonical calculate legs are never replaced by client calculation or filtered by cached holdings. Cards consume the canonical deployment/Repair decision, DummyBroker cannot mask a real account, legacy Zerodha handoffs fail closed into a fresh review, and the obsolete execution flag is no longer a CI requirement. | RebalanceReviewPage, ExecutionStatusPage, RebalanceStatusService, model portfolio cards, aq_mobile_sdk, iOS workflow |
 | 2026-08-12 | **Guarded Flutter Zerodha Publisher execution** — current calculated legs and frozen identity flow into AqSdkClient.executeAdvice; the SDK records an exact-tag intent, runs sells first, confirms fills, refreshes buying power, presents the settlement-risk decision, submits buys, and finalizes server reconciliation. SDK results cannot use legacy direct Retry/Confirm buttons; remaining quantities go through Repair. Production remains flag-off pending TestFlight validation. | RebalanceReviewPage, ExecutionStatusPage, main, AqSdkService, aq_mobile_sdk |
@@ -128,7 +129,13 @@ model_portfolio.model.rebalanceHistory[].subscriberExecutions = [
 ```
 User connects new broker (e.g., Dhan)
     │
-    ├── BrokerAuthPage._onConnectionSuccess()
+    ├── Persistence verification FIRST (2026-09-17):
+    │   │  SDK lane   → AqSdkClient.verifyPersistedBrokerConnection (/sdk/v1/user/status)
+    │   │  legacy lane → verifyLegacyPersistedBrokerConnection (api/user/getUser)
+    │   │  contradicted → sheet stays open, NOTHING below runs
+    │   │  unreadable   → fail open, continue
+    │   │
+    ├── BrokerAuthPage / BrokerCredentialPage / Phase3SdkConnectScreen ._onConnectionSuccess()
     │   │  POST /rebalance/change_broker_model_pf { user_email, user_broker: "Dhan" }
     │   │  Backend creates NEW model_portfolio_user record for Dhan (empty holdings)
     │   │  Old broker records preserved (DummyBroker data untouched)
@@ -141,6 +148,17 @@ User connects new broker (e.g., Dhan)
     ▼
     Market page refreshes → PortfolioSummaryCard shows status for connected broker
 ```
+
+**Broker discovery on the review page (Step 3) — unreadable ≠ brokerless
+(2026-09-17).** `_prefetchBroker` (page load) and `_checkBrokerConnection`
+(Execute tap) read the canonical user via `AqApiService.readUserDetails`. A
+`UserDetailsRead.failed` result (network / 5xx / bad body) shows "Unable to
+verify broker connection. Please retry. Your broker selection was not
+changed." and returns without opening `BrokerSelectionPage` — a transient read
+failure must not silently discard the saved selection. Only a record that was
+READ and is brokerless / DummyBroker / not connected opens the picker. The
+funds probe that follows retries once with fresh canonical credentials when the
+same broker's `jwtToken` rotated (see `BROKER_TRADING_ARCHITECTURE.md` §15).
 
 ---
 
