@@ -258,6 +258,41 @@ class AqApiService {
     ).timeout(const Duration(seconds: 30));
   }
 
+  /// POST /rebalance/reduce-to-funded — collapse the customer's subscription
+  /// intent down to the amount actually funded in the broker, recorded as a
+  /// `subscription_amount_raw` row with `changeMode="reduce_to_funding"`.
+  ///
+  /// This is the explicit "you asked for Rs X but only Rs Y is funded" choice
+  /// offered by the calculate contract's `fundingConsent` block. It is
+  /// server-authoritative: the backend re-reads live cash, the client never
+  /// asserts its own. A success response is `{ outcome: "reduced" }`; any
+  /// other outcome must be surfaced, not swallowed, because the alternative
+  /// (keeping the higher intent) is what generates unfunded top-up orders the
+  /// broker rejects.
+  ///
+  /// Mirrors Alphab2bapp `RebalanceReviewScreen.reduceToFunded`.
+  Future<http.Response> reduceToFunded({
+    required String userEmail,
+    required String modelName,
+    required String advisor,
+    required String modelId,
+    String userBroker = 'DummyBroker',
+  }) {
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/reduce-to-funded'),
+          headers: _headers(),
+          body: jsonEncode({
+            'userEmail': userEmail,
+            'userBroker': userBroker,
+            'modelName': modelName,
+            'advisor': advisor,
+            'model_id': modelId,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+  }
+
   // ---------------------------------------------------------------------------
   // Advisor Config APIs (feature flags + app-version gate)
   // ---------------------------------------------------------------------------

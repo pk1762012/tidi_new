@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-09-17
+> **Last updated**: 2026-09-18
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-18 | **A low broker balance no longer hides the rebalance basket (`3.0.17+120`).** Step 3 discarded every leg whenever the calculate contract said `blocking`, including the funding case where the basket was already fitted to available money. It now renders the legs plus the two-choice funding decision (`reduce-to-funded` / add funds), treats a low-allowed-balance note on a successful calculation as informational, never blocks on a market-value shortfall, and always shows the amount still needed. Canonical detail: `MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §2.1. | §11, §19, §20, §21 |
 | 2026-09-17 | **Verified persistence before connect success (`3.0.16+119`) + unreadable ≠ brokerless + same-broker token-rotation retry** (port of Alphab2bapp 1d5a943 / feafe73 / 7558458 / 6035f9f, Flutter SDK `verifyPersistedBrokerConnection`). A broker WebView/credential login is no longer treated as a saved connection: the SDK lane (`Phase3SdkConnectScreen`) re-reads `GET /sdk/v1/user/status` and the legacy lane (`BrokerAuthPage` / `BrokerCredentialPage`) re-reads `api/user/getUser` before any success housekeeping; a contradicting record keeps the sheet open with a retry, an unreadable record fails OPEN. `BrokerSelectionPage` no longer fabricates a credential-less "connected" stub after auth. Rebalance broker discovery distinguishes an unreadable canonical record (retry, selection preserved) from a brokerless account (picker). The pre-trade funds probe retries once with fresh canonical credentials when the token rotated under the same broker before declaring "Session Expired". | §4 (Mobile Flow — persistence verification), §9, §15, §19, §21 |
 | 2026-09-14 | **Release A Publisher safety parity (`2.9.12+98`)** — Zerodha MP execution always uses the pinned SDK, with prepare-only intent, fresh customer authorization and atomic exact-leg dispatch grant for every SELL/BUY batch; backend reconciliation owns completion and legacy handoffs fail closed. The obsolete execution flag is not a runtime or CI prerequisite. | §10–11, §17, §19 |
 | 2026-08-12 | **Flutter SDK broker + guarded Zerodha Publisher port** — connection and reconnection can now use the common Flutter SDK; the SDK scope is bound to the canonical AQ email through the mint service; broker-specific help, OAuth redirects, credential prefill, and dedicated-IP claims were ported. A separately gated model-portfolio lane uses exact-tag Kite Publisher reconciliation and never falls into the legacy direct-retry path. | §3–5, §10–11, §17–18 |
@@ -485,6 +486,15 @@ Response:
 }
 ```
 
+The real response also carries the canonical decision contract
+(`rebalanceContract`) and a funding block (`additionalFundsRequired`,
+`fundingGapToday`, `fundingAdjusted`, `marginProjection`). **A funding
+shortfall never hides the basket**: the backend has already fitted the plan to
+available money, so the legs render and the customer is shown how much more is
+needed. The full signal→behaviour table, the `fundingConsent` two-choice panel
+and the model-admitted buying-power fallback chain are in
+`MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §2.1.
+
 ### Execution Phase
 
 **Real Broker:**
@@ -848,6 +858,10 @@ separate connection-UI rollout control.
 | Canonical record unreadable during connect verification | Fail OPEN: proceed + log; rebalance-entry gate backstops |
 | Canonical record unreadable at rebalance broker discovery (`_checkBrokerConnection` / `_prefetchBroker`) | Snackbar "Unable to verify broker connection. Please retry. Your broker selection was not changed." — the all-broker picker is NOT opened; `AqApiService.readUserDetails` (`UserDetailsRead.failed`) keeps "could not read" apart from "read and empty" |
 | Funds probe says token expired right after a same-broker reconnect | Re-read canonical credentials once; retry probe if the token rotated (§15) |
+| Broker cash is below the full plan (contract `NEEDS_TOP_UP` / `fundingConsent.required`) | **Not a dead end.** The fitted legs render; the funding panel offers "Update total investment to ₹R" (`/rebalance/reduce-to-funded`) or "Add funds instead". Execute routes to the same decision (MP doc §2.1) |
+| Calculate returns "Stocks not bought due to low allowed balance: …" with `status: 0` | Informational — the remaining legs render and stay executable. `status` is the discriminator, never the message text |
+| Same message with `status: 1` | Legs (if any) render read-only; execution stays closed. No legs → dead-end card with the amount still needed |
+| Portfolio market value below the locked subscription ("less than required minimum") | Informational only — share counts still match the model; never blocks |
 
 ### Trade Execution Failures
 
@@ -921,6 +935,7 @@ separate connection-UI rollout control.
 | `/rebalance/change_broker_model_pf` | POST | ccxt-india | Change broker for model PF |
 | `/rebalance/insert-user-doc` | POST | ccxt-india | Create/update subscription |
 | `/rebalance/update/subscriber-execution` | PUT | ccxt-india | Update execution status |
+| `/rebalance/reduce-to-funded` | POST | ccxt-india | Collapse subscription intent to the funded amount (the `fundingConsent` "Update total investment" choice — server re-reads live cash; success is `outcome: "reduced"`). See MP doc §2.1 |
 
 ---
 
@@ -935,7 +950,8 @@ separate connection-UI rollout control.
 | `lib/components/home/portfolio/BrokerCredentialPage.dart` | Legacy credential-broker page (verifies persistence before success) |
 | `lib/components/home/portfolio/Phase3SdkConnectScreen.dart` | SDK lane connect screen (`_verifyPersisted` → `AqSdkClient.verifyPersistedBrokerConnection`) |
 | `lib/utils/broker_persistence_check.dart` | Legacy-lane persistence policy on the `getUser` doc (`verifyLegacyPersistedBrokerConnection`, `legacyUserNamesBroker`) |
-| `lib/service/AqApiService.dart` | All AQ/ccxt API calls; `readUserDetails` → `UserDetailsRead` (failed vs empty) |
+| `lib/service/AqApiService.dart` | All AQ/ccxt API calls; `readUserDetails` → `UserDetailsRead` (failed vs empty); `reduceToFunded` (funding consent) |
+| `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3 review/execute; funding-consent panel + low-funds disclosure (MP doc §2.1) |
 | `lib/service/RebalanceStatusService.dart` | Per-broker status lookup |
 | `lib/service/OrderExecutionService.dart` | Trade execution (real + DummyBroker) |
 | `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3: order review + execution |

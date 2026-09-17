@@ -119,6 +119,27 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   bool _contractBlocking = false;
   bool _noActionRequired = false;
 
+  // Funding consent — the calculate contract's `fundingConsent` block, present
+  // whenever a substantive funding gap survives an authorised cash injection
+  // (classification NEEDS_TOP_UP). This is a DECISION, not a dead end: the
+  // basket has already been fitted to the funded amount, so the legs must stay
+  // visible and the customer chooses between adding funds and collapsing the
+  // intent to what is funded. Mirrors Alphab2bapp RebalanceReviewScreen.
+  bool _fundingConsentRequired = false;
+  double? _fundingDesiredAmount; // what the full plan needs
+  double? _fundingFundedAmount; // what is available today (cash + sale proceeds)
+  double? _fundingShortfall; // desired - funded
+  double? _fundingReduceTo; // what "update total investment" would write
+  bool _reducingFunding = false;
+
+  // Non-blocking funding disclosure (Alphab2bapp LowFundsRebalanceWarning
+  // parity). These describe a basket that WAS fitted to available funds — the
+  // orders shown are placeable; the numbers explain the remainder.
+  double? _additionalFundsRequired;
+  double? _fundingGapToday;
+  double? _modelBuyingPower; // model-admitted buying power, NOT account cash
+  bool _fundingAdjusted = false;
+
   // Connected broker (cached after initial check)
   BrokerConnection? _connectedBroker;
 
@@ -132,6 +153,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Server error states (matching prod UpdateRebalanceModal.js error branches)
   bool _subscriptionAmountNotSet = false;
   bool _lowAllowedBalance = false;
+  // True only when the low-allowed-balance note came with a FAILED calculation
+  // (status 1). The legs, if any, are then shown read-only.
+  bool _lowAllowedBalanceBlocking = false;
   bool _calculationFailed = false;
   double? _minInvestmentValue;
   double? _portfolioCurrentValue; // current market value from server
@@ -155,8 +179,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _alreadyExecuted ||
       _checkingRepair ||
       _subscriptionAmountNotSet ||
-      _lowAllowedBalance ||
-      (_contractBlocking && !_canModifyInvestmentForContract) ||
+      // A low-allowed-balance NOTE on a successful calculation is not a
+      // blocker — the legs on screen were fitted to the funded amount and are
+      // placeable. Only a failed calculation (status 1) closes execution.
+      _lowAllowedBalanceBlocking ||
+      // NOT disabled for the funding decision: the primary button routes to
+      // the same two choices the funding panel offers, so the customer is
+      // never left facing a greyed-out button with no way forward.
+      (_contractBlocking &&
+          !_canModifyInvestmentForContract &&
+          !_fundingConsentRequired) ||
       (!_partiallyExecuted &&
           !_hasExecutableActions &&
           !_canRetryCalculation &&
@@ -696,7 +728,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     // Override _alreadyExecuted so the error UI takes priority (matching prod:
     // RebalanceCard.js intercepts subscription amount error before showing any
     // execution state).
-    if (_subscriptionAmountNotSet || _lowAllowedBalance || _contractBlocking) {
+    if (_subscriptionAmountNotSet ||
+        _lowAllowedBalanceBlocking ||
+        _contractBlocking) {
       setState(() {
         actions = [];
         loading = false;
@@ -949,7 +983,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         final data = jsonDecode(resp.body);
 
         _applyRebalanceContract(data);
-        if (_contractBlocking) return null;
+        _applyFundingDisclosure(data);
+        // A blocking contract is a dead end EXCEPT when it is the funding
+        // decision. NEEDS_TOP_UP means the basket was already fitted to the
+        // funded amount: the legs are real and placeable once the customer
+        // chooses, so discarding them here left the screen showing
+        // "0 BUY / 0 SELL / No rebalance actions available" with no way to see
+        // what would trade or how much was missing. Mirrors Alphab2bapp
+        // RebalanceReviewScreen (`blocking && !fundingConsent.required`).
+        if (_contractBlocking && !_fundingConsentRequired) return null;
 
         // ── Legacy fallback for responses without the canonical contract ──
         final serverStatus = data['status'];
@@ -989,22 +1031,46 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             return null;
           }
 
-          // "Low Allowed Balance" — only block if subscription amount is genuinely
-          // not set. If server says "less than required minimum" it means market
-          // value dropped below subscription amount — this is NOT a user error,
-          // just let it fall through to "already aligned" (0 trades).
-          // Only match genuine "low allowed balance" where user needs to act.
+          // "Low Allowed Balance" — the backend says SOME stocks could not be
+          // bought with the allowed balance ("Stocks not bought due to low
+          // allowed balance: X, Y"). That is a PARTIAL outcome: the rest of
+          // the basket is still returned in buy/sell and is placeable. Only a
+          // response that carries no legs at all is a dead end. Discarding the
+          // legs unconditionally is what produced the "0 BUY / 0 SELL / No
+          // rebalance actions available" screen under an orange warning card
+          // (2026-09-17 tidi report).
           if (serverMessage.toLowerCase().contains('low allowed balance')) {
             _lowAllowedBalance = true;
-            _serverErrorMessage = serverMessage;
             final minVal = data['minInvestmentValue'];
             if (minVal != null && minVal is num && minVal > 0) {
               _minInvestmentValue = minVal.toDouble();
             }
+            // `status` is the discriminator, not the message. ccxt appends
+            // "Stocks not bought due to low allowed balance: X, Y" to a
+            // SUCCESSFUL calculation whenever some desired names could not be
+            // funded — the rest of the basket is returned and placeable
+            // (Alphab2bapp only blocks on status===1). Matching the message
+            // alone discarded every fitted leg and left the screen showing
+            // "0 BUY / 0 SELL / No rebalance actions available" under an
+            // orange card with no numbers (2026-09-17 tidi report).
+            _lowAllowedBalanceBlocking = serverStatus == 1;
+            if (_lowAllowedBalanceBlocking && !_responseHasTrades(data)) {
+              _serverErrorMessage = serverMessage;
+              debugPrint(
+                '[RebalanceReview] Low allowed balance, calculation failed and '
+                'no legs — blocking (min=$_minInvestmentValue)',
+              );
+              return null;
+            }
             debugPrint(
-              '[RebalanceReview] Server error: low allowed balance (min=$_minInvestmentValue)',
+              '[RebalanceReview] Low allowed balance with legs — showing the '
+              'fitted basket (executable=${!_lowAllowedBalanceBlocking}, '
+              'min=$_minInvestmentValue)',
             );
-            return null;
+            // Fall through to normal trade parsing. When the calculation
+            // itself failed (status 1) the legs are shown for transparency but
+            // `_primaryActionDisabled` keeps execution closed — display is not
+            // permission.
           }
           // "less than required minimum" = portfolio value is below subscription
           // amount. Matching prod: this is a WARNING, not a blocker. The backend
@@ -1025,26 +1091,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               '[RebalanceReview] Portfolio value below subscription — WARNING only (current=$_portfolioCurrentValue, required=$_requiredMinimumAmount)',
             );
 
-            // Check if backend still returned trades despite the warning
-            final buyList = data['buy'];
-            final sellList = data['sell'];
-            final hasTrades =
-                (buyList is List && buyList.isNotEmpty) ||
-                (sellList is List && sellList.isNotEmpty);
-            if (hasTrades) {
-              // Trades available — show warning card but proceed with trades
-              _lowAllowedBalance = true;
-              debugPrint(
-                '[RebalanceReview] Backend returned trades despite shortfall — proceeding',
-              );
-              // Don't return null — fall through to normal trade parsing below
-            } else {
-              // No trades and shortfall — show the blocking card
-              _lowAllowedBalance = true;
-              _serverErrorMessage = serverMessage;
-              debugPrint('[RebalanceReview] No trades + shortfall — blocking');
-              return null;
-            }
+            // INFORMATIONAL ONLY — never a blocker, with or without legs. The
+            // share counts still match the model; a market-value dip below the
+            // locked subscription does not invalidate the basket, and the
+            // backend keeps calculating against the available amount. With no
+            // legs the page falls through to its normal "already aligned"
+            // state with this card explaining why. Mirrors Alphab2bapp
+            // `checkPortfolioShortfall` ("Do NOT return").
+            _lowAllowedBalance = true;
+            debugPrint(
+              '[RebalanceReview] Portfolio shortfall is informational — '
+              'rendering ${_responseHasTrades(data) ? "fitted legs" : "aligned state"}',
+            );
           }
           // ── Generic status=1 catch-all (matching prod isRebalanceErrorResponse) ──
           // Any unmatched status:1 with a message is an error — do NOT fall through
@@ -1146,7 +1204,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         _applyRebalanceContract(data);
         _calculatedPlanId ??= data['plan_id']?.toString();
         _calculatedPlanVersion ??= data['plan_version'];
-        if (_contractBlocking) return null;
+        _applyFundingDisclosure(data);
+        if (_contractBlocking && !_fundingConsentRequired) return null;
 
         final result = _parseServerActions(data);
         if (result.isNotEmpty) return result;
@@ -1155,6 +1214,48 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint('[RebalanceReview] rebalanceCalculate (retry) error: $e');
     }
     return null;
+  }
+
+  static bool _responseHasTrades(Map<String, dynamic> data) {
+    bool nonEmpty(dynamic value) =>
+        (value is List && value.isNotEmpty) ||
+        (value is Map && value.isNotEmpty);
+    final contract = data['rebalanceContract'];
+    if (contract is Map) {
+      final legs = contract['plan'] is Map ? contract['plan']['legs'] : null;
+      if (legs is List && legs.isNotEmpty) return true;
+    }
+    return nonEmpty(data['buy']) || nonEmpty(data['sell']);
+  }
+
+  static double? _asDouble(dynamic value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value);
+    return null;
+  }
+
+  /// Read the non-blocking funding disclosure from a calculate response.
+  ///
+  /// `additionalFundsRequired` / `fundingGapToday` describe a basket that the
+  /// backend ALREADY fitted to available funds — they explain the remainder,
+  /// they do not block the orders on screen. The buying power quoted must be
+  /// the MODEL-ADMITTED figure (margin projection → calculation cash →
+  /// verified model cash), never whole-account broker cash, which can belong
+  /// to another portfolio and makes a correctly-fitted basket look broken
+  /// (Alphab2bapp b0c36ff, 2026-09-17).
+  void _applyFundingDisclosure(Map<String, dynamic> data) {
+    _additionalFundsRequired = _asDouble(data['additionalFundsRequired']);
+    _fundingGapToday = _asDouble(data['fundingGapToday']);
+    _fundingAdjusted = data['fundingAdjusted'] == true;
+    final margin = data['marginProjection'];
+    final marginMap = margin is Map
+        ? Map<String, dynamic>.from(margin)
+        : const <String, dynamic>{};
+    _modelBuyingPower =
+        _asDouble(marginMap['estBuyingPowerToday']) ??
+        _asDouble(marginMap['estBuyingPowerAfterSettlement']) ??
+        _asDouble(data['calculationCashAvailable']) ??
+        _asDouble(data['verifiedModelCash']);
   }
 
   void _applyRebalanceContract(Map<String, dynamic> data) {
@@ -1174,6 +1275,21 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     _contractActionLabel = action['label']?.toString();
     _contractTitle = presentation['title']?.toString();
     _contractBlocking = action['blocking'] == true;
+
+    final consent = contract['fundingConsent'];
+    _fundingConsentRequired = consent is Map && consent['required'] == true;
+    if (_fundingConsentRequired) {
+      final c = Map<String, dynamic>.from(consent as Map);
+      _fundingDesiredAmount = _asDouble(c['desiredAmount']);
+      _fundingFundedAmount = _asDouble(c['fundedAmount']);
+      _fundingShortfall = _asDouble(c['shortfall']);
+      _fundingReduceTo = _asDouble(c['reduceTo']) ?? _fundingFundedAmount;
+    } else {
+      _fundingDesiredAmount = null;
+      _fundingFundedAmount = null;
+      _fundingShortfall = null;
+      _fundingReduceTo = null;
+    }
     _noActionRequired = _contractActionCode == 'NONE';
     _calculatedPlanId = plan['id']?.toString();
     _calculatedPlanVersion = plan['version'];
@@ -1208,8 +1324,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _contractActionLabel = null;
       _contractTitle = null;
       _contractBlocking = false;
+      _fundingConsentRequired = false;
       _subscriptionAmountNotSet = false;
       _lowAllowedBalance = false;
+      _lowAllowedBalanceBlocking = false;
       _alreadyExecuted = false;
     });
     await _initRebalance();
@@ -1554,6 +1672,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       return;
     }
     if (!termsAccepted || _alreadyExecuted) return;
+    if (_fundingConsentRequired) {
+      // The customer has to make the funding decision before anything is
+      // placed. Mirrors Alphab2bapp `handleExecute` → `showFundingDecision`.
+      await _showFundingDecision();
+      return;
+    }
     if (_contractActionCode != null && _contractActionCode != 'EXECUTE') {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2442,6 +2566,165 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
   }
 
+  String _inr(double? value) {
+    if (value == null) return '\u2014';
+    return '\u20B9${NumberFormat('#,##,###').format(value.round())}';
+  }
+
+  /// Collapse the subscription intent to the funded amount, then recalculate.
+  /// Server-authoritative: the backend re-reads live cash and decides the
+  /// amount; the client never asserts its own. Anything other than
+  /// `outcome: "reduced"` is surfaced, never swallowed — silently keeping the
+  /// higher intent is what generates unfunded top-up orders the broker
+  /// rejects.
+  Future<void> _reduceToFunded() async {
+    if (_reducingFunding) return;
+    setState(() => _reducingFunding = true);
+    try {
+      final resp = await AqApiService.instance.reduceToFunded(
+        userEmail: widget.email,
+        userBroker: _connectedBroker?.broker ?? 'DummyBroker',
+        modelName: widget.portfolio.modelName,
+        advisor: widget.portfolio.advisor,
+        modelId: _activeModelId,
+      );
+      final body = resp.body.isNotEmpty ? jsonDecode(resp.body) : null;
+      final outcome = body is Map ? body['outcome']?.toString() : null;
+      if (outcome != 'reduced') {
+        throw Exception(
+          (body is Map ? body['message']?.toString() : null) ??
+              'Investment amount was not updated.',
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        loading = true;
+        actions = [];
+        _serverErrorMessage = null;
+        _contractActionCode = null;
+        _contractActionLabel = null;
+        _contractTitle = null;
+        _contractBlocking = false;
+        _fundingConsentRequired = false;
+        _lowAllowedBalance = false;
+        _lowAllowedBalanceBlocking = false;
+        _alreadyExecuted = false;
+      });
+      await _initRebalance();
+    } catch (e) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Could not update your total investment'),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _reducingFunding = false);
+    }
+  }
+
+  /// "Add funds instead" — the investment amount stays as the customer set it;
+  /// they top up the broker and retry. No write happens here.
+  Future<void> _showAddFundsInstructions() async {
+    final broker = _connectedBroker?.broker ?? 'your broker';
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: Text('Add balance to $broker'),
+        content: Text(
+          'Add at least ${_inr(_fundingShortfall)} to your $broker account. '
+          'Once the balance is available, return here and retry the '
+          'rebalance.\n\nYour investment amount will remain unchanged.',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: Colors.grey.shade700,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(
+              'Not now',
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text("I've added funds — Retry"),
+          ),
+        ],
+      ),
+    );
+    if (retry == true && mounted) {
+      setState(() {
+        loading = true;
+        actions = [];
+      });
+      await _initRebalance();
+    }
+  }
+
+  /// The funding decision, offered when Execute is tapped while the contract
+  /// still requires consent.
+  Future<void> _showFundingDecision() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: Text(_contractTitle ?? 'Investment amount needs review'),
+        content: Text(
+          'Your full plan needs ${_inr(_fundingDesiredAmount)} but only '
+          '${_inr(_fundingFundedAmount)} is available today (cash + sale '
+          'proceeds). Add ${_inr(_fundingShortfall)} to include everything, '
+          'or explicitly update your total investment to '
+          '${_inr(_fundingReduceTo ?? _fundingFundedAmount)}.',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: Colors.grey.shade700,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              'Not now',
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'add_funds'),
+            child: const Text('Add funds instead'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, 'reduce'),
+            child: const Text('Update total investment'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'reduce') {
+      await _reduceToFunded();
+    } else if (choice == 'add_funds') {
+      await _showAddFundsInstructions();
+    }
+  }
+
   Future<http.Response> _fetchFundsFor(BrokerConnection connection) {
     return AqApiService.instance.fetchFunds(
       broker: connection.broker,
@@ -2719,6 +3002,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // below minimum required to allocate to all stocks.
                       if (_lowAllowedBalance) _lowAllowedBalanceCard(),
 
+                      // Funding decision + non-blocking funding disclosure.
+                      // Both render ABOVE the legs and never replace them.
+                      if (_fundingConsentRequired) _fundingConsentCard(),
+                      ?_lowFundsNoteCard(),
+
                       // Canonical backend decisions are authoritative, but
                       // their explanatory presentation must remain visible.
                       // Previously Tidi kept the message in state and rendered
@@ -2726,6 +3014,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       if ((_contractBlocking || _calculationFailed) &&
                           !_subscriptionAmountNotSet &&
                           !_lowAllowedBalance &&
+                          !_fundingConsentRequired &&
                           _serverErrorMessage != null)
                         _canonicalBlockingCard(),
 
@@ -2770,6 +3059,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // Terms
                       if (!_contractBlocking &&
                           !_calculationFailed &&
+                          !_fundingConsentRequired &&
                           _hasExecutableActions)
                         AnimatedContainer(
                           key: _checkboxKey,
@@ -2858,6 +3148,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                             ? _resumePartialExecution
                             : _canRetryCalculation
                             ? _retryCalculation
+                            : _fundingConsentRequired
+                            ? _showFundingDecision
                             : _canModifyInvestmentForContract
                             ? _openContractInvestmentUpdate
                             : () {
@@ -2872,7 +3164,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               ? Colors.grey.shade400
                               : _canRetryCalculation
                               ? Colors.orange.shade700
-                              : _canModifyInvestmentForContract
+                              : (_canModifyInvestmentForContract ||
+                                    _fundingConsentRequired)
                               ? Colors.orange.shade700
                               : termsAccepted
                               ? const Color(0xFF2E7D32)
@@ -2912,6 +3205,151 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                 ),
               ],
             ),
+    );
+  }
+
+  /// The funding decision panel — shown WITH the fitted legs, never instead
+  /// of them. Mirrors Alphab2bapp's `fundingConsentContainer`.
+  Widget _fundingConsentCard() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Your full plan needs ${_inr(_fundingDesiredAmount)}, but '
+            '${_inr(_fundingFundedAmount)} is available today.',
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF0F172A),
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Add ${_inr(_fundingShortfall)} to include everything, or '
+            'explicitly update your total investment. Going back makes no '
+            'change. The orders below are what fits today.',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: Color(0xFF475569),
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton(
+              onPressed: _reducingFunding ? null : _reduceToFunded,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0F172A),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                elevation: 0,
+              ),
+              child: Text(
+                _reducingFunding
+                    ? 'Updating and recalculating…'
+                    : 'Update total investment to '
+                          '${_inr(_fundingReduceTo ?? _fundingFundedAmount)}',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 42,
+            child: OutlinedButton(
+              onPressed: _reducingFunding ? null : _showAddFundsInstructions,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0F172A),
+                side: const BorderSide(color: Color(0xFFCBD5E1)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: const Text(
+                'Add funds instead',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Non-blocking funding disclosure for a basket that WAS fitted to available
+  /// funds. Mirrors Alphab2bapp `LowFundsRebalanceWarning`: it explains the
+  /// remainder, it never implies the orders on screen are unavailable. Hidden
+  /// when the funding-consent panel is up (that panel owns the decision) and
+  /// whenever no real shortfall is known.
+  Widget? _lowFundsNoteCard() {
+    if (_fundingConsentRequired) return null;
+    final addFunds = _additionalFundsRequired ?? 0;
+    final todayGap = _fundingGapToday ?? 0;
+    if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;
+    if (!_hasExecutableActions) return null;
+
+    final String body;
+    if (addFunds > 1) {
+      body =
+          'You can continue with the orders shown. They have already been '
+          'limited to verified buying power'
+          '${_modelBuyingPower != null ? ' of ${_inr(_modelBuyingPower)}' : ''}'
+          '. The remaining quantity needs about ${_inr(addFunds)} more buying '
+          'power; it does not block these orders.';
+    } else if (todayGap > 1) {
+      body =
+          '${_inr(todayGap)} of this plan is waiting on sale proceeds to '
+          'settle. Today\u2019s quantities fit available funds; review the '
+          'remainder once settlement completes.';
+    } else {
+      body =
+          'Basket adjusted to available funds. The quantities shown fit '
+          'broker-verified buying power; review the remaining quantity when '
+          'funds are available.';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('⚠️', style: TextStyle(fontSize: 13)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              body,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: Color(0xFF92400E),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -3110,11 +3548,44 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// "Low Allowed Balance" error card.
   /// Matching prod UpdateRebalanceModal.js simplified UI from commit e5e972b.
   Widget _lowAllowedBalanceCard() {
-    final fmt = NumberFormat('#,##,###');
     final shortfall =
         (_requiredMinimumAmount != null && _portfolioCurrentValue != null)
         ? _requiredMinimumAmount! - _portfolioCurrentValue!
-        : null;
+        : (_additionalFundsRequired != null && _additionalFundsRequired! > 1
+              ? _additionalFundsRequired
+              : null);
+    // The card used to render an EMPTY white box whenever the message was the
+    // "low allowed balance" variant, which carries no totalValue / required
+    // amount — the customer saw a warning with no numbers and no trades
+    // (2026-09-17 tidi report). Fall back to whatever the response does carry.
+    final rows = <Widget>[
+      if (_portfolioCurrentValue != null)
+        _infoRow(
+          'Current Portfolio Value',
+          _inr(_portfolioCurrentValue),
+          Colors.grey.shade700,
+        ),
+      if (_requiredMinimumAmount != null)
+        _infoRow(
+          'Subscription Amount',
+          _inr(_requiredMinimumAmount),
+          Colors.grey.shade700,
+        ),
+      if (_portfolioCurrentValue == null && _modelBuyingPower != null)
+        _infoRow(
+          'Buying Power Available',
+          _inr(_modelBuyingPower),
+          Colors.grey.shade700,
+        ),
+      if (_requiredMinimumAmount == null && _minInvestmentValue != null)
+        _infoRow(
+          'Minimum Investment',
+          _inr(_minInvestmentValue),
+          Colors.grey.shade700,
+        ),
+      if (shortfall != null && shortfall > 0)
+        _infoRow('Amount Still Needed', _inr(shortfall), Colors.orange.shade800),
+    ];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(18),
@@ -3148,48 +3619,44 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            "Your portfolio's current market value has dropped below your subscription amount. "
-            "Top up your investment to cover the shortfall, or the system can't calculate new stock quantities.",
+            _hasExecutableActions
+                // Legs ARE on screen. Say so first — this is a partial
+                // outcome, not a dead end.
+                ? "Some stocks couldn't be bought with the balance available, "
+                      "so the orders below were fitted to what you have. Top "
+                      "up to include the rest."
+                : _lowAllowedBalanceBlocking
+                ? "Your available balance is below the minimum needed to "
+                      "allocate this portfolio. Top up your investment, then "
+                      "calculate again."
+                : "Your portfolio's current market value is below your "
+                      "subscription amount. Your share counts still match the "
+                      "model — this is informational, and no top-up is "
+                      "required to stay invested.",
             style: TextStyle(
               fontSize: 13,
               color: Colors.orange.shade800,
               height: 1.5,
             ),
           ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
-              children: [
-                if (_portfolioCurrentValue != null)
-                  _infoRow(
-                    "Current Portfolio Value",
-                    "\u20B9${fmt.format(_portfolioCurrentValue!.round())}",
-                    Colors.grey.shade700,
-                  ),
-                if (_requiredMinimumAmount != null) ...[
-                  const SizedBox(height: 6),
-                  _infoRow(
-                    "Subscription Amount",
-                    "\u20B9${fmt.format(_requiredMinimumAmount!.round())}",
-                    Colors.grey.shade700,
-                  ),
+          if (rows.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < rows.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 6),
+                    rows[i],
+                  ],
                 ],
-                if (shortfall != null && shortfall > 0) ...[
-                  const Divider(height: 16),
-                  _infoRow(
-                    "Shortfall",
-                    "\u20B9${fmt.format(shortfall.round())}",
-                    Colors.orange.shade800,
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
@@ -3211,6 +3678,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   setState(() {
                     loading = true;
                     _lowAllowedBalance = false;
+                    _lowAllowedBalanceBlocking = false;
                     _serverErrorMessage = null;
                   });
                   _initRebalance();

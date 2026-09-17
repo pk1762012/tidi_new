@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-09-17
+> **Last updated**: 2026-09-18
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-18 | **A funding shortfall explains the basket; it no longer erases it (`3.0.17+120`).** Step 3 used to discard the whole calculation whenever the contract said `blocking` — including `NEEDS_TOP_UP`, where the basket has already been fitted to the funded amount — so a low Zerodha balance rendered an orange card with no numbers, `0 BUY / 0 SELL` and "No rebalance actions available". Now: the funding case keeps its legs and gains the two-choice `fundingConsent` panel (**Update total investment to ₹R** → `POST /rebalance/reduce-to-funded`, or **Add funds instead** → retry), Execute routes to that decision, a low-allowed-balance NOTE on a *successful* calculation is informational rather than a block (`status` is the discriminator, not the message), a market-value shortfall never blocks at all, the warning card always carries numbers, and a non-blocking disclosure quotes model-admitted buying power. Alphab2bapp parity (`RebalanceReviewScreen`, `LowFundsRebalanceWarning`, `b0c36ff`). | `RebalanceReviewPage.dart`, `AqApiService.dart` (`reduceToFunded`), `test/rebalance_funding_visibility_test.dart` |
 | 2026-09-17 | **Canonical broker gate after connection.** `change_broker_model_pf` and every other post-connect step now run only AFTER the connect lane has verified the saved record (SDK: `/sdk/v1/user/status`; legacy: `getUser`) — a contradicting record keeps the connect sheet open and never reaches this flow. Rebalance broker discovery (`_prefetchBroker`, `_checkBrokerConnection`) treats an unreadable canonical record as "retry, selection preserved" instead of opening the all-broker picker (`AqApiService.readUserDetails` → `UserDetailsRead.failed`). The Step-3 funds probe retries once with fresh canonical credentials when the same broker's token rotated before showing "Session Expired". Port of Alphab2bapp 1d5a943 / feafe73 / 6035f9f. Canonical detail: `BROKER_TRADING_ARCHITECTURE.md` §4 / §15 / §19. | `RebalanceReviewPage.dart`, `BrokerSelectionPage.dart`, `Phase3SdkConnectScreen.dart`, `BrokerAuthPage.dart`, `BrokerCredentialPage.dart`, `AqApiService.dart`, `utils/broker_persistence_check.dart`, `test/broker_connection_verification_test.dart` |
 | 2026-09-14 | **Release B ownership-verification UX (`2.9.13+99`).** `get-repair` HTTP 409 `BOOK_VERIFICATION_REQUIRED` is an action gate, not an empty repair result. The list records each returned `model_name` and shows a Verify badge; detail clears repair legs and shows the server-owned explanation. Neither surface offers an execution action until the canonical server writer resolves the fingerprinted quarantine. | `ModelPortfolioListPage.dart`, `ModelPortfolioDetailPage.dart` |
 | 2026-09-14 | **Release A safety parity (`2.9.12+98`)** — Zerodha always uses the guarded SDK lane; every SELL/BUY batch needs a fresh customer tap and exact server dispatch grant. Canonical calculate legs are never replaced by client calculation or filtered by cached holdings. Cards consume the canonical deployment/Repair decision, DummyBroker cannot mask a real account, legacy Zerodha handoffs fail closed into a fresh review, and the obsolete execution flag is no longer a CI requirement. | RebalanceReviewPage, ExecutionStatusPage, RebalanceStatusService, model portfolio cards, aq_mobile_sdk, iOS workflow |
@@ -77,11 +78,60 @@ Step 2: Current Holdings (CurrentHoldingsPreviewPage)
 Step 3: Final Rebalance (RebalanceReviewPage)
     │  Fetches FRESH execution status from API (not stale in-memory)
     │  API: POST /rebalance/calculate
-    │  Shows buy/sell orders with prices
+    │  Shows buy/sell orders with prices — INCLUDING when funding is short
+    │    (see §2.1: a fitted basket is always rendered; only a failed
+    │     calculation or a non-funding blocking contract hides the legs)
     │  DummyBroker → editable quantities, manual confirmation
     │  Non-Zerodha → existing process-trade flow
     │  Zerodha → guarded Publisher using this frozen calculation
 ```
+
+### 2.1 Funding shortfalls (2026-09-18)
+
+**Rule: a funding shortfall explains the basket, it does not erase it.** The
+backend fits the plan to the money that is actually available, so the legs it
+returns are real and placeable. Hiding them leaves the customer with a warning,
+no numbers, and nothing to act on — which is what Step 3 did until this change.
+
+Four distinct signals, four different behaviours:
+
+| Signal (from `POST /rebalance/calculate`) | Behaviour |
+|---|---|
+| `rebalanceContract.customerAction.blocking` **and** `fundingConsent.required` (classification `NEEDS_TOP_UP`) | **Legs render.** The `fundingConsent` panel appears above them with the exact numbers and the two real choices. Execute routes to the same decision. |
+| `rebalanceContract.customerAction.blocking` **without** `fundingConsent` (verification / attribution / broker / amount-missing) | Dead end, as before — legs are withheld and `_canonicalBlockingCard` explains why. |
+| `message` contains *"low allowed balance"* with `status: 0` | Informational. Some names could not be funded; the rest of the basket renders and stays executable. `status` is the discriminator — matching on the message alone is what discarded fitted baskets. |
+| `message` contains *"low allowed balance"* with `status: 1`, or *"less than required minimum"* (any status) | `status: 1` + no legs is a dead end; `status: 1` **with** legs shows them read-only (`_lowAllowedBalanceBlocking` keeps execution closed — display is not permission). A market-value shortfall is **never** a blocker: share counts still match the model. |
+
+**The funding decision** (`fundingConsent` block, mirrors Alphab2bapp
+`RebalanceReviewScreen`):
+
+```
+Your full plan needs ₹<desiredAmount>, but ₹<fundedAmount> is available today.
+Add ₹<shortfall> to include everything, or explicitly update your total
+investment. Going back makes no change. The orders below are what fits today.
+
+  [ Update total investment to ₹<reduceTo> ]   → POST /rebalance/reduce-to-funded
+                                                 → outcome must be "reduced"
+                                                 → recalculate
+  [ Add funds instead ]                        → "add ₹<shortfall> to <broker>,
+                                                    your investment amount is
+                                                    unchanged" → retry
+```
+
+`reduce-to-funded` is server-authoritative: the backend re-reads live cash and
+decides the amount; the client never asserts its own, and any outcome other
+than `reduced` is surfaced rather than swallowed. Silently keeping the higher
+intent is what generates unfunded top-up orders the broker rejects.
+
+**The non-blocking disclosure** (`_lowFundsNoteCard`, Alphab2bapp
+`LowFundsRebalanceWarning` parity) appears when `additionalFundsRequired` /
+`fundingGapToday` / `fundingAdjusted` indicate a fitted basket, and leads with
+*"You can continue with the orders shown."* The buying power it quotes is the
+**model-admitted** figure — `marginProjection.estBuyingPowerToday` →
+`estBuyingPowerAfterSettlement` → `calculationCashAvailable` →
+`verifiedModelCash` — never `liveAvailableCash`, which is whole-account broker
+cash that may belong to another portfolio and makes a correctly-fitted basket
+look broken (Alphab2bapp `b0c36ff`).
 
 ---
 
@@ -383,11 +433,11 @@ Rollout controls:
 | File | Purpose |
 |------|---------|
 | `lib/service/RebalanceStatusService.dart` | Per-broker execution status lookup, card state mapping |
-| `lib/service/AqApiService.dart` | All API calls (rebalanceCalculate, updateSubscriberExecution, etc.) |
+| `lib/service/AqApiService.dart` | All API calls (rebalanceCalculate, `reduceToFunded` (§2.1), updateSubscriberExecution, etc.) |
 | `lib/components/home/portfolio/ModelPortfolioDetailPage.dart` | Portfolio detail + rebalance entry point + paywall enforcement |
 | `lib/components/home/portfolio/ManageBrokersPage.dart` | Broker management, disconnect with aq/ cache invalidation |
 | `lib/components/home/portfolio/CurrentHoldingsPreviewPage.dart` | Step 2: current holdings with broker cross-reference |
-| `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3: buy/sell review and execution |
+| `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3: buy/sell review and execution; funding-consent panel + low-funds disclosure (§2.1) |
 | `lib/components/home/portfolio/InvestmentModal.dart` | New subscription + modify investment |
 | `lib/components/home/portfolio/BrokerSelectionPage.dart` | Broker connection palette |
 | `lib/components/home/portfolio/BrokerAuthPage.dart` | Broker OAuth/credential auth |
