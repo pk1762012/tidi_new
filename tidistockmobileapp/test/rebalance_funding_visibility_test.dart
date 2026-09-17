@@ -70,6 +70,13 @@ void main() {
       expect(page, contains('AqApiService.instance.reduceToFunded('));
     });
 
+    test('the write is anchored to the reviewed plan', () {
+      // Without plan_id the server re-reads live cash at tap time, so the
+      // amount written can differ from the amount the button quoted.
+      expect(api, contains("'plan_id': planId"));
+      expect(page, contains('planId: _calculatedPlanId,'));
+    });
+
     test('add-funds keeps the investment amount unchanged', () {
       final idx = page.indexOf('Future<void> _showAddFundsInstructions()');
       expect(idx, greaterThan(-1));

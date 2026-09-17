@@ -2587,6 +2587,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         modelName: widget.portfolio.modelName,
         advisor: widget.portfolio.advisor,
         modelId: _activeModelId,
+        // Anchor the write to the plan the customer actually reviewed, so the
+        // amount written matches the amount the button quoted even if the
+        // broker balance moves in between (see AqApiService.reduceToFunded).
+        planId: _calculatedPlanId,
       );
       final body = resp.body.isNotEmpty ? jsonDecode(resp.body) : null;
       final outcome = body is Map ? body['outcome']?.toString() : null;

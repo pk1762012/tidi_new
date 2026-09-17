@@ -270,13 +270,27 @@ class AqApiService {
   /// (keeping the higher intent) is what generates unfunded top-up orders the
   /// broker rejects.
   ///
-  /// Mirrors Alphab2bapp `RebalanceReviewScreen.reduceToFunded`.
+  /// [planId] is the frozen plan the customer is looking at. When it is
+  /// supplied AND the plan still verifies server-side (same email / broker /
+  /// model / model_id, state `pending_acceptance`, and a cash figure the
+  /// backend itself marked `continuity_estimate`), the server honours that
+  /// plan's frozen `reducedAuthorizedAmount` instead of re-reading live cash.
+  /// Without it the server re-reads the balance at tap time, so a settlement
+  /// or a deposit landing between calculate and the tap silently changes the
+  /// amount actually written — the button quotes one number and the account
+  /// gets another. Every other case falls back to the live read exactly as
+  /// before, so passing it is safe and strictly more faithful to what the
+  /// customer consented to.
+  ///
+  /// Mirrors Alphab2bapp `RebalanceReviewScreen.reduceToFunded` (which does
+  /// NOT yet send `plan_id` — tracked as a parity follow-up there).
   Future<http.Response> reduceToFunded({
     required String userEmail,
     required String modelName,
     required String advisor,
     required String modelId,
     String userBroker = 'DummyBroker',
+    String? planId,
   }) {
     return http
         .post(
@@ -288,6 +302,7 @@ class AqApiService {
             'modelName': modelName,
             'advisor': advisor,
             'model_id': modelId,
+            if (planId != null && planId.isNotEmpty) 'plan_id': planId,
           }),
         )
         .timeout(const Duration(seconds: 20));

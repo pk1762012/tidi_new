@@ -123,6 +123,32 @@ decides the amount; the client never asserts its own, and any outcome other
 than `reduced` is surfaced rather than swallowed. Silently keeping the higher
 intent is what generates unfunded top-up orders the broker rejects.
 
+**What it writes.** A new row is pushed onto `model_portfolio_user`
+`subscription_amount_raw` — the same array the modify-investment flow writes —
+with `changeMode: "reduce_to_funding"`, `reason: "funding_shortfall_consented"`
+and the resolved amount, followed by `persist_intent_transition` and
+`supersede_unconsumed_plans_for_intent` (any frozen plan minted against the old
+intent is retired). The amount is **re-derived server-side**, in this order:
+frozen plan continuity → open/partially-funded authorization
+(`targetAmount − unfunded`) → the previous intent row (`raw[-2].amount`, i.e.
+undo the current top-up, never raw live cash — a later "Full Amount" reset
+against cash-as-intent would sell the portfolio down to it) → live cash for a
+first rebalance.
+
+**Send `plan_id`.** The client passes `_calculatedPlanId`. When the plan still
+verifies server-side (same email / broker / model / `model_id`, state
+`pending_acceptance`, and a cash figure the backend marked
+`continuity_estimate`) the server honours that plan's frozen
+`reducedAuthorizedAmount` instead of re-reading the balance. Without it a
+settlement or deposit landing between calculate and the tap changes the written
+amount: the button quotes one number, the account gets another. Anything that
+does not verify falls back to the live read unchanged.
+
+**Outcomes:** `reduced` (200) is the only success. `not_needed` (200, funding
+already covers the intent), `abstain` (200, broker balance unreadable),
+`not_found` (404), `write_failed` (503), `sync_pending` (503) are all surfaced
+to the customer.
+
 **The non-blocking disclosure** (`_lowFundsNoteCard`, Alphab2bapp
 `LowFundsRebalanceWarning` parity) appears when `additionalFundsRequired` /
 `fundingGapToday` / `fundingAdjusted` indicate a fitted basket, and leads with
