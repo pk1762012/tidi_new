@@ -165,6 +165,26 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   bool get _canModifyInvestmentForContract =>
       _contractBlocking && _contractActionCode == 'MODIFY_INVESTMENT';
 
+  /// The amount "Update total investment" would write.
+  double? get _fundingReduceTarget => _fundingReduceTo ?? _fundingFundedAmount;
+
+  /// True when reducing the investment to today's funded amount would land
+  /// BELOW this model's own minimum investment.
+  ///
+  /// That write is not a small adjustment — it permanently redefines the
+  /// customer's plan into something that cannot track the model. On
+  /// 2026-09-18 (tidi, prikc1333 / Bluechip Fund / Dhan) the offer was to
+  /// rewrite a Rs 2,80,000 intent down to Rs 630 against a Rs 81,878 model
+  /// minimum, buying 3 of 26 names — and it was the emphasised primary
+  /// button. When this is true we withhold the reduce option entirely and
+  /// leave "add funds" / "not now", which are the only outcomes that keep
+  /// the customer's portfolio able to follow the model.
+  bool get _reduceWouldBreachModelMinimum {
+    final target = _fundingReduceTarget;
+    final minimum = _minInvestmentValue;
+    return target != null && minimum != null && target < minimum;
+  }
+
   bool get _canRetryCalculation => _calculationFailed && !_contractBlocking;
 
   bool get _hasExecutableActions =>
@@ -1269,10 +1289,25 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     final marginMap = margin is Map
         ? Map<String, dynamic>.from(margin)
         : const <String, dynamic>{};
+    // `verifiedModelCash` is LAST on purpose and is a poor proxy for
+    // buying power: it means "cash already verified as belonging to this
+    // model", which is 0 on every first deployment. Falling through to it
+    // rendered "Buying Power Available Rs 0" on a calculation that had in
+    // fact admitted Rs 630.49 to the model, and contradicted the funding
+    // modal one tap later, which quoted the correct figure (2026-09-18 tidi
+    // report, prikc1333 / Bluechip Fund / Dhan). `cashAllocatedToModel` and
+    // `activeBudget` are the model-ADMITTED figures for this calculation,
+    // so they belong ahead of it. Still never the whole-account broker
+    // cash totals — that money can belong to another portfolio, and
+    // quoting it makes a correctly-fitted basket look broken
+    // (Alphab2bapp b0c36ff). The guard test greps for those field names,
+    // so they must not appear in this file at all, comments included.
     _modelBuyingPower =
         _asDouble(marginMap['estBuyingPowerToday']) ??
         _asDouble(marginMap['estBuyingPowerAfterSettlement']) ??
         _asDouble(data['calculationCashAvailable']) ??
+        _asDouble(data['cashAllocatedToModel']) ??
+        _asDouble(data['activeBudget']) ??
         _asDouble(data['verifiedModelCash']);
   }
 
@@ -2665,7 +2700,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         ),
         title: Text('Add balance to $broker'),
         content: Text(
-          'Add at least ${_inr(_fundingShortfall)} to your $broker account. '
+          'Add at least '
+          '${_inr(_reduceWouldBreachModelMinimum ? (_minInvestmentValue ?? 0) - (_fundingFundedAmount ?? 0) : _fundingShortfall)} '
+          'to your $broker account. '
           'Once the balance is available, return here and retry the '
           'rebalance.\n\nYour investment amount will remain unchanged.',
           style: TextStyle(
@@ -2707,13 +2744,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
-        title: Text(_contractTitle ?? 'Investment amount needs review'),
+        title: Text(
+          _reduceWouldBreachModelMinimum
+              ? 'Below the minimum investment'
+              : (_contractTitle ?? 'Investment amount needs review'),
+        ),
         content: Text(
-          'Your full plan needs ${_inr(_fundingDesiredAmount)} but only '
-          '${_inr(_fundingFundedAmount)} is available today (cash + sale '
-          'proceeds). Add ${_inr(_fundingShortfall)} to include everything, '
-          'or explicitly update your total investment to '
-          '${_inr(_fundingReduceTo ?? _fundingFundedAmount)}.',
+          _reduceWouldBreachModelMinimum
+              ? 'This portfolio needs at least '
+                    '${_inr(_minInvestmentValue)} to be allocated across its '
+                    'stocks, and ${_inr(_fundingFundedAmount)} is available '
+                    'today (cash + sale proceeds). Add '
+                    '${_inr((_minInvestmentValue ?? 0) - (_fundingFundedAmount ?? 0))} '
+                    'to your broker, then calculate again.'
+              : 'Your full plan needs ${_inr(_fundingDesiredAmount)} but only '
+                    '${_inr(_fundingFundedAmount)} is available today (cash + '
+                    'sale proceeds). Add ${_inr(_fundingShortfall)} to include '
+                    'everything, or explicitly update your total investment '
+                    'to ${_inr(_fundingReduceTarget)}.',
           style: TextStyle(
             fontSize: 14,
             height: 1.4,
@@ -2728,14 +2776,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               style: TextStyle(color: Colors.grey.shade600),
             ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'add_funds'),
-            child: const Text('Add funds instead'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, 'reduce'),
-            child: const Text('Update total investment'),
-          ),
+          // Reducing below the model minimum is withheld — see
+          // `_reduceWouldBreachModelMinimum`. "Add funds" then takes the
+          // primary treatment so the customer still has one clear action.
+          if (_reduceWouldBreachModelMinimum)
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, 'add_funds'),
+              child: const Text('Add funds'),
+            )
+          else ...[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'add_funds'),
+              child: const Text('Add funds instead'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, 'reduce'),
+              child: const Text('Update total investment'),
+            ),
+          ],
         ],
       ),
     );
@@ -3049,7 +3107,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // ── "Low Allowed Balance" error ──
                       // Matching prod UpdateRebalanceModal.js: investment amount is
                       // below minimum required to allocate to all stocks.
-                      if (_lowAllowedBalance) _lowAllowedBalanceCard(),
+                      // Suppressed while a funding decision is pending:
+                      // `_fundingConsentCard` below carries the same message
+                      // AND the actions, so rendering both showed the
+                      // customer one situation three times (orange banner +
+                      // grey card + modal) with two near-identical orange
+                      // CTAs, "Update Investment Amount" and "Review
+                      // investment amount" (2026-09-18 tidi report). The
+                      // banner's numbers now live in the consent card.
+                      if (_lowAllowedBalance && !_fundingConsentRequired)
+                        _lowAllowedBalanceCard(),
 
                       // Funding decision + non-blocking funding disclosure.
                       // Both render ABOVE the legs and never replace them.
@@ -3271,8 +3338,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Your full plan needs ${_inr(_fundingDesiredAmount)}, but '
-            '${_inr(_fundingFundedAmount)} is available today.',
+            _reduceWouldBreachModelMinimum
+                ? 'You are below the minimum investment for this portfolio.'
+                : 'Your full plan needs ${_inr(_fundingDesiredAmount)}, but '
+                      '${_inr(_fundingFundedAmount)} is available today.',
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -3282,44 +3351,131 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Add ${_inr(_fundingShortfall)} to include everything, or '
-            'explicitly update your total investment. Going back makes no '
-            'change. The orders below are what fits today.',
+            _reduceWouldBreachModelMinimum
+                // Lead with the gap that actually gates participation. The
+                // gap to the stated intent (Rs 2,79,370 in the 2026-09-18
+                // report) is the wrong number to headline when the customer
+                // cannot even reach the model minimum (Rs 81,247 away) —
+                // the card used to show both and read as self-contradictory.
+                ? 'This portfolio needs at least '
+                      '${_inr(_minInvestmentValue)} to be allocated across '
+                      'its stocks. Add '
+                      '${_inr((_minInvestmentValue ?? 0) - (_fundingFundedAmount ?? 0))} '
+                      'to your broker, then calculate again. Going back '
+                      'makes no change.'
+                : 'Add ${_inr(_fundingShortfall)} to include everything, or '
+                      'explicitly update your total investment. Going back '
+                      'makes no change. The orders below are what fits today.',
             style: const TextStyle(
               fontSize: 12.5,
               color: Color(0xFF475569),
               height: 1.45,
             ),
           ),
-          const SizedBox(height: 14),
-          ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
-              child: ElevatedButton(
-              onPressed: _reducingFunding ? null : _reduceToFunded,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0F172A),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          const SizedBox(height: 12),
+          // The numbers that used to live in the separate orange
+          // "Portfolio Value Below Target" card. That card is now
+          // suppressed while a funding decision is pending, so the
+          // customer sees ONE block instead of the same message three
+          // times (banner + this card + the modal) with two near-identical
+          // orange CTAs (2026-09-18 tidi report).
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              children: [
+                _infoRow(
+                  'Available today',
+                  _inr(_fundingFundedAmount),
+                  Colors.grey.shade700,
                 ),
-                elevation: 0,
-              ),
-              child: Text(
-                _reducingFunding
-                    ? 'Updating and recalculating…'
-                    : 'Update total investment to '
-                          '${_inr(_fundingReduceTo ?? _fundingFundedAmount)}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+                if (_minInvestmentValue != null) ...[
+                  const SizedBox(height: 6),
+                  _infoRow(
+                    'Minimum investment',
+                    _inr(_minInvestmentValue),
+                    Colors.grey.shade700,
+                  ),
+                ],
+                const SizedBox(height: 6),
+                _infoRow(
+                  _reduceWouldBreachModelMinimum
+                      ? 'Needed to reach the minimum'
+                      : 'Amount still needed',
+                  _inr(
+                    _reduceWouldBreachModelMinimum
+                        ? (_minInvestmentValue ?? 0) -
+                              (_fundingFundedAmount ?? 0)
+                        : _fundingShortfall,
+                  ),
+                  Colors.orange.shade800,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          // Withheld below the model minimum — see
+          // `_reduceWouldBreachModelMinimum`.
+          if (!_reduceWouldBreachModelMinimum) ...[
+            ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
+                child: ElevatedButton(
+                onPressed: _reducingFunding ? null : _reduceToFunded,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0F172A),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  elevation: 0,
+                ),
+                child: Text(
+                  _reducingFunding
+                      ? 'Updating and recalculating…'
+                      : 'Update total investment to '
+                            '${_inr(_fundingReduceTarget)}',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ],
+          // Below the model minimum this is the ONLY constructive action
+          // left, so it takes the primary treatment the reduce button
+          // would otherwise have held.
           ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 42),
-              child: OutlinedButton(
+              constraints: BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: _reduceWouldBreachModelMinimum ? 44 : 42,
+              ),
+              child: _reduceWouldBreachModelMinimum
+                  ? ElevatedButton(
+                      onPressed: _reducingFunding
+                          ? null
+                          : _showAddFundsInstructions,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0F172A),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: const Text(
+                        'Add funds',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    )
+                  : OutlinedButton(
               onPressed: _reducingFunding ? null : _showAddFundsInstructions,
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFF0F172A),

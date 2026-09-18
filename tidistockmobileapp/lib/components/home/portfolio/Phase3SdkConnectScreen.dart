@@ -96,8 +96,14 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
   /// (commit 004b406).
   bool _reauthJumpFired = false;
 
-  /// Last error message — surfaced as a SnackBar above the form.
+  /// Last error message — surfaced as a SnackBar above the form. This is
+  /// the HUMAN sentence; the machine code lives in [_lastErrorCode] and is
+  /// rendered small underneath so support can still quote it.
   String? _lastError;
+
+  /// `broker_login_url_missing (HTTP 400)` and friends. Kept separate so
+  /// the code never becomes the whole message the customer sees.
+  String? _lastErrorCode;
 
   /// True after the SDK reports successful connection AND the post-
   /// success housekeeping (cache invalidation, session-time tracking,
@@ -241,6 +247,7 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
           useSharedAngelOne,
         );
         _lastError = null;
+        _lastErrorCode = null;
       });
     } catch (e) {
       // First-connect users hit this every time userDetails is empty
@@ -568,18 +575,89 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
     return '+91$tenDigits';
   }
 
+  /// Dig the human-readable reason out of an SDK error.
+  ///
+  /// The backend puts it in `detail` (see `_upstreamDetail` in
+  /// `Routes/sdk/v1/connections.js`), but older backends only sent the
+  /// machine code plus an `upstream` blob — so we also mine `upstream`
+  /// here rather than depending on a paired backend deploy.
+  ///
+  /// Before this, the banner read exactly `broker_login_url_missing
+  /// (HTTP 400)`, which names our internal symptom and not the cause. On
+  /// 2026-09-18 (tidi) that hid "Check your 'client_id' and 'redirect_uri';
+  /// one or both are incorrect." (Upstox UDAPI100068) and "Authentication
+  /// Fail :: Invalid Checksum." (ICICI — the Breeze checksum is derived
+  /// from the API secret, so the secret did not match the app key). Both
+  /// are fixable by the customer in the broker's own developer portal, and
+  /// neither reached them. Worse, the only actionable-looking thing on the
+  /// screen was the "Dedicated IP required" panel, so a credential error
+  /// read as an IP-whitelisting problem.
+  static String? _reasonFrom(SdkRequestError error) {
+    String? clean(dynamic v) {
+      if (v is! String) return null;
+      final t = v.trim();
+      if (t.isEmpty || t == 'error') return null;
+      return t.length > 400 ? '${t.substring(0, 400)}…' : t;
+    }
+
+    final fromDetail = clean(error.detail);
+    if (fromDetail != null) return fromDetail;
+
+    final raw = error.raw;
+    if (raw is! Map) return null;
+
+    const keys = <String>[
+      'detail',
+      'error_message',
+      'errorMessage',
+      'message',
+      'msg',
+      'error_description',
+      'reason',
+    ];
+    final candidates = <dynamic>[
+      raw['upstream'],
+      raw,
+      (raw['upstream'] is Map) ? (raw['upstream'] as Map)['data'] : null,
+      (raw['upstream'] is Map &&
+              (raw['upstream'] as Map)['errors'] is List &&
+              ((raw['upstream'] as Map)['errors'] as List).isNotEmpty)
+          ? ((raw['upstream'] as Map)['errors'] as List).first
+          : null,
+    ];
+    for (final candidate in candidates) {
+      if (candidate is String) {
+        final direct = clean(candidate);
+        if (direct != null) return direct;
+      }
+      if (candidate is Map) {
+        for (final k in keys) {
+          final hit = clean(candidate[k]);
+          if (hit != null) return hit;
+        }
+      }
+    }
+    return null;
+  }
+
   void _onError(SdkRequestError error) {
+    final reason = _reasonFrom(error);
     setState(() {
       _lastError =
-          '${error.code}${error.httpStatus > 0 ? " (HTTP ${error.httpStatus})" : ""}'
-          '${error.detail != null ? ": ${error.detail}" : ""}';
+          reason ??
+          "We couldn't connect ${widget.brokerConfig.name}. Check the API "
+              'key, secret and Redirect URL in your '
+              '${widget.brokerConfig.name} developer portal, then try again.';
+      _lastErrorCode =
+          '${error.code}${error.httpStatus > 0 ? " (HTTP ${error.httpStatus})" : ""}';
       // If we were in OAuth, drop back to the form so the user can retry
       // with new credentials if needed.
       _oauthExtraBody = null;
     });
     if (kDebugMode) {
       debugPrint(
-        '[Phase3SdkConnectScreen] ${widget.brokerConfig.name} error: $_lastError',
+        '[Phase3SdkConnectScreen] ${widget.brokerConfig.name} error: '
+        '$_lastErrorCode $_lastError',
       );
     }
   }
@@ -646,6 +724,7 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
         _lastError =
             'Connection could not be verified. ${e.message} '
             'Please retry now or reconnect later.';
+        _lastErrorCode = null;
         _oauthExtraBody = null;
         _showingSuccess = false;
       });
@@ -878,9 +957,27 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
                 width: double.infinity,
                 color: const Color(0xFFFEE2E2),
                 padding: const EdgeInsets.all(12),
-                child: Text(
-                  _lastError!,
-                  style: const TextStyle(color: Color(0xFF991B1B)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _lastError!,
+                      style: const TextStyle(
+                        color: Color(0xFF991B1B),
+                        height: 1.4,
+                      ),
+                    ),
+                    if (_lastErrorCode != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        _lastErrorCode!,
+                        style: const TextStyle(
+                          color: Color(0xFFB91C1C),
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             Expanded(
@@ -927,6 +1024,7 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
                     setState(() {
                       _oauthExtraBody = extras;
                       _lastError = null;
+                      _lastErrorCode = null;
                     });
                   },
                   onSuccess: _onSuccess,

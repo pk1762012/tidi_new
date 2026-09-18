@@ -162,4 +162,82 @@ void main() {
       expect(block, contains('if (_fundingConsentRequired) return null;'));
     });
   });
+
+  // ── 2026-09-18, tidi prikc1333 / Bluechip Fund / Dhan ──────────────
+  // A Rs 2,80,000 intent against Rs 630.49 of funded cash and a
+  // Rs 81,877.75 model minimum. The block itself was correct; what the
+  // screen said about it was not.
+  group('Buying power is the model-admitted budget, not verified model cash',
+      () {
+    test('the admitted budget is consulted before verifiedModelCash', () {
+      final idx = page.indexOf('_modelBuyingPower =');
+      final block = page.substring(idx, idx + 400);
+      // Order matters: verifiedModelCash is 0 on every first deployment,
+      // so reaching it first rendered "Buying Power Available Rs 0" on a
+      // calculation that had admitted Rs 630.49 to the model.
+      final admitted = block.indexOf("data['cashAllocatedToModel']");
+      final budget = block.indexOf("data['activeBudget']");
+      final verified = block.indexOf("data['verifiedModelCash']");
+      expect(admitted, greaterThan(-1));
+      expect(budget, greaterThan(-1));
+      expect(verified, greaterThan(-1));
+      expect(admitted, lessThan(verified));
+      expect(budget, lessThan(verified));
+    });
+
+    test('whole-account broker cash is still never quoted', () {
+      expect(page, isNot(contains('liveBrokerCashTotal')));
+      expect(page, isNot(contains('unallocatedBrokerCash')));
+    });
+  });
+
+  group('Reducing below the model minimum is withheld', () {
+    test('the guard compares the reduce target against the minimum', () {
+      expect(page, contains('bool get _reduceWouldBreachModelMinimum'));
+      final idx = page.indexOf('bool get _reduceWouldBreachModelMinimum');
+      final block = page.substring(idx, idx + 320);
+      expect(block, contains('_fundingReduceTarget'));
+      expect(block, contains('_minInvestmentValue'));
+      expect(block, contains('target < minimum'));
+    });
+
+    test('the card hides the reduce button and promotes add-funds', () {
+      final idx = page.indexOf('Widget _fundingConsentCard()');
+      final block = page.substring(idx, idx + 6000);
+      expect(block, contains('if (!_reduceWouldBreachModelMinimum) ...['),
+          reason: 'the reduce CTA must be withheld below the minimum');
+      expect(block, contains('_reduceWouldBreachModelMinimum\n                  ? ElevatedButton('),
+          reason: 'add-funds takes the primary treatment when reduce is gone');
+    });
+
+    test('the modal withholds it too, and reframes on the minimum', () {
+      final idx = page.indexOf('Future<void> _showFundingDecision()');
+      final block = page.substring(idx, idx + 3200);
+      expect(block, contains('Below the minimum investment'));
+      expect(block, contains('if (_reduceWouldBreachModelMinimum)'));
+      expect(block, contains("Navigator.pop(ctx, 'reduce')"));
+      // The reduce action must sit in the else-branch, never unconditional.
+      final guard = block.indexOf('if (_reduceWouldBreachModelMinimum)');
+      final reduce = block.indexOf("Navigator.pop(ctx, 'reduce')");
+      expect(guard, lessThan(reduce));
+    });
+  });
+
+  group('One funding message, not three', () {
+    test('the orange card stands down while a decision is pending', () {
+      expect(
+        page,
+        contains('if (_lowAllowedBalance && !_fundingConsentRequired)'),
+        reason: 'the consent card already carries the message AND the actions',
+      );
+    });
+
+    test('the consent card carries the numbers the orange card had', () {
+      final idx = page.indexOf('Widget _fundingConsentCard()');
+      final block = page.substring(idx, idx + 6000);
+      expect(block, contains("_infoRow(\n                  'Available today'"));
+      expect(block, contains("'Minimum investment'"));
+      expect(block, contains("'Needed to reach the minimum'"));
+    });
+  });
 }

@@ -137,4 +137,49 @@ void main() {
       expect(svc, contains("UserDetailsRead.failed('HTTP \${resp.statusCode}')"));
     });
   });
+
+  // ── 2026-09-18, tidi SDK APK ───────────────────────────────────────
+  // Upstox showed `broker_login_url_missing (HTTP 400)` and ICICI
+  // `broker_persist_failed (HTTP 400)` — our internal symptoms, not the
+  // cause. The causes ("Check your 'client_id' and 'redirect_uri'…"
+  // UDAPI100068, and Breeze "Authentication Fail :: Invalid Checksum.")
+  // were already in the response body under `upstream`, and both are
+  // self-service fixes in the broker's developer portal.
+  group('A broker rejection shows the reason, not just the code', () {
+    final screen =
+        _read('lib/components/home/portfolio/Phase3SdkConnectScreen.dart');
+
+    test('the reason is mined from detail and then from upstream', () {
+      expect(screen, contains('static String? _reasonFrom(SdkRequestError error)'));
+      final idx = screen.indexOf('static String? _reasonFrom(SdkRequestError error)');
+      final block = screen.substring(idx, idx + 1800);
+      expect(block, contains('clean(error.detail)'),
+          reason: 'the backend detail wins when present');
+      expect(block, contains("raw['upstream']"),
+          reason: 'older backends only sent upstream — do not require a paired deploy');
+      expect(block, contains("'error_message'"));
+      expect(block, contains("'message'"));
+    });
+
+    test('the code is a separate secondary line, never the whole message', () {
+      expect(screen, contains('String? _lastErrorCode;'));
+      final idx = screen.indexOf('void _onError(SdkRequestError error)');
+      final block = screen.substring(idx, idx + 900);
+      expect(block, contains('final reason = _reasonFrom(error);'));
+      expect(block, contains('_lastError =\n          reason ??'),
+          reason: 'the human sentence leads; the code never stands alone');
+      expect(block, contains('_lastErrorCode ='));
+    });
+
+    test('the fallback names the credentials, not the IP whitelist', () {
+      final idx = screen.indexOf('void _onError(SdkRequestError error)');
+      final block = screen.substring(idx, idx + 900);
+      // The "Dedicated IP required" panel is correctly scoped to
+      // whitelist brokers and stays — but it must not be the only
+      // actionable-looking thing when the failure is a credential or
+      // redirect-URL mismatch.
+      expect(block, contains('Redirect URL'));
+      expect(block, contains('developer portal'));
+    });
+  });
 }
