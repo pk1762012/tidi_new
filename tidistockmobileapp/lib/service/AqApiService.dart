@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:aq_mobile_sdk/aq_mobile_sdk.dart' show PublisherQuote;
 import 'package:http/http.dart' as http;
 
 import '../models/broker_connection.dart';
@@ -1840,7 +1841,7 @@ class AqApiService {
   /// Uncached Kite quote preflight for Publisher MARKET legs. A fresh REST LTP
   /// response can still contain a days-old last trade, so never use the generic
   /// market-data endpoint to set broker execution limits.
-  Future<Map<String, double>> fetchSafeZerodhaPublisherPrices(
+  Future<Map<String, PublisherQuote>> fetchSafeZerodhaPublisherPrices(
       List<Map<String, String>> orders) async {
     if (orders.isEmpty) return {};
     if (userEmail.isEmpty) {
@@ -1860,11 +1861,27 @@ class AqApiService {
           : '';
       throw StateError('Zerodha basket blocked: ${blocked.isNotEmpty ? blocked : 'broker quote unavailable'}. No order was sent.');
     }
-    final prices = <String, double>{};
+    // `bands` carries each instrument's circuit limits. It is additive — a
+    // backend that predates it simply yields no band and the orchestrator
+    // falls back to the unclamped buffer, i.e. today's behaviour.
+    final bands = data['bands'];
+    double? bound(String instrument, String edge) {
+      if (bands is! Map) return null;
+      final band = bands[instrument];
+      if (band is! Map) return null;
+      final value = band[edge];
+      return value is num && value > 0 ? value.toDouble() : null;
+    }
+
+    final prices = <String, PublisherQuote>{};
     for (final entry in (data['prices'] as Map).entries) {
-      if (entry.value is num) {
-        prices[entry.key.toString().split(':').last] = (entry.value as num).toDouble();
-      }
+      if (entry.value is! num) continue;
+      final instrument = entry.key.toString();
+      prices[instrument.split(':').last] = PublisherQuote(
+        (entry.value as num).toDouble(),
+        lowerCircuit: bound(instrument, 'lower'),
+        upperCircuit: bound(instrument, 'upper'),
+      );
     }
     return prices;
   }
