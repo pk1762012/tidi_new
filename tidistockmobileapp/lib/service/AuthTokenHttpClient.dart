@@ -57,6 +57,7 @@
 // ============================================================================
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -147,6 +148,127 @@ void _maybeRefreshInBackground() {
   }
 }
 
+
+// ============================================================================
+// 403 MF_CUSTOMER_IDENTITY_MISMATCH recovery (2026-09-18)
+// ============================================================================
+//
+// Phase 1 above is no longer "purely additive telemetry": once the token is
+// attached, the Node backend's `verifyCustomerIdentity` takes its STRICT
+// branch and binds the customer to the email the token proves, rejecting the
+// email in the URL as a mere echo. For an account whose app-level identity
+// differs from its Firebase identity, every protected call then returns 403.
+//
+// On 2026-09-18 that was 813 of 818 rejections fleet-wide — this app — and it
+// had no way out: the request simply failed and any retry re-issued it
+// byte-identically. A live example, from the backend's own log:
+//
+//   path=.../subscribed-strategies/phone_919902693696@tidi.noemail.alphaquark.in
+//   verified=nageshstrades@gmail.com
+//
+// i.e. the customer signed in with Google while the app still asks for the
+// phone-login synthetic address their account was created under.
+//
+// What this does: replay the rejected request ONCE with a force-refreshed
+// token. That fixes the genuinely recoverable case — a cached token predating
+// an identity change. If the mismatch survives the replay the two identities
+// really do differ and no retry can help, so announce once and stop.
+//
+// Replaying is safe: this 403 comes from middleware that runs BEFORE the route
+// handler, so the rejected request executed nothing. We still only replay when
+// the body carries our exact code, which is what proves it came from there.
+const String kCustomerIdentityMismatchCode = 'MF_CUSTOMER_IDENTITY_MISMATCH';
+
+final StreamController<void> _identityMismatchController =
+    StreamController<void>.broadcast();
+
+/// Emits when a force-refreshed token still could not satisfy the identity
+/// boundary — i.e. this install is signed in as a different account than the
+/// one it is asking about. Fires at most once per app run.
+Stream<void> get onCustomerIdentityMismatch =>
+    _identityMismatchController.stream;
+
+bool _identityMismatchAnnounced = false;
+
+/// Test seam.
+void resetIdentityMismatchAnnouncement() =>
+    _identityMismatchAnnounced = false;
+
+void _announceIdentityMismatch() {
+  if (_identityMismatchAnnounced) return;
+  _identityMismatchAnnounced = true;
+  try {
+    _identityMismatchController.add(null);
+  } catch (_) {
+    // A listener throwing must never surface as a failed request.
+  }
+}
+
+/// Only the Node backend enforces the customer-identity boundary. A 403 from
+/// ccxt-india means something else entirely and must never be replayed.
+bool _isCustomerApiUrl(Uri url) {
+  try {
+    final base = dotenv.env['AQ_BACKEND_URL'];
+    if (base == null || base.isEmpty) return false;
+    return url.toString().startsWith(base);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// The request path above is deliberately fail-open and never awaits a token.
+/// This is the one place we DO await one: the request has already failed, so
+/// there is no latency left to protect, and a force-refreshed token is the
+/// only thing that can change the outcome.
+Future<String?> _forceRefreshToken() async {
+  try {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+    final token = await user.getIdToken(true);
+    if (token != null && token.isNotEmpty) {
+      _cachedToken = token;
+      _cachedAt = DateTime.now();
+      return token;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Rebuild a consumed [http.StreamedResponse] so the caller still sees a
+/// normal, readable response.
+http.StreamedResponse _rebuild(http.StreamedResponse r, List<int> bytes) =>
+    http.StreamedResponse(
+      Stream<List<int>>.value(bytes),
+      r.statusCode,
+      contentLength: bytes.length,
+      request: r.request,
+      headers: r.headers,
+      isRedirect: r.isRedirect,
+      persistentConnection: r.persistentConnection,
+      reasonPhrase: r.reasonPhrase,
+    );
+
+/// A finalized [http.BaseRequest] cannot be sent twice. Only a plain
+/// [http.Request] can be safely rebuilt: a streamed or multipart body may
+/// already be drained, and replaying one could truncate or duplicate an
+/// upload. Anything else returns null and is simply not replayed.
+http.Request? _cloneRequest(http.BaseRequest request) {
+  if (request is! http.Request) return null;
+  try {
+    final copy = http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..followRedirects = request.followRedirects
+      ..maxRedirects = request.maxRedirects
+      ..persistentConnection = request.persistentConnection
+      ..bodyBytes = request.bodyBytes;
+    return copy;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// A transparent [http.BaseClient] wrapper that adds the observe-mode
 /// `Authorization` header. Delegates everything else, unchanged, to [_inner].
 class AuthTokenHttpClient extends http.BaseClient {
@@ -155,7 +277,7 @@ class AuthTokenHttpClient extends http.BaseClient {
   final http.Client _inner;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     try {
       if (_isTrackedApiUrl(request.url) && !_hasExistingAuthHeader(request)) {
         // Kick off a background refresh if the cache is stale/empty. Never
@@ -170,7 +292,58 @@ class AuthTokenHttpClient extends http.BaseClient {
     } catch (_) {
       // Total fail-open — never let this wrapper break a request.
     }
-    return _inner.send(request);
+
+    final response = await _inner.send(request);
+
+    // Fast path: anything that is not a 403 from our own Node backend is
+    // returned untouched, with its stream unread.
+    if (response.statusCode != 403 || !_isCustomerApiUrl(request.url)) {
+      return response;
+    }
+
+    // A streamed body can only be read once. `bytes` is declared out here so
+    // that if anything below throws AFTER the drain, the caller still gets a
+    // readable response instead of a consumed stream.
+    List<int>? bytes;
+    try {
+      bytes = await response.stream.toBytes();
+      final body = utf8.decode(bytes, allowMalformed: true);
+      if (!body.contains(kCustomerIdentityMismatchCode)) {
+        return _rebuild(response, bytes);
+      }
+
+      final retry = _cloneRequest(request);
+      if (retry == null) {
+        _announceIdentityMismatch();
+        return _rebuild(response, bytes);
+      }
+
+      final token = await _forceRefreshToken();
+      if (token == null) {
+        _announceIdentityMismatch();
+        return _rebuild(response, bytes);
+      }
+      retry.headers['Authorization'] = 'Bearer $token';
+
+      // Sent through _inner, not through this wrapper, so a replay can never
+      // recurse into another replay.
+      final replayed = await _inner.send(retry);
+      if (replayed.statusCode == 403) {
+        final replayBytes = await replayed.stream.toBytes();
+        if (utf8
+            .decode(replayBytes, allowMalformed: true)
+            .contains(kCustomerIdentityMismatchCode)) {
+          _announceIdentityMismatch();
+        }
+        return _rebuild(replayed, replayBytes);
+      }
+      return replayed;
+    } catch (_) {
+      // Recovery is best-effort. If anything here fails the caller must still
+      // get a usable response rather than an exception from the wrapper.
+      final drained = bytes;
+      return drained == null ? response : _rebuild(response, drained);
+    }
   }
 
   @override
