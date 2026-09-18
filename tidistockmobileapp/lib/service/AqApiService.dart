@@ -1901,7 +1901,13 @@ class AqApiService {
         .post(
           Uri.parse('${ccxtUrl}rebalance/publisher/basket-evidence'),
           headers: _headers(),
-          body: jsonEncode({'userEmail': userEmail, 'evidence': evidence}),
+          // The publisher routes take `user_email`; both spellings are
+          // accepted server-side, send the canonical one.
+          body: jsonEncode({
+            'user_email': userEmail,
+            'userEmail': userEmail,
+            'evidence': evidence,
+          }),
         )
         .timeout(const Duration(seconds: 10));
     debugPrint(
