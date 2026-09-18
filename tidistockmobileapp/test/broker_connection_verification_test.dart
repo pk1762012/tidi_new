@@ -182,4 +182,22 @@ void main() {
       expect(block, contains('developer portal'));
     });
   });
+
+  // ── 2026-09-19, Upstox tenant redirect mismatch ───────────────────
+  group('OAuth token exchange preserves the authorize redirect URL', () {
+    final sdkFlow = _read(
+      '../../alphaquark-mobile-sdk/packages/flutter/lib/src/widgets/'
+      'webview_auth_flow.dart',
+    );
+
+    test('the WebView sends its exact redirect URL to exchange-token', () {
+      final idx = sdkFlow.indexOf('final body = {');
+      expect(idx, greaterThan(-1));
+      final block = sdkFlow.substring(idx, idx + 700);
+      expect(block, contains("'redirectUrl': widget.redirectUrl"));
+      expect(block.indexOf("'redirectUrl': widget.redirectUrl"),
+          lessThan(block.indexOf('...transformed')),
+          reason: 'callback params may deliberately override only when supplied');
+    });
+  });
 }
