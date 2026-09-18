@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-18 | **The funding block was right; what it said was not (`015e232`).** Three presentation defects on a Dhan rebalance (₹2,80,000 intent / ₹630.49 funded / ₹81,877.75 model minimum / 3 legs fitted to ₹598.62). (1) "Buying Power Available" read **₹0** — the chain fell through to `verifiedModelCash` (*cash already verified as belonging to this model*, 0 on a first deployment) because `marginProjection` was null and `calculationCashAvailable` absent; `cashAllocatedToModel` / `activeBudget` now precede it, whole-account totals still excluded. The modal one tap later already said ₹630, so the screen contradicted itself. (2) **"Update total investment" is withheld when `reduceTo < minInvestmentValue`** — writing ₹630 against an ₹81,878 minimum permanently redefines the plan into 3 of 26 names, and it was the emphasised primary button; "Add funds" is promoted and the copy reframes on the gap to the minimum (₹81,247) not the gap to the intent (₹2,79,370). "Not now" unchanged. (3) `_lowAllowedBalanceCard` now stands down while a decision is pending; its numbers moved into the consent card. The block itself stays: a 99.8% shortfall must ask for consent. | `RebalanceReviewPage.dart`, `test/rebalance_funding_visibility_test.dart` |
 | 2026-09-18 | **A funding shortfall explains the basket; it no longer erases it (`3.0.17+120`).** Step 3 used to discard the whole calculation whenever the contract said `blocking` — including `NEEDS_TOP_UP`, where the basket has already been fitted to the funded amount — so a low Zerodha balance rendered an orange card with no numbers, `0 BUY / 0 SELL` and "No rebalance actions available". Now: the funding case keeps its legs and gains the two-choice `fundingConsent` panel (**Update total investment to ₹R** → `POST /rebalance/reduce-to-funded`, or **Add funds instead** → retry), Execute routes to that decision, a low-allowed-balance NOTE on a *successful* calculation is informational rather than a block (`status` is the discriminator, not the message), a market-value shortfall never blocks at all, the warning card always carries numbers, and a non-blocking disclosure quotes model-admitted buying power. Alphab2bapp parity (`RebalanceReviewScreen`, `LowFundsRebalanceWarning`, `b0c36ff`). | `RebalanceReviewPage.dart`, `AqApiService.dart` (`reduceToFunded`), `test/rebalance_funding_visibility_test.dart` |
 | 2026-09-17 | **Canonical broker gate after connection.** `change_broker_model_pf` and every other post-connect step now run only AFTER the connect lane has verified the saved record (SDK: `/sdk/v1/user/status`; legacy: `getUser`) — a contradicting record keeps the connect sheet open and never reaches this flow. Rebalance broker discovery (`_prefetchBroker`, `_checkBrokerConnection`) treats an unreadable canonical record as "retry, selection preserved" instead of opening the all-broker picker (`AqApiService.readUserDetails` → `UserDetailsRead.failed`). The Step-3 funds probe retries once with fresh canonical credentials when the same broker's token rotated before showing "Session Expired". Port of Alphab2bapp 1d5a943 / feafe73 / 6035f9f. Canonical detail: `BROKER_TRADING_ARCHITECTURE.md` §4 / §15 / §19. | `RebalanceReviewPage.dart`, `BrokerSelectionPage.dart`, `Phase3SdkConnectScreen.dart`, `BrokerAuthPage.dart`, `BrokerCredentialPage.dart`, `AqApiService.dart`, `utils/broker_persistence_check.dart`, `test/broker_connection_verification_test.dart` |
 | 2026-09-14 | **Release B ownership-verification UX (`2.9.13+99`).** `get-repair` HTTP 409 `BOOK_VERIFICATION_REQUIRED` is an action gate, not an empty repair result. The list records each returned `model_name` and shows a Verify badge; detail clears repair legs and shows the server-owned explanation. Neither surface offers an execution action until the canonical server writer resolves the fingerprinted quarantine. | `ModelPortfolioListPage.dart`, `ModelPortfolioDetailPage.dart` |
@@ -103,12 +104,19 @@ Four distinct signals, four different behaviours:
 | `message` contains *"low allowed balance"* with `status: 1`, or *"less than required minimum"* (any status) | `status: 1` + no legs is a dead end; `status: 1` **with** legs shows them read-only (`_lowAllowedBalanceBlocking` keeps execution closed — display is not permission). A market-value shortfall is **never** a blocker: share counts still match the model. |
 
 **The funding decision** (`fundingConsent` block, mirrors Alphab2bapp
-`RebalanceReviewScreen`):
+`RebalanceReviewScreen`). It is rendered **once** — `_lowAllowedBalanceCard`
+stands down while `_fundingConsentRequired`, and its numbers appear inside
+this card instead, so the customer is not told the same thing by an orange
+banner, a grey card and a modal with two near-identical orange CTAs.
 
 ```
 Your full plan needs ₹<desiredAmount>, but ₹<fundedAmount> is available today.
 Add ₹<shortfall> to include everything, or explicitly update your total
 investment. Going back makes no change. The orders below are what fits today.
+
+  Available today                              ₹<fundedAmount>
+  Minimum investment                           ₹<minInvestmentValue>
+  Amount still needed                          ₹<shortfall>
 
   [ Update total investment to ₹<reduceTo> ]   → POST /rebalance/reduce-to-funded
                                                  → outcome must be "reduced"
@@ -117,6 +125,40 @@ investment. Going back makes no change. The orders below are what fits today.
                                                     your investment amount is
                                                     unchanged" → retry
 ```
+
+**Below the model minimum the reduce option is withheld**
+(`_reduceWouldBreachModelMinimum`: `reduceTo < minInvestmentValue`). Writing
+that amount is not an adjustment — it permanently redefines the plan into
+something that cannot track the model, and it was the emphasised primary
+button. The card and the modal then read:
+
+```
+Below the minimum investment
+This portfolio needs at least ₹<minInvestmentValue> to be allocated across its
+stocks. Add ₹<minInvestmentValue - fundedAmount> to your broker, then
+calculate again. Going back makes no change.
+
+  Available today                              ₹<fundedAmount>
+  Minimum investment                           ₹<minInvestmentValue>
+  Needed to reach the minimum                  ₹<min - funded>
+
+  [ Add funds ]   (primary — the only constructive action)
+  [ Not now ]
+```
+
+Note which gap is quoted: the gap to the **minimum**, not the gap to the
+stated intent. On the 2026-09-18 report those were ₹81,247 and ₹2,79,370, and
+the card showed both, which read as self-contradictory.
+
+**"Buying Power Available" must be the model-ADMITTED figure.**
+`_applyFundingDisclosure` resolves `marginProjection.estBuyingPowerToday →
+estBuyingPowerAfterSettlement → calculationCashAvailable →
+cashAllocatedToModel → activeBudget → verifiedModelCash`. `verifiedModelCash`
+is LAST and is a poor proxy: it means *cash already verified as belonging to
+this model*, which is 0 on every first deployment — reaching it first rendered
+"₹0" on a calculation that had admitted ₹630.49, contradicting the modal one
+tap later. Whole-account broker cash totals are never used: that money can
+belong to another portfolio.
 
 `reduce-to-funded` is server-authoritative: the backend re-reads live cash and
 decides the amount; the client never asserts its own, and any outcome other
