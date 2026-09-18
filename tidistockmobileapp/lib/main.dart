@@ -75,8 +75,18 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'TIDI Wealth',
       theme: lightMode,
-      builder: (context, child) =>
-          _AqSdkHost(child: child ?? const SizedBox.shrink()),
+      // Clamp system font scaling. Buttons and cards in this app are laid out
+      // against a minimum height; at very large accessibility scales a label
+      // could still outgrow its card and render half-cut (2026-09-18: "Update
+      // Investment Amount"). 1.3 keeps large-text settings genuinely usable
+      // while bounding what any single screen has to absorb. The buttons
+      // themselves now GROW rather than clip, so this is the second line of
+      // defence, not the fix.
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        minScaleFactor: 1.0,
+        maxScaleFactor: 1.3,
+        child: _AqSdkHost(child: child ?? const SizedBox.shrink()),
+      ),
       home: const SplashScreen(),
     );
   }

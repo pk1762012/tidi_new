@@ -1378,10 +1378,9 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
         const SizedBox(height: 8),
 
         // ── Submit button ───────────────────────────────────────────
-        SizedBox(
-          width: double.infinity,
-          height: 48,
-          child: ElevatedButton(
+        ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 48),
+              child: ElevatedButton(
             onPressed: _submitCredentials,
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.blue,

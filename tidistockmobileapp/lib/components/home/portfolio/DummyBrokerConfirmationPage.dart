@@ -562,10 +562,9 @@ class _DummyBrokerConfirmationPageState
       child: SafeArea(
         top: false,
         child: _confirmed
-            ? SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
+            ? ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
                   onPressed: () {
                     Navigator.of(context)
                         .popUntil((route) => route.isFirst);
@@ -583,10 +582,9 @@ class _DummyBrokerConfirmationPageState
                           color: Colors.white)),
                 ),
               )
-            : SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
+            : ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
                   onPressed: _confirming ? null : _confirmExecution,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2E7D32),

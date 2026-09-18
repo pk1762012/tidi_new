@@ -1286,10 +1286,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           ],
           const SizedBox(height: 10),
           // "Modify Investment" button — matching prod StrategyDetailsWithPortfolioData.js
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: OutlinedButton.icon(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
+              child: OutlinedButton.icon(
               onPressed: () {
                 Navigator.push(
                   context,
@@ -4171,10 +4170,9 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          width: double.infinity,
-          height: 50,
-          child: ElevatedButton.icon(
+        child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton.icon(
             onPressed: _brokerLoading ? null : onPressed,
             style: ElevatedButton.styleFrom(
               backgroundColor: bgColor,

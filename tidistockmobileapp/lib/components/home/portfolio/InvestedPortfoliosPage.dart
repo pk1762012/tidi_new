@@ -803,10 +803,9 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
             // Modify Investment button (matching prod ModifyInvestmentModal)
             if (summary != null) ...[
               const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 38,
-                child: OutlinedButton.icon(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 38),
+              child: OutlinedButton.icon(
                   onPressed: () {
                     Navigator.push(
                       context,

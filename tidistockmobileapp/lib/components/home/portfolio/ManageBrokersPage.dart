@@ -123,18 +123,44 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
     setState(() => _actionBroker = broker.broker);
 
     try {
-      final resp = await AqApiService.instance.disconnectBroker(
+      final result = await AqApiService.instance.disconnectBroker(
         email: widget.email,
         broker: broker.broker,
       );
-      debugPrint('[ManageBrokers] disconnect ${broker.broker} status=${resp.statusCode} body=${resp.body}');
+      debugPrint(
+        '[ManageBrokers] disconnect ${broker.broker} ok=${result.ok} '
+        'partial=${result.partial} status=${result.statusCode}',
+      );
 
-      // Invalidate all caches regardless of response — the disconnect
-      // fires multiple API calls internally, some may succeed even if
-      // the final changeBrokerModelPortfolio returns non-200.
+      // Caches are invalidated either way: on success the row is gone, and on
+      // failure a stale cache would hide the fact that it is still connected.
       CacheService.instance.invalidate('aq/user/brokers:${widget.email}');
       CacheService.instance.invalidateByPrefix('aq/');
       AqApiService.instance.invalidateUserCache();
+
+      // The authoritative removal failed. Previously this path cleared the row
+      // and showed a green "disconnected" toast anyway, so the customer
+      // believed it had worked until the broker reappeared (2026-09-18). Tell
+      // them, re-read the real state, and leave the list as the server has it.
+      if (!result.ok) {
+        if (mounted) {
+          setState(() => _actionBroker = null);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                result.partial
+                    ? '${broker.broker} may be only partly disconnected. '
+                          'Please check and try again.'
+                    : 'Could not disconnect ${broker.broker}. Please try again.',
+              ),
+              backgroundColor: Colors.orange.shade800,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        _fetchBrokers();
+        return;
+      }
 
       // Remove the broker from local state immediately so the UI updates
       _brokersChanged = true;
@@ -143,10 +169,18 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
             (b) => b.broker.toLowerCase() == broker.broker.toLowerCase());
       });
 
-      // If no connected brokers left, save local "no broker" preference
-      // so _ensureBrokerConnected() gates rebalance properly
+      // DELIBERATELY NOT setting the "no broker" preference here.
+      //
+      // That flag means "the customer chose to continue WITHOUT a broker" —
+      // `_handleContinueWithoutBroker` below is its only legitimate writer,
+      // and RebalanceReviewPage reads it to decide whether to offer the broker
+      // picker. Setting it on a DISCONNECT made the two indistinguishable: a
+      // customer who removed Zerodha was treated as having opted out, so
+      // accepting a rebalance never offered to connect a broker and dropped
+      // them straight onto the buy list (2026-09-18 report). Clear it instead
+      // — having no broker is not the same as wanting none.
       if (connectedBrokers.isEmpty) {
-        await AqApiService.instance.setNoBrokerPreference(true);
+        await AqApiService.instance.setNoBrokerPreference(false);
       }
 
       if (mounted) {

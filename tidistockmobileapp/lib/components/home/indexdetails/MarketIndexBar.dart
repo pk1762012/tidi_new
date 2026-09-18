@@ -288,9 +288,9 @@ class _MarketIndexBarState extends State<MarketIndexBar>
             ),
           ),
           const SizedBox(height: 10),
-          SizedBox(
-            height: 32,
-            child: TextButton.icon(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
+              child: TextButton.icon(
               onPressed: widget.onRetry,
               icon: const Icon(Icons.refresh, size: 16),
               label: const Text("Retry", style: TextStyle(fontSize: 13)),

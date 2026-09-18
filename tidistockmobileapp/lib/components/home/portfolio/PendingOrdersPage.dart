@@ -642,10 +642,9 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
             if (hasPending || hasRejected || _orders.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton.icon(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: ElevatedButton.icon(
                     onPressed: _cancelAndRetry,
                     icon: const Icon(Icons.refresh, size: 18),
                     label: Text(
@@ -668,9 +667,8 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
                   ),
                 ),
               ),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
               child: OutlinedButton.icon(
                 onPressed: _refreshing ? null : _refreshOrderStatus,
                 icon: _refreshing
@@ -697,9 +695,8 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
               ),
             ),
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
               child: OutlinedButton(
                 onPressed: () => Navigator.of(context).pop(),
                 style: OutlinedButton.styleFrom(

@@ -130,9 +130,9 @@ class _SubscriptionPromptDialogState extends State<SubscriptionPromptDialog> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  SizedBox(
-                    height: 44,
-                    child: ElevatedButton(
+                  ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: ElevatedButton(
                       onPressed: _loading ? null : _redeemCode,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Theme.of(context).colorScheme.primary,

@@ -2226,10 +2226,9 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
           ],
           const SizedBox(height: 16),
           // Pay / Subscribe button
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: ElevatedButton(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 52),
+              child: ElevatedButton(
               onPressed: _isStepValid(3)
                   ? (_isFree ? _handleFreeSubscribe : _handlePay)
                   : null,

@@ -944,7 +944,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
       final broker = _connectedBroker;
       final userBroker = broker?.broker ?? 'DummyBroker';
-      final userFund = '0';
+      // Live buying power, not a hardcoded zero.
+      //
+      // `userFund` was pinned to '0' on every calculate. ccxt's own comment
+      // calls "0" *the FE's own funds-fetch-failed fallback* — web's
+      // RebalanceCard.js fetches the broker's availablecash and only falls
+      // back to "0" when that fetch fails. Sending the failure sentinel every
+      // time made this app permanently claim the funds read had failed.
+      // Matching web here (2026-09-18).
+      //
+      // DummyBroker is deliberately left at '0': there is no broker to read,
+      // and web sends '0' for it too.
+      final userFund = await _resolveUserFund(broker);
 
       final advisor = widget.portfolio.advisor.isNotEmpty
           ? widget.portfolio.advisor
@@ -1017,8 +1028,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             return null;
           }
 
-          // "Subscription Amount Not Set" — amount cleared or never set
-          if (msgLower.contains('subscription amount')) {
+          // "Subscription Amount Not Set" — amount cleared or never set.
+          //
+          // `status` is the discriminator, not the message. ccxt mentions the
+          // subscription amount in NOTES on successful calculations too, and
+          // matching the text alone blocked a placeable basket. Same rule the
+          // low-allowed-balance gate below already follows, applied here
+          // (2026-09-18). The text still selects WHICH error this is; the
+          // status decides whether it is an error at all.
+          if (msgLower.contains('subscription amount') && serverStatus == 1) {
             _subscriptionAmountNotSet = true;
             _serverErrorMessage = serverMessage;
             final minVal = data['minInvestmentValue'];
@@ -2729,6 +2747,33 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
   }
 
+  /// Live available cash for [broker], as the calculate contract's
+  /// `userFund`. Returns '0' for DummyBroker, an unreadable response, or any
+  /// failure — '0' is the documented funds-fetch-failed fallback, so it stays
+  /// exactly that: a fallback, never the default.
+  Future<String> _resolveUserFund(BrokerConnection? broker) async {
+    if (broker == null || broker.broker == 'DummyBroker') return '0';
+    try {
+      final resp = await _fetchFundsFor(broker);
+      if (resp.statusCode != 200) return '0';
+      final data = jsonDecode(resp.body);
+      if (data is! Map) return '0';
+      // status 1/2 is an expired broker session — the funds figure is not
+      // trustworthy, so fall back rather than post a stale number.
+      final status = data['status'];
+      if (status is num && status.toInt() != 0) return '0';
+      final cash = (data['data'] is Map) ? data['data']['availablecash'] : null;
+      if (cash == null) return '0';
+      final parsed = double.tryParse(cash.toString());
+      if (parsed == null || parsed <= 0) return '0';
+      debugPrint('[RebalanceReview] userFund from live broker funds: $parsed');
+      return parsed.toString();
+    } catch (e) {
+      debugPrint('[RebalanceReview] funds read failed, userFund=0 ($e)');
+      return '0';
+    }
+  }
+
   Future<http.Response> _fetchFundsFor(BrokerConnection connection) {
     return AqApiService.instance.fetchFunds(
       broker: connection.broker,
@@ -3142,10 +3187,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   ),
                   child: SafeArea(
                     top: false,
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton(
+                    child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
                         onPressed: _primaryActionDisabled
                             ? null
                             : _partiallyExecuted
@@ -3248,10 +3292,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
           ),
           const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: ElevatedButton(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
+              child: ElevatedButton(
               onPressed: _reducingFunding ? null : _reduceToFunded,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF0F172A),
@@ -3274,10 +3317,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
           ),
           const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            height: 42,
-            child: OutlinedButton(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 42),
+              child: OutlinedButton(
               onPressed: _reducingFunding ? null : _showAddFundsInstructions,
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFF0F172A),
@@ -3478,10 +3520,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
           ],
           const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: ElevatedButton(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
+              child: ElevatedButton(
               onPressed: () {
                 Navigator.push(
                   context,
@@ -3662,10 +3703,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
           ],
           const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: ElevatedButton(
+          ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
+              child: ElevatedButton(
               onPressed: () {
                 Navigator.push(
                   context,

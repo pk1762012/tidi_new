@@ -434,10 +434,9 @@ class _OrderReviewPageState extends State<OrderReviewPage> {
             ),
             child: SafeArea(
               top: false,
-              child: SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
+              child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
                   onPressed: () {
                     if (!_termsAccepted) {
                       _scrollToCheckbox();

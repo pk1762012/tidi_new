@@ -473,9 +473,9 @@ class ProfilePageState extends State<ProfilePage>
                         const SizedBox(height: 22),
 
                         // Save Button
-                        SizedBox(
-                          height: 55,
-                          child: ElevatedButton(
+                        ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 55),
+              child: ElevatedButton(
                             onPressed: isSaving
                                 ? null
                                 : () async {

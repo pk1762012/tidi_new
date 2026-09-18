@@ -494,10 +494,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          width: double.infinity,
-          height: 46,
-          child: ElevatedButton(
+        child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: ElevatedButton(
             onPressed: _handleAuthComplete,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF2E7D32),
@@ -687,10 +686,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           top: false,
           child: Column(
             children: [
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
                   onPressed: _startAuthorization,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2E7D32),
@@ -705,10 +703,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 ),
               ),
               const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: OutlinedButton(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton(
                   onPressed: () => Navigator.pop(context, false),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.grey.shade400),
@@ -828,10 +825,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           top: false,
           child: Column(
             children: [
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
                   onPressed: _manualConfirmed
                       ? () => Navigator.pop(context, true)
                       : null,
@@ -848,10 +844,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 ),
               ),
               const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: OutlinedButton(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton(
                   onPressed: () => Navigator.pop(context, false),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.grey.shade400),

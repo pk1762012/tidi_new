@@ -1120,10 +1120,9 @@ class _InvestmentModalState extends State<InvestmentModal>
         ),
         child: SafeArea(
           top: false,
-          child: SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
               onPressed: isValid ? _confirmModifyAllocation : null,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.blue.shade700,
@@ -1171,10 +1170,9 @@ class _InvestmentModalState extends State<InvestmentModal>
         ),
         child: SafeArea(
           top: false,
-          child: SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
               onPressed: isValid ? _saveSubscriptionAmount : null,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.orange.shade700,
@@ -1214,10 +1212,9 @@ class _InvestmentModalState extends State<InvestmentModal>
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          width: double.infinity,
-          height: 50,
-          child: ElevatedButton(
+        child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton(
             onPressed: hasValid && errorMessage == null
                 ? _proceedToReview
                 : null,

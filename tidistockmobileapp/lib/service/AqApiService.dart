@@ -32,6 +32,21 @@ class UserDetailsRead {
         failed = true;
 }
 
+/// Outcome of [AqApiService.disconnectBroker]. `ok` reflects the
+/// authoritative removal only; `partial` means some follow-up succeeded while
+/// the authoritative call did not, so the account may be in a mixed state.
+class BrokerDisconnectResult {
+  const BrokerDisconnectResult({
+    required this.ok,
+    this.partial = false,
+    this.statusCode,
+  });
+
+  final bool ok;
+  final bool partial;
+  final int? statusCode;
+}
+
 class AqApiService {
   AqApiService._();
   static final AqApiService instance = AqApiService._();
@@ -888,23 +903,41 @@ class AqApiService {
   }
 
   /// Disconnect a specific broker.
-  /// Fires multiple API calls in parallel (with timeouts) for speed.
-  Future<http.Response> disconnectBroker({
+  ///
+  /// Every call here used to end in `.catchError((_) => Response('', 500))`
+  /// and the result was discarded, so a disconnect that failed end-to-end was
+  /// indistinguishable from one that worked — the UI cleared the row and
+  /// showed a green toast either way, and the broker reappeared on the next
+  /// fetch (2026-09-18: "direct disconnect did not work, I had to delete it").
+  /// The calls stay parallel and individually fail-soft, but the AUTHORITATIVE
+  /// one is now reported so the caller can tell the customer the truth.
+  ///
+  /// `api/user/brokers/disconnect` is the authoritative removal. The rest are
+  /// best-effort follow-ups: if they fail the broker is still disconnected.
+  ///
+  /// NOT sent any more: `noBrokerRequired: true`. Disconnecting a broker does
+  /// not mean the customer wants to trade without one — that claim belongs to
+  /// the explicit "continue without connecting" choice, and conflating them is
+  /// what suppressed the broker picker on the rebalance screen. It is also the
+  /// field behind the 2026-09-17 AlphaPro incident.
+  Future<BrokerDisconnectResult> disconnectBroker({
     required String email,
     required String broker,
   }) async {
     const timeout = Duration(seconds: 8);
 
-    // Fire all disconnect calls in parallel — don't wait for each sequentially
-    await Future.wait([
-      // Remove from multi-broker store
+    bool ok(http.Response r) => r.statusCode >= 200 && r.statusCode < 300;
+
+    // Fire in parallel — don't wait for each sequentially.
+    final results = await Future.wait([
+      // [0] AUTHORITATIVE: remove from the multi-broker store.
       http.post(
         Uri.parse('${baseUrl}api/user/brokers/disconnect'),
         headers: _headers(),
         body: jsonEncode({'email': email, 'broker': broker}),
-      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+      ).timeout(timeout).catchError((_) => http.Response('', 599)),
 
-      // Mark status as disconnected via connect endpoint
+      // [1] Best effort: mark status disconnected via the connect endpoint.
       http.post(
         Uri.parse('${baseUrl}api/user/brokers/connect'),
         headers: _headers(),
@@ -913,24 +946,30 @@ class AqApiService {
           'broker': broker,
           'status': 'disconnected',
         }),
-      ).timeout(timeout).catchError((_) => http.Response('', 500)),
+      ).timeout(timeout).catchError((_) => http.Response('', 599)),
 
-      // Mark user as not needing a broker
-      http.put(
-        Uri.parse('${ccxtUrl}comms/no-broker-required/save'),
-        headers: _headers(),
-        body: jsonEncode({
-          'userEmail': email,
-          'noBrokerRequired': true,
-        }),
-      ).timeout(timeout).catchError((_) => http.Response('', 500)),
-
-      // Update user document to DummyBroker
-      _disconnectUserBroker(email).catchError((_) => http.Response('', 500)),
+      // [2] Best effort: point the user document at DummyBroker.
+      _disconnectUserBroker(email).catchError((_) => http.Response('', 599)),
     ]);
 
-    // Switch model portfolios to DummyBroker
-    return changeBrokerModelPortfolio(email: email, broker: 'DummyBroker');
+    // Model portfolios must not stay bound to a broker that is gone.
+    final switched = await changeBrokerModelPortfolio(
+      email: email,
+      broker: 'DummyBroker',
+    ).catchError((_) => http.Response('', 599));
+
+    final authoritative = results[0];
+    if (ok(authoritative)) {
+      return const BrokerDisconnectResult(ok: true);
+    }
+    // The authoritative call failed. If a follow-up still took effect the
+    // broker may be partly disconnected — say so rather than claim success.
+    final partial = ok(results[1]) || ok(results[2]) || ok(switched);
+    return BrokerDisconnectResult(
+      ok: false,
+      partial: partial,
+      statusCode: authoritative.statusCode,
+    );
   }
 
   /// Helper: update user document broker to DummyBroker via uid-based endpoint.

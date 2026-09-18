@@ -1736,10 +1736,9 @@ class _CurrentHoldingsPreviewPageState
             ],
           ),
         ),
-        SizedBox(
-          width: double.infinity,
-          height: 50,
-          child: ElevatedButton.icon(
+        ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton.icon(
             onPressed: _loading ? null : _proceedToRebalance,
             icon: const Icon(Icons.check_circle_outline, size: 20),
             label: Text(

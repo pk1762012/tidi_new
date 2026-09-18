@@ -1504,10 +1504,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             // Close button
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              child: SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton(
+              child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: ElevatedButton(
                   onPressed: () => Navigator.pop(ctx),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.red.shade600,
@@ -1656,10 +1655,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
               child: SafeArea(
                 top: false,
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton.icon(
                     onPressed: _handleZerodhaBasketSuccess,
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
@@ -1710,10 +1708,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
               child: SafeArea(
                 top: false,
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton.icon(
                     onPressed: _handleFyersBasketSuccess,
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
@@ -2766,9 +2763,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                   ),
                 ),
               ),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
               child: ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pushReplacement(
@@ -2797,9 +2793,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
             ),
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
               child: OutlinedButton(
                 onPressed: () =>
                     Navigator.of(context).popUntil((route) => route.isFirst),
@@ -2839,10 +2834,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           top: false,
           child: Column(
             children: [
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton.icon(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              child: ElevatedButton.icon(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   label: const Text(
@@ -2860,10 +2854,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 ),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: OutlinedButton(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton(
                   onPressed: () =>
                       Navigator.of(context).popUntil((route) => route.isFirst),
                   style: OutlinedButton.styleFrom(
@@ -2906,10 +2899,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           top: false,
           child: Column(
             children: [
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton.icon(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 52),
+              child: ElevatedButton.icon(
                   onPressed: _isMarketOpen ? _executeOrders : null,
                   icon: Icon(
                     _isMarketOpen ? Icons.send_rounded : Icons.schedule,
@@ -2934,10 +2926,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 ),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: OutlinedButton(
+              ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton(
                   onPressed: () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFF1A237E)),
@@ -2981,10 +2972,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             if (_orderErrors.isNotEmpty || _fundsRequired != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: OutlinedButton.icon(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton.icon(
                     onPressed: _showOrderErrorModal,
                     icon: const Icon(Icons.error_outline, size: 18),
                     label: const Text(
@@ -3007,10 +2997,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             if (_failedCount > 0) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: OutlinedButton(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton(
                     onPressed: _retryFailed,
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Colors.orange),
@@ -3032,10 +3021,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               // Confirm Failed Orders button (matching alphab2b MPStatusModal)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: OutlinedButton.icon(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton.icon(
                     onPressed: () => _showMPStatusModal('confirmFailed'),
                     icon: const Icon(Icons.check_circle_outline, size: 18),
                     label: const Text(
@@ -3059,10 +3047,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             // View/Edit Orders button (matching alphab2b MPStatusModal)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: OutlinedButton.icon(
+              child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton.icon(
                   onPressed: () => _showMPStatusModal('viewing'),
                   icon: const Icon(Icons.edit_note, size: 18),
                   label: const Text(
@@ -3082,10 +3069,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             if (_hasPendingOrPartialOrders)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: OutlinedButton.icon(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              child: OutlinedButton.icon(
                     onPressed: () {
                       Navigator.push(
                         context,
@@ -3125,9 +3111,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                   ),
                 ),
               ),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
               child: ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pushReplacement(
@@ -3156,9 +3141,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
             ),
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
               child: OutlinedButton(
                 onPressed: () {
                   Navigator.of(context).popUntil((route) => route.isFirst);
