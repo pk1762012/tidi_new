@@ -1886,6 +1886,28 @@ class AqApiService {
     return prices;
   }
 
+  /// Ship Kite's per-item basket results to the backend.
+  ///
+  /// The attempt is correlated server-side from the publisher tags inside
+  /// the evidence, so nothing here has to know the intent id. Best-effort by
+  /// construction: this runs after the orders are already at the broker, and
+  /// the endpoint always answers 200 — a storage problem must never read as
+  /// an execution failure.
+  Future<void> recordPublisherBasketEvidence({
+    required Map<String, dynamic> evidence,
+  }) async {
+    if (userEmail.isEmpty) return;
+    final response = await http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/publisher/basket-evidence'),
+          headers: _headers(),
+          body: jsonEncode({'userEmail': userEmail, 'evidence': evidence}),
+        )
+        .timeout(const Duration(seconds: 10));
+    debugPrint(
+        '[AqApi] basket evidence -> HTTP ${response.statusCode}');
+  }
+
   /// Fetch index quote from tidistock-node backend.
   /// GET API_URL/index/quote/:symbol — returns cmp, prev_close, change, change_percent.
   /// This is the primary reliable source for index data (30s server cache, NSE API + Yahoo fallback).

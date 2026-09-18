@@ -1,5 +1,6 @@
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart';
@@ -52,6 +53,14 @@ class AqSdkService {
       return null;
     }
 
+    // Kite's per-item basket results live only on its own page, inside the
+    // SDK's WebView. Without this sink a leg Kite declines leaves no order
+    // id, nothing in the order book, and no reason anywhere — which is how
+    // the 2026-09-18 TAPARIA rejection ("higher than the current upper
+    // circuit limit of 14.03") was lost. Registered once; fire-and-forget,
+    // and never awaited by the execution path.
+    kiteBasketEvidenceSink ??= _recordBasketEvidence;
+
     _client = AqSdkClient(
       baseUrl: _baseUrl,
       mintSession: _mintSession,
@@ -60,6 +69,21 @@ class AqSdkService {
       publisherQuoteLookup: AqApiService.instance.fetchSafeZerodhaPublisherPrices,
     );
     return _client;
+  }
+
+  /// Ship one basket-evidence snapshot to the backend.
+  ///
+  /// Deliberately not awaited and never rethrown: this runs while the
+  /// customer's orders are already at the broker, and losing the evidence
+  /// must not surface as an execution error.
+  void _recordBasketEvidence(KiteBasketEvidence evidence) {
+    unawaited(
+      AqApiService.instance
+          .recordPublisherBasketEvidence(evidence: evidence.toJson())
+          .catchError((Object error) {
+        debugPrint('[AqSdk] basket evidence not recorded: $error');
+      }),
+    );
   }
 
   Future<SessionToken> _mintSession(String userRef) async {
