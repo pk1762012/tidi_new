@@ -18,6 +18,7 @@ import 'BrokerSelectionPage.dart';
 import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
 import 'InvestmentModal.dart';
+import 'fund_pending_gap.dart';
 import 'repair_resume_plan.dart';
 
 class RebalanceReviewPage extends StatefulWidget {
@@ -329,6 +330,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             token: trade['token']?.toString(),
             isCaPending: trade['isCaPending'] == true,
             zerodhaTradeId: trade['zerodhaTradeId']?.toString(),
+            isFundingPending: trade['isFundingPending'] == true,
+            fundingRequired: _asDouble(trade['fundingRequired']),
+            frozenPrice: _asDouble(trade['frozenPrice']),
           ),
         );
       }
@@ -2619,6 +2623,155 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
   }
 
+  // ── FUNDING_PENDING Repair legs (Phase 2, 2026-09-20) ──
+  bool _fundPendingRecording = false;
+  bool _fundPendingRecorded = false;
+
+  /// Total rupee gap across FUNDING_PENDING BUY legs of the Repair basket
+  /// on screen. Zero outside Repair mode.
+  FundingPendingSummary get _fundingPending {
+    if (!widget.repairMode) return FundingPendingSummary.none;
+    return summarizeFundingPendingLegs(
+      actions.map(
+        (a) => {
+          'symbol': a.symbol,
+          'quantity': a.quantity,
+          'transactionType': a.type == _ActionType.buy ? 'BUY' : 'SELL',
+          'isFundingPending': a.isFundingPending,
+          'fundingRequired': a.fundingRequired,
+          'frozenPrice': a.frozenPrice,
+        },
+      ),
+      getPrice: (symbol) {
+        for (final a in actions) {
+          if (a.symbol == symbol) return a.price;
+        }
+        return 0;
+      },
+    );
+  }
+
+  /// "Add ₹X to complete this allocation" — record a `fund_pending` capital
+  /// instruction for exactly the recorded gap. The backend deploys that cash
+  /// buy-only into these legs; nothing else is recalculated. Repair itself
+  /// needs only the cash in the broker, so this is a durable record of the
+  /// customer's decision, not a prerequisite for Repair.
+  Future<void> _recordFundPendingGap() async {
+    final summary = _fundingPending;
+    if (_fundPendingRecording || summary.total <= 0) return;
+    setState(() => _fundPendingRecording = true);
+    try {
+      await AqApiService.instance.recordFundPendingInstruction(
+        userEmail: widget.email,
+        userBroker: _connectedBroker?.broker ?? 'DummyBroker',
+        modelName: widget.portfolio.modelName,
+        advisor: widget.portfolio.advisor,
+        modelId: _activeModelId,
+        gapAmount: summary.total,
+      );
+      if (!mounted) return;
+      setState(() => _fundPendingRecorded = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Funding instruction recorded. Transfer '
+            '${_inr(summary.total.ceilToDouble())} to your broker, then tap Repair.',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Could not record the funding instruction'),
+          content: Text(
+            e.toString().replaceFirst(RegExp(r'^(Bad state|Exception): '), ''),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _fundPendingRecording = false);
+    }
+  }
+
+  /// Amber panel above the Repair basket: the total waiting for funds and
+  /// the one action that resolves it. Mirrors Alphab2bapp
+  /// `RebalanceModal` `fundingPendingBox` (`604e4c8` / `eceb43c`).
+  Widget _fundingPendingCard() {
+    final summary = _fundingPending;
+    if (summary.count == 0) return const SizedBox.shrink();
+    final legs = summary.count == 1 ? 'buy leg' : 'buy legs';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.amber.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${_inr(summary.total)} across ${summary.count} $legs is waiting for funds',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Colors.amber.shade900,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'These quantities could not be funded when your plan was '
+            'calculated, even after your sales settle. They are fixed — '
+            'nothing is recalculated. Transfer the amount to your broker and '
+            'tap Repair; the broker places them as soon as the cash is there.',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: Colors.grey.shade800,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (!_fundPendingRecorded)
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _fundPendingRecording ? null : _recordFundPendingGap,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.amber.shade700,
+                  foregroundColor: Colors.white,
+                ),
+                child: Text(
+                  _fundPendingRecording
+                      ? 'Recording…'
+                      : 'Add ${_inr(summary.total.ceilToDouble())} to complete this allocation',
+                ),
+              ),
+            )
+          else
+            Text(
+              'Recorded ✓ — transfer the funds, then refresh Repair. The same '
+              'frozen legs are used; no other holding is recalculated.',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.green.shade800,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   String _inr(double? value) {
     if (value == null) return '\u2014';
     return '\u20B9${NumberFormat('#,##,###').format(value.round())}';
@@ -3159,6 +3312,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
                       if (!_calculationFailed &&
                           !(_partiallyExecuted && !_hasExecutableActions)) ...[
+                        // FUNDING_PENDING Repair legs (Phase 2) — total
+                        // waiting for funds + "Add ₹X to complete this
+                        // allocation". Renders ABOVE the legs, never
+                        // instead of them.
+                        if (widget.repairMode) _fundingPendingCard(),
                         // Summary
                         _summary(),
                         const SizedBox(height: 16),
@@ -4590,6 +4748,27 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   "$qtyText${action.price > 0 ? ' | \u20B9${action.price.toStringAsFixed(2)}' : ''}",
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                 ),
+                if (action.isFundingPending)
+                  Container(
+                    margin: const EdgeInsets.only(top: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade100,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      'Waiting for funds'
+                      '${(action.fundingRequired ?? 0) > 0 ? ' \u00B7 ${_inr(action.fundingRequired)}' : ''}',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.amber.shade900,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -4702,6 +4881,14 @@ class _RebalanceAction {
   final bool isCaPending; // Corporate action pending flag
   final String? zerodhaTradeId; // For Zerodha basket repair
 
+  /// FUNDING_PENDING Repair leg (Phase 2, ccxt `fade4998`, 2026-09-20): an
+  /// exact frozen BUY quantity the last plan could not fund even after
+  /// settlement. Placed by Repair once broker cash covers it; never
+  /// recomputed. `fundingRequired` is the rupee gap the backend recorded.
+  final bool isFundingPending;
+  final double? fundingRequired;
+  final double? frozenPrice;
+
   _RebalanceAction({
     required this.symbol,
     required this.exchange,
@@ -4711,5 +4898,8 @@ class _RebalanceAction {
     this.token,
     this.isCaPending = false,
     this.zerodhaTradeId,
+    this.isFundingPending = false,
+    this.fundingRequired,
+    this.frozenPrice,
   });
 }

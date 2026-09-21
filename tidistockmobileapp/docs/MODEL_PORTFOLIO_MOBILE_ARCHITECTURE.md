@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-09-18
+> **Last updated**: 2026-09-21
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-21 | **Repair shows FUNDING_PENDING legs + "Add ₹X to complete this allocation" (Phase 2 parity with Alphab2bapp `604e4c8` / `eceb43c`).** A BUY quantity the last frozen plan could not fund even after settlement arrives from `/rebalance/get-repair` as an exact Repair leg (`isFundingPending`, `fundingRequired`, `frozenPrice`) instead of a "Review allocation" recompute. Repair rows now carry those fields, render an amber **Waiting for funds · ₹X** chip, and an amber panel above the basket sums the gap with an **Add ₹X to complete this allocation** button that records a `fund_pending` capital instruction (`AqApiService.recordFundPendingInstruction`: `/rebalance/investment-preview` → `fundPendingEntry` → `/rebalance/insert-user-doc`; a preview that is not `status:0` with a numeric base throws — never a guessed base). The backend deploys that cash buy-only into the recorded gaps; nothing else is recalculated. Repair itself still needs only the cash in the broker. See §2.2. | `RebalanceReviewPage.dart`, `fund_pending_gap.dart` (new), `AqApiService.dart`, `test/fund_pending_gap_test.dart` |
 | 2026-09-18 | **The funding block was right; what it said was not (`015e232`).** Three presentation defects on a Dhan rebalance (₹2,80,000 intent / ₹630.49 funded / ₹81,877.75 model minimum / 3 legs fitted to ₹598.62). (1) "Buying Power Available" read **₹0** — the chain fell through to `verifiedModelCash` (*cash already verified as belonging to this model*, 0 on a first deployment) because `marginProjection` was null and `calculationCashAvailable` absent; `cashAllocatedToModel` / `activeBudget` now precede it, whole-account totals still excluded. The modal one tap later already said ₹630, so the screen contradicted itself. (2) **"Update total investment" is withheld when `reduceTo < minInvestmentValue`** — writing ₹630 against an ₹81,878 minimum permanently redefines the plan into 3 of 26 names, and it was the emphasised primary button; "Add funds" is promoted and the copy reframes on the gap to the minimum (₹81,247) not the gap to the intent (₹2,79,370). "Not now" unchanged. (3) `_lowAllowedBalanceCard` now stands down while a decision is pending; its numbers moved into the consent card. The block itself stays: a 99.8% shortfall must ask for consent. | `RebalanceReviewPage.dart`, `test/rebalance_funding_visibility_test.dart` |
 | 2026-09-18 | **A funding shortfall explains the basket; it no longer erases it (`3.0.17+120`).** Step 3 used to discard the whole calculation whenever the contract said `blocking` — including `NEEDS_TOP_UP`, where the basket has already been fitted to the funded amount — so a low Zerodha balance rendered an orange card with no numbers, `0 BUY / 0 SELL` and "No rebalance actions available". Now: the funding case keeps its legs and gains the two-choice `fundingConsent` panel (**Update total investment to ₹R** → `POST /rebalance/reduce-to-funded`, or **Add funds instead** → retry), Execute routes to that decision, a low-allowed-balance NOTE on a *successful* calculation is informational rather than a block (`status` is the discriminator, not the message), a market-value shortfall never blocks at all, the warning card always carries numbers, and a non-blocking disclosure quotes model-admitted buying power. Alphab2bapp parity (`RebalanceReviewScreen`, `LowFundsRebalanceWarning`, `b0c36ff`). | `RebalanceReviewPage.dart`, `AqApiService.dart` (`reduceToFunded`), `test/rebalance_funding_visibility_test.dart` |
 | 2026-09-17 | **Canonical broker gate after connection.** `change_broker_model_pf` and every other post-connect step now run only AFTER the connect lane has verified the saved record (SDK: `/sdk/v1/user/status`; legacy: `getUser`) — a contradicting record keeps the connect sheet open and never reaches this flow. Rebalance broker discovery (`_prefetchBroker`, `_checkBrokerConnection`) treats an unreadable canonical record as "retry, selection preserved" instead of opening the all-broker picker (`AqApiService.readUserDetails` → `UserDetailsRead.failed`). The Step-3 funds probe retries once with fresh canonical credentials when the same broker's token rotated before showing "Session Expired". Port of Alphab2bapp 1d5a943 / feafe73 / 6035f9f. Canonical detail: `BROKER_TRADING_ARCHITECTURE.md` §4 / §15 / §19. | `RebalanceReviewPage.dart`, `BrokerSelectionPage.dart`, `Phase3SdkConnectScreen.dart`, `BrokerAuthPage.dart`, `BrokerCredentialPage.dart`, `AqApiService.dart`, `utils/broker_persistence_check.dart`, `test/broker_connection_verification_test.dart` |
@@ -200,6 +201,44 @@ to the customer.
 `verifiedModelCash` — never `liveAvailableCash`, which is whole-account broker
 cash that may belong to another portfolio and makes a correctly-fitted basket
 look broken (Alphab2bapp `b0c36ff`).
+
+### 2.2 FUNDING_PENDING Repair legs (2026-09-21)
+
+Phase 2 of the allocation rules (ccxt `fade4998`, canonical
+`prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md` §5.2.0.6(e)–(f)).
+A residual BUY that survives settlement is a genuine shortfall; the backend
+carries it as an **exact** Repair leg rather than sending the customer back to
+a whole-basket recalculation. Mobile contract:
+
+- `resolveRepairResumePlan` → `normalizeRepairTrade` keeps the backend fields
+  verbatim; `RebalanceReviewPage` (repair mode) maps them onto
+  `_RebalanceAction.isFundingPending / fundingRequired / frozenPrice`.
+- Row chip: **Waiting for funds · ₹fundingRequired** (amber). The leg stays in
+  the basket; released builds already rank it optional in fit-to-cash, so an
+  unaffordable funding leg is omitted, never rejected.
+- Panel (`_fundingPendingCard`, above `_summary()` only when
+  `widget.repairMode`): `summarizeFundingPendingLegs` sums `fundingRequired`
+  (fallback `quantity × (live price ?? frozenPrice)`) across FUNDING_PENDING
+  BUY legs → *"₹X across N buy legs is waiting for funds"* + **Add ₹X to
+  complete this allocation**.
+- The button records a `fund_pending` instruction
+  (`AqApiService.recordFundPendingInstruction`): read
+  `POST /rebalance/investment-preview` → `fundPendingEntry` builds the
+  intent-v2 row (`changeMode: fund_pending`, `changeAmount: ⌈gap⌉`,
+  `amount: base + ⌈gap⌉`, `reason: complete_allocation_gap`) →
+  `POST /rebalance/insert-user-doc`. A preview that is not `status: 0` with a
+  numeric `baseInvestmentAmount` throws with a readable message — the client
+  never writes a guessed base. Success flips the panel to *"Recorded ✓ —
+  transfer the funds, then refresh Repair."*
+- `fund_pending` never routes to a full reallocation (`_allocation_amount_changed`
+  ignores it); ordinary Top up / Full amount from Modify Investment are
+  unchanged.
+
+**Parity note (2026-09-21):** the reduce-to-funded / Add-funds structure in
+§2.1 was already identical to Alphab2bapp `RebalanceReviewScreen` (same copy,
+`plan_id`-anchored write, `outcome: "reduced"` check). tidi additionally
+withholds *Update total investment* below the model minimum (`015e232`);
+Alphab2bapp does not yet have that guard.
 
 ---
 

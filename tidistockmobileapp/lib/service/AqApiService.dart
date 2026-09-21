@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart' show PublisherQuote;
 import 'package:http/http.dart' as http;
 
+import '../components/home/portfolio/fund_pending_gap.dart';
 import '../models/broker_connection.dart';
 import '../utils/broker_payload_fields.dart';
 import 'AdvisorConfigService.dart';
@@ -322,6 +323,88 @@ class AqApiService {
           }),
         )
         .timeout(const Duration(seconds: 20));
+  }
+
+  /// POST /rebalance/investment-preview — the customer's current investment
+  /// base for a model (the same preview Modify Investment reads). Response
+  /// `{ status: 0, baseInvestmentAmount, ... }`.
+  Future<http.Response> getInvestmentPreview({
+    required String userEmail,
+    required String modelName,
+    required String advisor,
+    String userBroker = 'DummyBroker',
+    String? modelId,
+  }) {
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/investment-preview'),
+          headers: _headers(),
+          body: jsonEncode({
+            'userEmail': userEmail,
+            'userBroker': userBroker,
+            'modelName': modelName,
+            'advisor': advisor,
+            'model_id': modelId ?? '',
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+  }
+
+  /// Record a `fund_pending` capital instruction (Phase 2, 2026-09-20): the
+  /// customer agreed to add exactly the recorded allocation gap of the
+  /// FUNDING_PENDING Repair legs. Refreshing Repair mints those same frozen
+  /// legs linked to the new funding authority; a later Calculate is only a
+  /// buy-only fallback for a still-unresolved gap. Ordinary Top up / Full
+  /// amount are untouched — this row never routes to a full reallocation.
+  ///
+  /// Reads `/rebalance/investment-preview` for the base, builds the row with
+  /// [fundPendingEntry], and writes it through `/rebalance/insert-user-doc`.
+  /// Throws with a customer-readable message on any refusal; never writes a
+  /// guessed base. Mirrors Alphab2bapp
+  /// `ModelPortfolioService.recordFundPendingInstruction`.
+  Future<Map<String, dynamic>> recordFundPendingInstruction({
+    required String userEmail,
+    required String modelName,
+    required String advisor,
+    required double gapAmount,
+    String userBroker = 'DummyBroker',
+    String? modelId,
+  }) async {
+    final previewResp = await getInvestmentPreview(
+      userEmail: userEmail,
+      modelName: modelName,
+      advisor: advisor,
+      userBroker: userBroker,
+      modelId: modelId,
+    );
+    final preview = previewResp.statusCode == 200 && previewResp.body.isNotEmpty
+        ? jsonDecode(previewResp.body)
+        : null;
+    final entry = fundPendingEntry(
+      preview: preview is Map ? Map<String, dynamic>.from(preview) : null,
+      gapAmount: gapAmount,
+      dateTime: DateTime.now().toUtc().toIso8601String(),
+    );
+    final resp = await insertUserDoc(
+      email: userEmail,
+      model: modelName,
+      advisor: advisor,
+      broker: userBroker,
+      modelId: modelId,
+      subscriptionAmountRaw: [entry],
+    );
+    final data = resp.body.isNotEmpty ? jsonDecode(resp.body) : null;
+    final status = data is Map ? data['status'] : null;
+    if (resp.statusCode >= 400 ||
+        status == 1 ||
+        status == 2 ||
+        (data is Map && data['success'] == false)) {
+      throw StateError(
+        (data is Map ? data['message']?.toString() : null) ??
+            'The funding instruction was not saved.',
+      );
+    }
+    return entry;
   }
 
   // ---------------------------------------------------------------------------

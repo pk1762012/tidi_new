@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-09-18
+> **Last updated**: 2026-09-21
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-21 | **The SDK OAuth WebView no longer fails silently (Flutter SDK `develop`, `webview_auth_flow.dart`).** Two blank-screen classes from the 2026-09-19 tidi report: (1) Upstox answered the authorization dialog with a raw JSON document (`UDAPI100016 Invalid Credentials`) that the WebView rendered verbatim, Chrome "Pretty print" checkbox included — `_checkForJsonErrorPage` (port of legacy `BrokerAuthPage._checkForJsonErrorPage`) reads `document.body.innerText` on `onPageFinished`, `parseBrokerJsonErrorPage` turns `{status:"error", errors:[…]}` / `{status, message}` into a sentence, and the flow raises `SdkRequestError('broker_page_error', 0, detail)` so `Phase3SdkConnectScreen._onError` drops back to the form with the reason + a broker hint (Upstox: check client_id / Redirect URL; a just-created app can take minutes to propagate — the same key worked 22 min later). (2) ICICI Direct's login is a 370-byte trampoline that JS-POSTs to `tradelogin`; a slow or failed load showed a white page with no message — the WebView phase now draws a `LinearProgressIndicator` + "Loading … login…" from `onProgress`, and a main-frame `onWebResourceError` raises `broker_page_load_failed` with the host + description (sub-resource errors ignored; an error on a callback URL still exchanges). Pinned by SDK `test/broker_page_error_test.dart`. Server-side findings from the same report are in `prod-alphaquark-github/docs/server_issues/2026-09-21-tidi-sdk-connect-502-icici-checksum-upstox-udapi100016.md`. | §4 Mobile Flow |
 | 2026-09-19 | **Upstox token exchange preserves the exact tenant Redirect URL (SDK `develop`).** The Tidi authorize request used `https://tidi.alphaquark.in/stock-recommendation`, but the Flutter SDK omitted `redirectUrl` from `/exchange-token`; the backend therefore redeemed the valid code with its legacy `prod.alphaquark.in` fallback. Upstox requires an exact redirect match and returned HTTP 401, surfaced to the app as `non_json_response (HTTP 502)`. The Flutter and RN WebView flows now carry the original redirect through token exchange; aq_backend `9b3ab6c` also derives the tenant URL when older APKs omit it, so installed builds recover without waiting for an APK update. Release bumped to `3.0.21+124`. | Connect lane; `WebViewBrokerAuthFlow` |
 | 2026-09-18 | **A broker rejection now names the cause instead of our error code (`015e232`).** The connect screen rendered `broker_login_url_missing (HTTP 400)` (Upstox) and `broker_persist_failed (HTTP 400)` (ICICI) and nothing else, while the reasons sat in the response body under `upstream`: Upstox `UDAPI100068` *"Check your 'client_id' and 'redirect_uri'; one or both are incorrect."* and Breeze *"Authentication Fail :: Invalid Checksum."* — both self-service fixes in the broker's own developer portal. `_reasonFrom()` mines `detail` first, then `raw['upstream']` (incl. `errors[]` / `data`), so it works against backends that predate the paired `detail` change (aq_backend `439532f`). The human sentence leads; the code moved to a small secondary line. The "Dedicated IP required" panel is KEPT — it is pre-connect setup guidance already scoped to the eight whitelist brokers by `EgressIpCallout._whitelistBrokers`, and hiding it on error would break genuine IP cases. | Connect lane; file reference |
 | 2026-09-18 | **A low broker balance no longer hides the rebalance basket (`3.0.17+120`).** Step 3 discarded every leg whenever the calculate contract said `blocking`, including the funding case where the basket was already fitted to available money. It now renders the legs plus the two-choice funding decision (`reduce-to-funded` / add funds), treats a low-allowed-balance note on a successful calculation as informational, never blocks on a market-value shortfall, and always shows the amount still needed. Canonical detail: `MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §2.1. | §11, §19, §20, §21 |
@@ -229,6 +230,25 @@ invalidated, one bounded retry) and returns the connected slot. It **no longer
 fabricates** a credential-less `status: 'connected'` `BrokerConnection` when
 the slot is missing — it stays in the modal with "could not be confirmed yet,
 tap again to retry". That stub was exactly the "login ≠ saved" path.
+
+#### WebView page failures are surfaced, not blank (2026-09-21)
+
+Between steps 3 and 5 the SDK lane (`aq_mobile_sdk` `WebViewBrokerAuthFlow`)
+used to render only the raw WebView. Two things a broker page does instead of a
+login form now produce a message on the connect screen (via
+`Phase3SdkConnectScreen._onError`, which drops back to the credential form with
+the reason on top):
+
+| What the broker did | Detection | Error raised |
+|---|---|---|
+| Answered the OAuth dialog with a JSON error document (Upstox `{"status":"error","errors":[{"errorCode":"UDAPI100016","message":"Invalid Credentials"}]}`; Zerodha `{"status":"error","message":"Invalid or expired …"}`) — the WebView showed the JSON verbatim with Chrome's "Pretty print" checkbox | `onPageFinished` → `document.body.innerText` → `parseBrokerJsonErrorPage` (first `{` … last `}`, ≤ 4 KB, `status:"error"` / `errors[]`); never on a callback URL | `broker_page_error` — *"Invalid Credentials (UDAPI100016). Check that the API key belongs to your Upstox app and that the Redirect URL … If you just created or edited the app, wait a few minutes and try again."* |
+| Main-frame load failed (DNS / TLS / timeout / offline) — ICICI Direct's `apiuser/login` is a 370-byte trampoline that JS-POSTs to `tradelogin`, so a stalled second hop was a white page | `onWebResourceError` with `isForMainFrame != false`; sub-resource errors ignored; an error ON a callback URL still exchanges | `broker_page_load_failed` — *"The ICICI Direct login page could not be loaded (api.icicidirect.com): <description>. Check your internet connection and try again."* |
+| Still loading | `onProgress` → thin `LinearProgressIndicator` + "Loading ICICI Direct login…" over the WebView until 100 % | — |
+
+Both errors fire at most once per attempt (`_pageErrorRaised`) and never after
+the exchange started (`_exchanged`). Pinned by the SDK's
+`test/broker_page_error_test.dart`. The legacy lane (`BrokerAuthPage`) already
+had `_checkForJsonErrorPage`; this brings the SDK lane to the same behaviour.
 
 ### Web Flow
 
