@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'ReviewBrokerRecordsSheet.dart';
+import '../../../utils/indian_mobile.dart';
 
 class BrokerCredentialPage extends StatefulWidget {
   final String email;
@@ -299,7 +300,13 @@ class _BrokerCredentialPageState extends State<BrokerCredentialPage> {
       uid: uid,
       apiKey: values['apiKey']!,
       secretKey: values['secretKey']!,
-      mobileNumber: '+91${values['mobileNumber']}',
+      // NEVER '+91${...}' — the stored/pre-filled value may already carry a
+      // country code, and the doubled form is rejected by the backend
+      // (2026-09-21 Kotak lockout). Falls back to the raw value so the
+      // server can answer with its own message rather than us sending
+      // something silently different from what the customer typed.
+      mobileNumber: toE164IndianMobile(values['mobileNumber']) ??
+          values['mobileNumber']!,
       mpin: values['mpin']!,
       ucc: values['ucc']!,
       totp: values['totp']!,

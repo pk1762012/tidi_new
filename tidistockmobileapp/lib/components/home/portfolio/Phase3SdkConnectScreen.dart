@@ -66,6 +66,7 @@ import '../../../service/CacheService.dart';
 import '../../../widgets/BrokerHelpSection.dart';
 import '../../../widgets/EgressIpCallout.dart';
 import 'ReviewBrokerRecordsSheet.dart';
+import '../../../utils/indian_mobile.dart';
 
 class Phase3SdkConnectScreen extends StatefulWidget {
   final String email;
@@ -555,25 +556,16 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
   }
 
   /// `+91 9876543210` / `09876543210` / `98765 43210` / `+919876543210`
-  /// / bare `9876543210` → `+919876543210`. Anything that doesn't
-  /// reduce to 10 digits passes through unchanged so the strict regex
-  /// pattern can reject it with the existing patternError. Idempotent
+  /// / `+91+919876543210` / bare `9876543210` → `+919876543210`. Anything
+  /// that doesn't reduce to 10 digits passes through unchanged so the strict
+  /// regex pattern can reject it with the existing patternError. Idempotent
   /// (`f(f(x)) == f(x)`) per the SDK's contract for transformValue.
-  static String _normaliseKotakMobile(String input) {
-    final digits = input.replaceAll(RegExp(r'\D'), '');
-    String tenDigits;
-    if (RegExp(r'^91\d{10}$').hasMatch(digits)) {
-      tenDigits = digits.substring(2);
-    } else if (RegExp(r'^0\d{10}$').hasMatch(digits)) {
-      tenDigits = digits.substring(1);
-    } else if (RegExp(r'^\d{10}$').hasMatch(digits)) {
-      tenDigits = digits;
-    } else {
-      // Can't normalise — return raw so the pattern can reject.
-      return input;
-    }
-    return '+91$tenDigits';
-  }
+  ///
+  /// Delegates to `utils/indian_mobile.dart`: the local version handled only
+  /// ONE country-code prefix, so it could not reduce the doubled
+  /// `+91+91…` form that a re-prefilled reconnect form produces.
+  static String _normaliseKotakMobile(String input) =>
+      toE164IndianMobile(input) ?? input;
 
   /// Dig the human-readable reason out of an SDK error.
   ///
