@@ -12,6 +12,7 @@ import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:tidistockmobileapp/widgets/FCMHandler.dart';
 import 'package:tidistockmobileapp/firebase_options.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,17 @@ Future<void> main() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    // Uncaught framework and Dart errors reach Crashlytics; release builds
+    // only, so a debug run keeps the red screen. Until 2026-09-22 a crash
+    // ("the app suddenly exited while typing the Zerodha OTP") left no trace
+    // anywhere — Play Console vitals were the only signal.
+    if (kReleaseMode) {
+      FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+      PlatformDispatcher.instance.onError = (error, stack) {
+        FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+        return true;
+      };
+    }
 
     FirebaseMessaging messaging = FirebaseMessaging.instance;
     await messaging.requestPermission(alert: true, badge: true, sound: true);

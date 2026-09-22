@@ -385,10 +385,44 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
             const Duration(seconds: 10),
             onTimeout: () => <String, PortfolioRebalanceStatus>{},
           );
-      if (mounted) setState(() => _rebalanceStatusMap = statuses);
+      if (mounted) {
+        setState(() {
+          _rebalanceStatusMap = statuses;
+          _reconnectBroker = connectedBroker != null &&
+                  RebalanceStatusService.brokerReconnectNeeded(
+                    _userEmail!,
+                    connectedBroker,
+                  )
+              ? connectedBroker
+              : null;
+        });
+      }
     } catch (e) {
       debugPrint('[PortfolioSummaryCard] fetchRebalanceStatuses error: $e');
     }
+  }
+
+  /// Broker the server last asked us to reconnect, or null.
+  String? _reconnectBroker;
+
+  Widget _reconnectHint() {
+    final broker = _reconnectBroker;
+    if (broker == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: Row(
+        children: [
+          const Icon(Icons.link_off, size: 14, color: Colors.orangeAccent),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Reconnect $broker to check your latest orders.',
+              style: const TextStyle(color: Colors.orangeAccent, fontSize: 11.5),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -524,6 +558,7 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _reconnectHint(),
               // Portfolio name + risk badge + stock count
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
@@ -735,7 +770,8 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
             userBroker: broker?.broker ?? status?.broker,
           );
         }
-        // Refresh status on return
+        // Refresh status on return; a reconnect may have happened there.
+        RebalanceStatusService.clearAllRepairBackoff(_userEmail);
         await _fetchRebalanceStatuses();
       },
       child: Container(

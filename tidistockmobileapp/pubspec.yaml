@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 3.0.24+127
+version: 3.0.25+128
 
 environment:
   sdk: ^3.9.2
@@ -67,6 +67,10 @@ dependencies:
   # Updated Firebase packages to latest stable to fix build issues
   firebase_core: ^4.0.0
   firebase_messaging: ^16.0.0
+  # Crash capture (2026-09-22): QA reported the app exiting during a Kite OTP
+  # with no telemetry to chase — there was none. Uncaught Flutter + Dart errors
+  # go to Firebase Crashlytics (same project as auth/messaging).
+  firebase_crashlytics: ^5.0.0
   flutter_local_notifications: ^19.4.0
   package_info_plus: ^8.3.1
   flutter_feather_icons: ^2.0.0

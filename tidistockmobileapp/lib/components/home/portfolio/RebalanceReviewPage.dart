@@ -5,6 +5,7 @@ import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
+import 'package:tidistockmobileapp/utils/market_hours.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_stock.dart';
 import 'package:tidistockmobileapp/models/rebalance_entry.dart';
@@ -1192,10 +1193,41 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         );
         return [];
       }
+
+      // A refusal (409 PUBLISHER_RECONCILIATION_PENDING, 503
+      // RECONCILIATION_CHECK_UNAVAILABLE, …) carries the reason and the one
+      // action that can clear it. Dropping it here showed "We could not
+      // verify this rebalance with your broker. Reconnect or refresh" for a
+      // barrier that a reconnect cannot clear (QA 2026-09-21, item 2: an
+      // OPEN circuit-locked order, then a rolled-day claim).
+      _serverErrorMessage = _refusalMessage(resp.body) ?? _serverErrorMessage;
     } catch (e) {
       debugPrint('[RebalanceReview] rebalanceCalculate error: $e');
     }
     return null;
+  }
+
+  /// The server's own sentence for a non-2xx calculate, with its next action.
+  static String? _refusalMessage(String body) {
+    try {
+      final data = jsonDecode(body);
+      if (data is! Map) return null;
+      final message = (data['message'] ?? '').toString().trim();
+      if (message.isEmpty) return null;
+      final recovery = data['accountRecovery'];
+      final label = recovery is Map && recovery['nextAction'] is Map
+          ? (recovery['nextAction']['label'] ?? '').toString().trim()
+          : '';
+      final retry = data['retryAfterSeconds'];
+      final hint = <String>[
+        if (label.isNotEmpty) 'Next: $label.',
+        if (retry is num && retry > 0)
+          'We re-check automatically; try again in ${retry.round()}s.',
+      ].join(' ');
+      return hint.isEmpty ? message : '$message $hint';
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Re-call server-side calculation with the actual connected broker.
@@ -2137,6 +2169,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         {...orders[index], 'clientTradeId': '$clientAdviceId:$index'},
     ];
 
+    // The server refuses after 15:30 IST (MARKET_CLOSED) — say so before the
+    // tap, not after a spinner. Holidays are the server's call; this only
+    // covers the clock and the weekend, and the customer can still proceed.
+    if (isNseClosedNow() && !await _confirmOutsideMarketHours()) return;
+
     try {
       if (mounted) setState(() => loading = true);
       final result = await sdk.client.executeAdvice({
@@ -2156,6 +2193,36 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }, pollTimeoutMs: 45000);
 
       if (!mounted) return;
+      // The server refused before dispatch (MARKET_CLOSED, expired broker
+      // session, drifted plan): nothing was placed, so there is no execution
+      // to show. Stay here and say why. Until 2026-09-22 this pushed a
+      // zero-row status page under "This order intent is already active…".
+      if (result['notSent'] == true) {
+        final recovery = result['recovery'];
+        final message = recovery is Map
+            ? (recovery['message'] ?? '').toString()
+            : '';
+        final reconnect = recovery is Map &&
+            recovery['recoveryAction'] == 'reconnect_broker';
+        setState(() => loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              message.isNotEmpty
+                  ? message
+                  : 'Your broker did not receive these orders. Nothing was placed.',
+            ),
+            backgroundColor: reconnect ? Colors.red.shade700 : Colors.orange,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+        if (reconnect) {
+          // The stored session is dead; the existing reconnect gate handles
+          // the broker-specific form.
+          _connectedBroker = null;
+        }
+        return;
+      }
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -2207,6 +2274,32 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       );
       setState(() => loading = false);
     }
+  }
+
+  Future<bool> _confirmOutsideMarketHours() async {
+    if (!mounted) return false;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Market is closed'),
+        content: const Text(
+          'NSE trades Monday to Friday, 09:15–15:30 IST. Orders placed now '
+          'will be refused by the broker. Come back during market hours, or '
+          'continue if you know the market is open today.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('OK'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Continue anyway'),
+          ),
+        ],
+      ),
+    );
+    return proceed == true;
   }
 
   /// Check broker connection before execution. Returns a connected broker or null.

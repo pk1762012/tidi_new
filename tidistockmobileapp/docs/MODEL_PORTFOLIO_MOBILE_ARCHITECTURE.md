@@ -535,6 +535,52 @@ Rollout controls:
 - Store rollout remains staged; backend activation support is deployed before
   the mobile build, and no minimum-version hard block is raised during soak.
 
+## 12. Refusals are shown, not spun (22 September 2026)
+
+QA Tab 4 (21 Sep) reduced to three things the app did with a server refusal.
+
+**Execute after market close.** `/sdk/v1/orders/place-rebalance` relays ccxt's
+`409 MARKET_CLOSED` ("The market is closed. No rebalance orders were sent…").
+The SDK used to return a zero-row `paused/active_intent` result **without
+closing its full-screen overlay**, so "Preparing trades…" stayed above every
+route until the process died, and this page pushed a zero-row
+`ExecutionStatusPage`. Now (SDK `5641423`) the overlay always closes and the
+result carries `notSent: true`, `code`, and `recovery.message` = the server's
+sentence (`recovery.reason` ∈ `market_closed` / `broker_session_expired` /
+`recalculate_required` / `placement_refused`; `recoveryAction: reconnect_broker`
+when the session is dead). `RebalanceReviewPage._executeRebalance` shows that
+sentence in a snackbar and **stays on the review page** (`loading=false`); a
+`reconnect_broker` refusal also drops `_connectedBroker` so the existing gate
+re-runs. Before the tap, `isNseClosedNow()` (`lib/utils/market_hours.dart`,
+09:15–15:30 IST Mon–Fri, holidays left to the server) offers *OK / Continue
+anyway* — a hint, not a gate.
+
+**Calculate refused (409 `PUBLISHER_RECONCILIATION_PENDING`, 503
+`RECONCILIATION_CHECK_UNAVAILABLE`).** `_fetchServerRebalance` dropped every
+non-2xx body, so `_initRebalance` fell back to "We could not verify this
+rebalance with your broker. Reconnect or refresh" — for a barrier a reconnect
+cannot clear (an OPEN circuit-locked order; a rolled-day claim). `_refusalMessage`
+now renders the server's `message` (which ccxt `4bccf47d` suffixes with the
+concrete blocker: *"Still working at your broker: BUY 3 TAPARIA (open, order
+2609…)"* / *"Unverified: BRIDGESE 6 (test, batch rbp_1efc…)"*), plus
+`accountRecovery.nextAction.label` and `retryAfterSeconds`.
+
+**Home-card poll.** `PortfolioSummaryCard` refreshes every 60 s through
+`RebalanceStatusService._fetchCanonicalDeployments` → `/rebalance/get-repair`,
+which is a full broker-verified repair server-side. On a non-2xx the service
+now remembers the `accountRecovery` per `(email, broker)` and holds off (10 min
+for `broker_auth_required`/`broker_snapshot_unavailable`, 5 min for other 503s,
+2 min otherwise); `brokerReconnectNeeded()` drives a *"Reconnect Zerodha to
+check your latest orders."* line on each card. Returning from a portfolio page
+(`clearAllRepairBackoff`) asks again immediately. Before this, one expired
+Zerodha token produced ~70 verified repairs an hour and no hint.
+
+Also in this build: Firebase Crashlytics (`firebase_crashlytics`, release-only
+`FlutterError.onError` + `PlatformDispatcher.onError` in `main.dart`) — the
+"app exited during the Zerodha OTP" report had no telemetry to chase; and the
+Current Holdings summary tiles share one precision (`lib/utils/summary_rupees.dart`:
+paise below ₹1,000) with a signed loss, instead of "₹205 / ₹205 / −0.2% (₹1)".
+
 ## 11. File Reference
 
 | File | Purpose |
@@ -551,7 +597,9 @@ Rollout controls:
 | `lib/components/home/portfolio/Phase3SdkConnectScreen.dart` | SDK broker credential/OAuth connection and reconnection |
 | `lib/service/AqSdkService.dart` | Firebase-authenticated tenant session mint and shared SDK client |
 | `lib/service/OrderExecutionService.dart` | Order execution (real broker + DummyBroker) |
-| `lib/widgets/PortfolioSummaryCard.dart` | Market page portfolio cards with status |
+| `lib/widgets/PortfolioSummaryCard.dart` | Market page portfolio cards with status; reconnect hint (§12) |
+| `lib/utils/market_hours.dart` | **(NEW, §12)** NSE clock pre-check before Execute |
+| `lib/utils/summary_rupees.dart` | **(NEW, §12)** shared tile precision for Invested/Current/P&L |
 | `lib/models/model_portfolio.dart` | Portfolio data model |
 | `lib/models/rebalance_entry.dart` | RebalanceHistoryEntry + SubscriberExecution models |
 | `lib/service/AdvisorConfigService.dart` | **(NEW, §9.1)** Fail-open `frontend-config` + `app-advisor` fetch — feeds `rebalanceFreezePlan`/`repairFreezePlan` and the update-gate fields |

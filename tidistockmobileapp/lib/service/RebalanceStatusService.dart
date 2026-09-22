@@ -255,12 +255,66 @@ class RebalanceStatusService {
     return matched;
   }
 
+  /// `/rebalance/get-repair` runs a full broker-verified repair on the server
+  /// for every call. The home card refreshes every 60 s; when the answer is a
+  /// refusal the app cannot act on by itself (a dead broker session answers
+  /// 503 `broker_auth_required`), re-asking every minute changes nothing —
+  /// on 2026-09-22 one account produced ~70 such calls in an hour. Remember
+  /// the refusal per account and hold off; the customer's next reconnect or
+  /// an explicit refresh clears it.
+  static final Map<String, DateTime> _repairBackoffUntil = {};
+  static final Map<String, Map<String, dynamic>> _lastAccountRecovery = {};
+
+  static String _accountKey(String email, String broker) =>
+      '${email.toLowerCase()}|${broker.toLowerCase()}';
+
+  /// The last `accountRecovery` refusal for this account, if the server is
+  /// asking the customer for something (e.g. `nextAction.code == 'reconnect'`).
+  static Map<String, dynamic>? lastAccountRecovery(String email, String broker) =>
+      _lastAccountRecovery[_accountKey(email, broker)];
+
+  /// True when the server's last answer asked for a broker reconnect.
+  static bool brokerReconnectNeeded(String email, String broker) {
+    final recovery = lastAccountRecovery(email, broker);
+    final next = recovery?['nextAction'];
+    return next is Map && next['code'] == 'reconnect';
+  }
+
+  /// Forget a refusal (after a reconnect, or an explicit refresh).
+  static void clearRepairBackoff(String email, String broker) {
+    _repairBackoffUntil.remove(_accountKey(email, broker));
+    _lastAccountRecovery.remove(_accountKey(email, broker));
+  }
+
+  static void clearAllRepairBackoff(String? email) {
+    if (email == null || email.isEmpty) return;
+    final prefix = '${email.toLowerCase()}|';
+    _repairBackoffUntil.removeWhere((k, _) => k.startsWith(prefix));
+    _lastAccountRecovery.removeWhere((k, _) => k.startsWith(prefix));
+  }
+
+  static Duration _backoffFor(int statusCode, Map<String, dynamic>? recovery) {
+    final reason = (recovery?['reason'] ?? '').toString();
+    if (reason == 'broker_auth_required' || reason == 'broker_snapshot_unavailable') {
+      return const Duration(minutes: 10);
+    }
+    if (statusCode == 503) return const Duration(minutes: 5);
+    return const Duration(minutes: 2);
+  }
+
   static Future<Map<String, Map<String, dynamic>>> _fetchCanonicalDeployments(
     String email,
     String broker,
     List<dynamic> subscriptions,
   ) async {
     if (broker.isEmpty || broker.toLowerCase() == 'dummybroker') return {};
+    final backoffUntil = _repairBackoffUntil[_accountKey(email, broker)];
+    if (backoffUntil != null && DateTime.now().isBefore(backoffUntil)) {
+      debugPrint(
+        '[RebalanceStatusService] get-repair held back for $broker until $backoffUntil',
+      );
+      return {};
+    }
     final grouped = <String, Set<String>>{};
     for (final raw in subscriptions.whereType<Map>()) {
       final model = raw['model'] is Map ? raw['model'] as Map : raw;
@@ -286,7 +340,26 @@ class RebalanceStatusService {
             advisor: entry.key,
             userBroker: broker,
           );
-          if (response.statusCode != 200) return;
+          if (response.statusCode != 200) {
+            Map<String, dynamic>? recovery;
+            try {
+              final decoded = json.decode(response.body);
+              if (decoded is Map && decoded['accountRecovery'] is Map) {
+                recovery = Map<String, dynamic>.from(decoded['accountRecovery']);
+              }
+            } catch (_) {}
+            final key = _accountKey(email, broker);
+            _repairBackoffUntil[key] =
+                DateTime.now().add(_backoffFor(response.statusCode, recovery));
+            if (recovery != null) _lastAccountRecovery[key] = recovery;
+            debugPrint(
+              '[RebalanceStatusService] get-repair ${response.statusCode} '
+              'reason=${recovery?['reason']} — backing off',
+            );
+            return;
+          }
+          _repairBackoffUntil.remove(_accountKey(email, broker));
+          _lastAccountRecovery.remove(_accountKey(email, broker));
           final body = json.decode(response.body);
           final rows = body is Map && body['models'] is List
               ? body['models'] as List

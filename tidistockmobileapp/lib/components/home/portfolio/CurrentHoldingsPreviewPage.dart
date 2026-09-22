@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
+import 'package:tidistockmobileapp/utils/summary_rupees.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/LivePriceService.dart';
@@ -526,6 +527,8 @@ class _CurrentHoldingsPreviewPageState
   double get _totalPnl => _totalCurrent - _totalInvested;
   double get _totalPnlPct =>
       _totalInvested > 0 ? (_totalPnl / _totalInvested) * 100 : 0;
+  bool get _allPricesAvailable =>
+      _stocks.isNotEmpty && _stocks.every((stock) => stock.ltp > 0);
 
   // ---------------------------------------------------------------------------
   // Edit Mode Actions (matches prod MPStatusModal)
@@ -963,7 +966,7 @@ class _CurrentHoldingsPreviewPageState
           Expanded(
             child: _summaryItem(
               'Invested',
-              '₹${_currencyFmt.format(_totalInvested.round())}',
+              _summaryRupees(_totalInvested),
               const Color(0xFF424242),
             ),
           ),
@@ -971,7 +974,7 @@ class _CurrentHoldingsPreviewPageState
           Expanded(
             child: _summaryItem(
               'Current',
-              '₹${_currencyFmt.format(_totalCurrent.round())}',
+              _allPricesAvailable ? _summaryRupees(_totalCurrent) : '—',
               const Color(0xFF424242),
             ),
           ),
@@ -979,16 +982,26 @@ class _CurrentHoldingsPreviewPageState
           Expanded(
             child: _summaryItem(
               'P&L',
-              '${isProfit ? '+' : ''}${_totalPnlPct.toStringAsFixed(1)}%',
+              _allPricesAvailable
+                  ? '${isProfit ? '+' : ''}${_totalPnlPct.toStringAsFixed(2)}%'
+                  : '—',
               pnlColor,
-              subtitle:
-                  '${isProfit ? '+' : ''}₹${_currencyFmt.format(_totalPnl.abs().round())}',
+              subtitle: _allPricesAvailable
+                  ? '${isProfit ? '+' : '−'}${_summaryRupees(_totalPnl.abs())}'
+                  : 'Price pending',
             ),
           ),
         ],
       ),
     );
   }
+
+  /// One precision for all three tiles. Rounding Invested and Current to
+  /// whole rupees separately while P&L came from the unrounded totals gave
+  /// QA "Invested ₹205 · Current ₹205 · P&L −0.2% (₹1)" (2026-09-21, item 1):
+  /// the numbers were 205.4 / 204.9 / −0.5 and the loss lost its sign.
+  static String _summaryRupees(double amount) =>
+      '₹${summaryRupees(amount)}';
 
   Widget _summaryItem(
     String label,
@@ -1151,7 +1164,7 @@ class _CurrentHoldingsPreviewPageState
               children: [
                 Text(
                   s.ltp > 0
-                      ? '${isProfit ? '+' : ''}${s.pnlPct.toStringAsFixed(1)}%'
+                      ? '${isProfit ? '+' : ''}${s.pnlPct.toStringAsFixed(2)}%'
                       : '—',
                   style: TextStyle(
                     fontSize: 12,
@@ -1161,7 +1174,7 @@ class _CurrentHoldingsPreviewPageState
                 ),
                 if (s.ltp > 0)
                   Text(
-                    '${isProfit ? '+' : '-'}₹${_currencyFmt.format(s.pnl.abs().round())}',
+                    '${isProfit ? '+' : '−'}${_summaryRupees(s.pnl.abs())}',
                     style: TextStyle(fontSize: 10, color: pnlColor),
                   ),
               ],

@@ -37,6 +37,7 @@ class DdpiAuthPage extends StatefulWidget {
 class _DdpiAuthPageState extends State<DdpiAuthPage> {
   String _state = 'info'; // info, loading, webview, success, error
   String? _errorMessage;
+  String? _noticeMessage;
   WebViewController? _webViewController;
   bool _callbackHandled = false;
   bool _manualConfirmed = false;
@@ -219,20 +220,24 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       return;
     }
 
-    // Step 1: Generate TPIN
+    // Step 1 is best-effort. A TPIN may already have reached the customer, and
+    // the CDSL form returned by submit-holdings is where that TPIN is entered.
+    // Never gate the form on the resend endpoint (QA 2026-09-21, Fyers #1).
     debugPrint('[EdisAuth:Fyers] Step 1: generate tpin');
-    final tpinResp = await AqApiService.instance.fyersGenerateTpin(
-      clientId: clientId,
-      accessToken: accessToken,
-    );
-    debugPrint('[EdisAuth:Fyers] tpin status=${tpinResp.statusCode}');
-
-    if (tpinResp.statusCode != 200) {
-      setState(() {
-        _state = 'error';
-        _errorMessage = 'Failed to generate TPIN (${tpinResp.statusCode}).';
-      });
-      return;
+    try {
+      final tpinResp = await AqApiService.instance.fyersGenerateTpin(
+        clientId: clientId,
+        accessToken: accessToken,
+      );
+      debugPrint('[EdisAuth:Fyers] tpin status=${tpinResp.statusCode}');
+      if (tpinResp.statusCode != 200) {
+        _noticeMessage =
+            'A new TPIN could not be sent. Enter the TPIN you already received.';
+      }
+    } catch (error) {
+      debugPrint('[EdisAuth:Fyers] TPIN resend failed (continuing): $error');
+      _noticeMessage =
+          'A new TPIN could not be sent. Enter the TPIN you already received.';
     }
 
     // Step 2: Submit holdings
@@ -458,6 +463,23 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
         menu: _pageTitle,
         child: Column(
           children: [
+            if (_noticeMessage != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                color: Colors.amber.shade50,
+                child: Text(
+                  _noticeMessage!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.amber.shade900,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             Expanded(
               child: WebViewWidget(controller: _webViewController!),
             ),
