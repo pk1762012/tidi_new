@@ -17,8 +17,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 ///   - Others:    Manual instructions + confirmation checkbox
 class DdpiAuthPage extends StatefulWidget {
   final BrokerConnection broker;
+
   /// Sell order symbols with ISINs/exchanges for EDIS flows that need them.
   final List<Map<String, dynamic>> sellOrders;
+
   /// User email — needed to persist EDIS status via PUT /api/update-edis-status
   /// (matching prod DdpiModal.js).
   final String? email;
@@ -48,7 +50,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
   bool get _isZerodha => _brokerLower == 'zerodha';
   bool get _isDhan => _brokerLower == 'dhan';
   bool get _isFyers => _brokerLower == 'fyers';
-  bool get _isAngelOne => _brokerLower == 'angel one' || _brokerLower == 'angelone';
+  bool get _isAngelOne =>
+      _brokerLower == 'angel one' || _brokerLower == 'angelone';
   bool get _isManualBroker =>
       !_isZerodha && !_isDhan && !_isFyers && !_isAngelOne;
 
@@ -62,7 +65,11 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
   // ---------------------------------------------------------------------------
 
   Future<void> _startAuthorization() async {
-    setState(() => _state = 'loading');
+    setState(() {
+      _state = 'loading';
+      _errorMessage = null;
+      _noticeMessage = null;
+    });
 
     try {
       if (_isZerodha) {
@@ -102,15 +109,20 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     String? decryptedSecretKey;
     try {
       if (widget.broker.apiKey != null && widget.broker.apiKey!.isNotEmpty) {
-        decryptedApiKey = BrokerCryptoService.instance
-            .decryptCredential(widget.broker.apiKey!);
+        decryptedApiKey = BrokerCryptoService.instance.decryptCredential(
+          widget.broker.apiKey!,
+        );
       }
-      if (widget.broker.secretKey != null && widget.broker.secretKey!.isNotEmpty) {
-        decryptedSecretKey = BrokerCryptoService.instance
-            .decryptCredential(widget.broker.secretKey!);
+      if (widget.broker.secretKey != null &&
+          widget.broker.secretKey!.isNotEmpty) {
+        decryptedSecretKey = BrokerCryptoService.instance.decryptCredential(
+          widget.broker.secretKey!,
+        );
       }
     } catch (e) {
-      debugPrint('[EdisAuth:Zerodha] credential decryption failed (using as-is): $e');
+      debugPrint(
+        '[EdisAuth:Zerodha] credential decryption failed (using as-is): $e',
+      );
     }
 
     final response = await AqApiService.instance.zerodhaAuthSell(
@@ -134,7 +146,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     } else {
       setState(() {
         _state = 'error';
-        _errorMessage = 'Failed to initiate DDPI authorization (${response.statusCode}).';
+        _errorMessage =
+            'Failed to initiate DDPI authorization (${response.statusCode}).';
       });
     }
   }
@@ -179,7 +192,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       exchange = (first['exchange'] ?? 'NSE').toString();
     }
 
-    debugPrint('[EdisAuth:Dhan] Step 2: enter-tpin (isin=$isin, symbol=$symbol)');
+    debugPrint(
+      '[EdisAuth:Dhan] Step 2: enter-tpin (isin=$isin, symbol=$symbol)',
+    );
     final enterResp = await AqApiService.instance.dhanEnterTpin(
       clientId: clientId,
       accessToken: accessToken,
@@ -246,7 +261,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       clientId: clientId,
       accessToken: accessToken,
     );
-    debugPrint('[EdisAuth:Fyers] submit-holdings status=${submitResp.statusCode}');
+    debugPrint(
+      '[EdisAuth:Fyers] submit-holdings status=${submitResp.statusCode}',
+    );
 
     if (submitResp.statusCode == 200) {
       final data = jsonDecode(submitResp.body);
@@ -262,7 +279,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     } else {
       setState(() {
         _state = 'error';
-        _errorMessage = 'Failed to get holdings form (${submitResp.statusCode}).';
+        _errorMessage =
+            'Failed to get holdings form (${submitResp.statusCode}).';
       });
     }
   }
@@ -284,7 +302,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       clientId: clientId,
       jwtToken: jwtToken,
     );
-    debugPrint('[EdisAuth:AngelOne] verify-dis status=${verifyResp.statusCode}');
+    debugPrint(
+      '[EdisAuth:AngelOne] verify-dis status=${verifyResp.statusCode}',
+    );
 
     if (verifyResp.statusCode == 200) {
       final data = jsonDecode(verifyResp.body);
@@ -309,7 +329,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       if (dpId.isEmpty && reqId.isEmpty) {
         setState(() {
           _state = 'error';
-          _errorMessage = 'CDSL form data not available. ${data['error'] ?? ''}';
+          _errorMessage =
+              'CDSL form data not available. ${data['error'] ?? ''}';
         });
         return;
       }
@@ -319,7 +340,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           ? 'https://prod.alphaquark.in/stock-recommendation'
           : 'https://test.alphaquark.in/stock-recommendation';
 
-      final html = '''
+      final html =
+          '''
 <!DOCTYPE html>
 <html>
 <script>window.onload = function() { document.getElementById("submitBtn").click(); }</script>
@@ -339,7 +361,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     } else {
       setState(() {
         _state = 'error';
-        _errorMessage = 'Failed to verify EDIS status (${verifyResp.statusCode}).';
+        _errorMessage =
+            'Failed to verify EDIS status (${verifyResp.statusCode}).';
       });
     }
   }
@@ -427,14 +450,20 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
   ///   PUT /api/update-edis-status { uid, is_authorized_for_sell: true, user_broker }
   Future<void> _persistEdisStatus() async {
     if (widget.email == null || widget.email!.isEmpty) {
-      debugPrint('[EdisAuth:$_brokerName] No email provided, skipping EDIS status update');
+      debugPrint(
+        '[EdisAuth:$_brokerName] No email provided, skipping EDIS status update',
+      );
       return;
     }
     try {
-      final userDetails = await AqApiService.instance.getUserDetails(widget.email!);
+      final userDetails = await AqApiService.instance.getUserDetails(
+        widget.email!,
+      );
       final uid = userDetails?['_id']?.toString() ?? '';
       if (uid.isEmpty) {
-        debugPrint('[EdisAuth:$_brokerName] No user UID found, skipping EDIS status update');
+        debugPrint(
+          '[EdisAuth:$_brokerName] No user UID found, skipping EDIS status update',
+        );
         return;
       }
 
@@ -443,7 +472,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
         isAuthorizedForSell: true,
         userBroker: _brokerName,
       );
-      debugPrint('[EdisAuth:$_brokerName] EDIS status persisted: is_authorized_for_sell=true');
+      debugPrint(
+        '[EdisAuth:$_brokerName] EDIS status persisted: is_authorized_for_sell=true',
+      );
     } catch (e) {
       debugPrint('[EdisAuth:$_brokerName] Failed to persist EDIS status: $e');
     }
@@ -480,9 +511,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   ),
                 ),
               ),
-            Expanded(
-              child: WebViewWidget(controller: _webViewController!),
-            ),
+            Expanded(child: WebViewWidget(controller: _webViewController!)),
             _manualCompleteButton(),
           ],
         ),
@@ -494,10 +523,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       displayActions: false,
       imageUrl: null,
       menu: _pageTitle,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: _buildContent(),
-      ),
+      child: Padding(padding: const EdgeInsets.all(20), child: _buildContent()),
     );
   }
 
@@ -517,8 +543,11 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       child: SafeArea(
         top: false,
         child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: ElevatedButton(
+          constraints: const BoxConstraints(
+            minWidth: double.infinity,
+            minHeight: 46,
+          ),
+          child: ElevatedButton(
             onPressed: _handleAuthComplete,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF2E7D32),
@@ -563,11 +592,15 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           children: [
             Icon(Icons.check_circle, size: 64, color: Colors.green.shade600),
             const SizedBox(height: 16),
-            const Text("Authorization Complete",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const Text(
+              "Authorization Complete",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
             const SizedBox(height: 8),
-            Text("Your shares are now authorized for selling.",
-                style: TextStyle(fontSize: 14, color: Colors.grey.shade600)),
+            Text(
+              "Your shares are now authorized for selling.",
+              style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+            ),
           ],
         ),
       );
@@ -580,12 +613,16 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           children: [
             Icon(Icons.error_outline, size: 64, color: Colors.red.shade400),
             const SizedBox(height: 16),
-            const Text("Authorization Failed",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const Text(
+              "Authorization Failed",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
             const SizedBox(height: 8),
-            Text(_errorMessage ?? 'Unknown error',
-                style: TextStyle(fontSize: 14, color: Colors.red.shade600),
-                textAlign: TextAlign.center),
+            Text(
+              _errorMessage ?? 'Unknown error',
+              style: TextStyle(fontSize: 14, color: Colors.red.shade600),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 24),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -594,7 +631,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   onPressed: () => Navigator.pop(context, false),
                   style: OutlinedButton.styleFrom(
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   child: const Text("Cancel"),
                 ),
@@ -608,7 +646,8 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     backgroundColor: const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   child: const Text("Retry"),
                 ),
@@ -647,11 +686,14 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   Icon(Icons.security, color: Colors.amber.shade800, size: 24),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text("Share Authorization Required",
-                        style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.amber.shade900)),
+                    child: Text(
+                      "Share Authorization Required",
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.amber.shade900,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -664,7 +706,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 "${_isAngelOne ? "CDSL's" : "$_brokerName's"} secure portal "
                 "to complete the verification.",
                 style: TextStyle(
-                    fontSize: 14, color: Colors.grey.shade700, height: 1.5),
+                  fontSize: 14,
+                  color: Colors.grey.shade700,
+                  height: 1.5,
+                ),
               ),
             ],
           ),
@@ -679,14 +724,20 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("What happens next:",
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade800)),
+              Text(
+                "What happens next:",
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade800,
+                ),
+              ),
               const SizedBox(height: 10),
               if (_isDhan || _isFyers) ...[
-                _stepRow("1", "We'll generate a TPIN on your $_brokerName account"),
+                _stepRow(
+                  "1",
+                  "We'll generate a TPIN on your $_brokerName account",
+                ),
                 _stepRow("2", "You'll be redirected to CDSL's portal"),
                 _stepRow("3", "Enter your TPIN to authorize your shares"),
                 _stepRow("4", "Once done, you'll be brought back here"),
@@ -696,7 +747,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 _stepRow("3", "Enter your TPIN to authorize your shares"),
                 _stepRow("4", "Once done, you'll be brought back here"),
               ] else ...[
-                _stepRow("1", "You'll be redirected to the authorization portal"),
+                _stepRow(
+                  "1",
+                  "You'll be redirected to the authorization portal",
+                ),
                 _stepRow("2", "Enter your TPIN to authorize your shares"),
                 _stepRow("3", "Once done, you'll be brought back here"),
               ],
@@ -709,36 +763,48 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           child: Column(
             children: [
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 50,
+                ),
+                child: ElevatedButton(
                   onPressed: _startAuthorization,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     elevation: 0,
                   ),
-                  child: const Text("Proceed with Authorization",
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  child: const Text(
+                    "Proceed with Authorization",
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 46,
+                ),
+                child: OutlinedButton(
                   onPressed: () => Navigator.pop(context, false),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.grey.shade400),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                  child: Text("Skip for now",
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600)),
+                  child: Text(
+                    "Skip for now",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -769,11 +835,14 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   Icon(Icons.security, color: Colors.amber.shade800, size: 24),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text("Manual Authorization Required",
-                        style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.amber.shade900)),
+                    child: Text(
+                      "Manual Authorization Required",
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.amber.shade900,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -784,7 +853,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 "Please open the $_brokerName app or website and complete "
                 "the CDSL TPIN authorization for your holdings before proceeding.",
                 style: TextStyle(
-                    fontSize: 14, color: Colors.grey.shade700, height: 1.5),
+                  fontSize: 14,
+                  color: Colors.grey.shade700,
+                  height: 1.5,
+                ),
               ),
             ],
           ),
@@ -799,11 +871,14 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("Steps to authorize:",
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade800)),
+              Text(
+                "Steps to authorize:",
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade800,
+                ),
+              ),
               const SizedBox(height: 10),
               _stepRow("1", "Open the $_brokerName app on your phone"),
               _stepRow("2", "Go to Holdings / Portfolio section"),
@@ -822,8 +897,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
             children: [
               Checkbox(
                 value: _manualConfirmed,
-                onChanged: (v) =>
-                    setState(() => _manualConfirmed = v ?? false),
+                onChanged: (v) => setState(() => _manualConfirmed = v ?? false),
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               Expanded(
@@ -833,9 +907,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     "I have completed EDIS/TPIN authorization on the "
                     "$_brokerName app and my shares are now authorized for selling.",
                     style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey.shade700,
-                        height: 1.4),
+                      fontSize: 13,
+                      color: Colors.grey.shade700,
+                      height: 1.4,
+                    ),
                   ),
                 ),
               ),
@@ -848,8 +923,11 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           child: Column(
             children: [
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 50,
+                ),
+                child: ElevatedButton(
                   onPressed: _manualConfirmed
                       ? () => Navigator.pop(context, true)
                       : null,
@@ -857,29 +935,38 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     backgroundColor: const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     elevation: 0,
                   ),
-                  child: const Text("I've Authorized — Continue",
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  child: const Text(
+                    "I've Authorized — Continue",
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 46,
+                ),
+                child: OutlinedButton(
                   onPressed: () => Navigator.pop(context, false),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.grey.shade400),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                  child: Text("Skip for now",
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600)),
+                  child: Text(
+                    "Skip for now",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -903,17 +990,25 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
               color: const Color(0xFF2E7D32),
               borderRadius: BorderRadius.circular(11),
             ),
-            child: Text(num,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700)),
+            child: Text(
+              num,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(text,
-                style: TextStyle(
-                    fontSize: 13, color: Colors.grey.shade700, height: 1.3)),
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.grey.shade700,
+                height: 1.3,
+              ),
+            ),
           ),
         ],
       ),

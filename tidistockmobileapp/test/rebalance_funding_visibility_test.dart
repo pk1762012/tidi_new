@@ -21,18 +21,21 @@ void main() {
   final page = _read('lib/components/home/portfolio/RebalanceReviewPage.dart');
   final api = _read('lib/service/AqApiService.dart');
 
-  group('A blocking contract is not a dead end when it is the funding decision',
+  group('A blocking contract is not a dead end when it is the funding decision', () {
+    test(
+      'both calculate paths exempt fundingConsent from the early return',
       () {
-    test('both calculate paths exempt fundingConsent from the early return',
-        () {
-      final guards =
-          RegExp(r'if \(_contractBlocking && !_fundingConsentRequired\) return null;')
-              .allMatches(page)
-              .length;
-      expect(guards, 2,
-          reason: 'calculate and the retry path must both keep the legs');
-      expect(page, isNot(contains('if (_contractBlocking) return null;')));
-    });
+        final guards = RegExp(
+          r'if \(_contractBlocking && !_fundingConsentRequired\) return null;',
+        ).allMatches(page).length;
+        expect(
+          guards,
+          2,
+          reason: 'calculate and the retry path must both keep the legs',
+        );
+        expect(page, isNot(contains('if (_contractBlocking) return null;')));
+      },
+    );
 
     test('fundingConsent is parsed off the contract', () {
       expect(page, contains("contract['fundingConsent']"));
@@ -47,25 +50,39 @@ void main() {
     });
 
     test('the funding panel renders above the legs, not instead of them', () {
-      final cardIdx = page.indexOf('if (_fundingConsentRequired) _fundingConsentCard(),');
+      final cardIdx = page.indexOf(
+        'if (_fundingConsentRequired) _fundingConsentCard(),',
+      );
       final legsIdx = page.indexOf('_actionsSection(),');
       expect(cardIdx, greaterThan(-1));
       expect(legsIdx, greaterThan(cardIdx));
       // The legs section must not be gated on the contract being non-blocking.
       expect(
         page,
-        isNot(contains('if (!_contractBlocking &&\n                          !_calculationFailed &&\n                          !(_partiallyExecuted')),
+        isNot(
+          contains(
+            'if (!_contractBlocking &&\n                          !_calculationFailed &&\n                          !(_partiallyExecuted',
+          ),
+        ),
       );
     });
 
     test('the generic blocking card stands down for the funding case', () {
-      expect(page, contains('!_fundingConsentRequired &&\n                          _serverErrorMessage != null'));
+      expect(
+        page,
+        contains(
+          '!_fundingConsentRequired &&\n                          _serverErrorMessage != null',
+        ),
+      );
     });
   });
 
   group('Both funding choices are reachable', () {
     test('reduce-to-funded is server-authoritative and outcome-checked', () {
-      expect(api, contains("Uri.parse('\${ccxtUrl}rebalance/reduce-to-funded')"));
+      expect(
+        api,
+        contains("Uri.parse('\${ccxtUrl}rebalance/reduce-to-funded')"),
+      );
       expect(page, contains("outcome != 'reduced'"));
       expect(page, contains('AqApiService.instance.reduceToFunded('));
     });
@@ -87,17 +104,23 @@ void main() {
 
     test('Execute routes to the decision instead of placing orders', () {
       final gateIdx = page.indexOf('if (_fundingConsentRequired) {');
-      final contractGateIdx =
-          page.indexOf("if (_contractActionCode != null && _contractActionCode != 'EXECUTE')");
+      final contractGateIdx = page.indexOf(
+        "if (_contractActionCode != null && _contractActionCode != 'EXECUTE')",
+      );
       expect(gateIdx, greaterThan(-1));
-      expect(gateIdx, lessThan(contractGateIdx),
-          reason: 'the funding decision precedes the generic contract gate');
+      expect(
+        gateIdx,
+        lessThan(contractGateIdx),
+        reason: 'the funding decision precedes the generic contract gate',
+      );
     });
 
     test('the primary button is not greyed out in the funding case', () {
       expect(
         page,
-        contains('!_canModifyInvestmentForContract &&\n          !_fundingConsentRequired'),
+        contains(
+          '!_canModifyInvestmentForContract &&\n          !_fundingConsentRequired',
+        ),
       );
       expect(page, contains('? _showFundingDecision'));
     });
@@ -108,7 +131,9 @@ void main() {
       expect(page, contains('_lowAllowedBalanceBlocking = serverStatus == 1;'));
       expect(
         page,
-        contains('if (_lowAllowedBalanceBlocking && !_responseHasTrades(data)) {'),
+        contains(
+          'if (_lowAllowedBalanceBlocking && !_responseHasTrades(data)) {',
+        ),
       );
     });
 
@@ -120,7 +145,9 @@ void main() {
     });
 
     test('portfolio shortfall never blocks and never returns early', () {
-      final idx = page.indexOf("msgLower.contains('less than required minimum')");
+      final idx = page.indexOf(
+        "msgLower.contains('less than required minimum')",
+      );
       final block = page.substring(idx, idx + 1500);
       expect(block, contains('INFORMATIONAL ONLY'));
       expect(block, isNot(contains('return null;')));
@@ -134,15 +161,21 @@ void main() {
       expect(block, contains('Buying Power Available'));
       expect(block, contains('Minimum Investment'));
       expect(block, contains('Amount Still Needed'));
-      expect(block, contains('if (rows.isNotEmpty)'),
-          reason: 'an empty info box must not render at all');
+      expect(
+        block,
+        contains('if (rows.isNotEmpty)'),
+        reason: 'an empty info box must not render at all',
+      );
     });
 
     test('copy matches the actual outcome', () {
       final idx = page.indexOf('Widget _lowAllowedBalanceCard()');
       final block = page.substring(idx, idx + 3600);
       expect(block, contains('_hasExecutableActions'));
-      expect(block, contains("so the orders below were fitted to what you have"));
+      expect(
+        block,
+        contains("so the orders below were fitted to what you have"),
+      );
     });
   });
 
@@ -158,7 +191,12 @@ void main() {
       final block = page.substring(idx, idx + 1600);
       expect(block, contains('You can continue with the orders shown.'));
       expect(block, contains('it does not block these orders'));
-      expect(block, contains('if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;'));
+      expect(
+        block,
+        contains(
+          'if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;',
+        ),
+      );
       expect(block, contains('if (_fundingConsentRequired) return null;'));
     });
   });
@@ -167,29 +205,31 @@ void main() {
   // A Rs 2,80,000 intent against Rs 630.49 of funded cash and a
   // Rs 81,877.75 model minimum. The block itself was correct; what the
   // screen said about it was not.
-  group('Buying power is the model-admitted budget, not verified model cash',
-      () {
-    test('the admitted budget is consulted before verifiedModelCash', () {
-      final idx = page.indexOf('_modelBuyingPower =');
-      final block = page.substring(idx, idx + 400);
-      // Order matters: verifiedModelCash is 0 on every first deployment,
-      // so reaching it first rendered "Buying Power Available Rs 0" on a
-      // calculation that had admitted Rs 630.49 to the model.
-      final admitted = block.indexOf("data['cashAllocatedToModel']");
-      final budget = block.indexOf("data['activeBudget']");
-      final verified = block.indexOf("data['verifiedModelCash']");
-      expect(admitted, greaterThan(-1));
-      expect(budget, greaterThan(-1));
-      expect(verified, greaterThan(-1));
-      expect(admitted, lessThan(verified));
-      expect(budget, lessThan(verified));
-    });
+  group(
+    'Buying power is the model-admitted budget, not verified model cash',
+    () {
+      test('the admitted budget is consulted before verifiedModelCash', () {
+        final idx = page.indexOf('_modelBuyingPower =');
+        final block = page.substring(idx, idx + 400);
+        // Order matters: verifiedModelCash is 0 on every first deployment,
+        // so reaching it first rendered "Buying Power Available Rs 0" on a
+        // calculation that had admitted Rs 630.49 to the model.
+        final admitted = block.indexOf("data['cashAllocatedToModel']");
+        final budget = block.indexOf("data['activeBudget']");
+        final verified = block.indexOf("data['verifiedModelCash']");
+        expect(admitted, greaterThan(-1));
+        expect(budget, greaterThan(-1));
+        expect(verified, greaterThan(-1));
+        expect(admitted, lessThan(verified));
+        expect(budget, lessThan(verified));
+      });
 
-    test('whole-account broker cash is still never quoted', () {
-      expect(page, isNot(contains('liveBrokerCashTotal')));
-      expect(page, isNot(contains('unallocatedBrokerCash')));
-    });
-  });
+      test('whole-account broker cash is still never quoted', () {
+        expect(page, isNot(contains('liveBrokerCashTotal')));
+        expect(page, isNot(contains('unallocatedBrokerCash')));
+      });
+    },
+  );
 
   group('Reducing below the model minimum is withheld', () {
     test('the guard compares the reduce target against the minimum', () {
@@ -204,10 +244,18 @@ void main() {
     test('the card hides the reduce button and promotes add-funds', () {
       final idx = page.indexOf('Widget _fundingConsentCard()');
       final block = page.substring(idx, idx + 6000);
-      expect(block, contains('if (!_reduceWouldBreachModelMinimum) ...['),
-          reason: 'the reduce CTA must be withheld below the minimum');
-      expect(block, contains('_reduceWouldBreachModelMinimum\n                  ? ElevatedButton('),
-          reason: 'add-funds takes the primary treatment when reduce is gone');
+      expect(
+        block,
+        contains('if (!_reduceWouldBreachModelMinimum) ...['),
+        reason: 'the reduce CTA must be withheld below the minimum',
+      );
+      expect(
+        block,
+        matches(
+          RegExp(r'_reduceWouldBreachModelMinimum\s*\? ElevatedButton\('),
+        ),
+        reason: 'add-funds takes the primary treatment when reduce is gone',
+      );
     });
 
     test('the modal withholds it too, and reframes on the minimum', () {

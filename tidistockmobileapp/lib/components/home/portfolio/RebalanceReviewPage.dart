@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
     show AqSdkScope, OrchestrationError, SdkRequestError;
 import 'package:http/http.dart' as http;
@@ -129,7 +130,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // intent to what is funded. Mirrors Alphab2bapp RebalanceReviewScreen.
   bool _fundingConsentRequired = false;
   double? _fundingDesiredAmount; // what the full plan needs
-  double? _fundingFundedAmount; // what is available today (cash + sale proceeds)
+  double?
+  _fundingFundedAmount; // what is available today (cash + sale proceeds)
   double? _fundingShortfall; // desired - funded
   double? _fundingReduceTo; // what "update total investment" would write
   bool _reducingFunding = false;
@@ -1807,7 +1809,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // with the fresh token before telling the customer their session
         // expired seconds after a successful reconnect.
         final fresh = await _readCanonicalCredentials(connectedBroker.broker);
-        final tokenRotated = fresh != null &&
+        final tokenRotated =
+            fresh != null &&
             (fresh.jwtToken ?? '').isNotEmpty &&
             fresh.jwtToken != connectedBroker.jwtToken;
         if (tokenRotated) {
@@ -2176,6 +2179,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
     try {
       if (mounted) setState(() => loading = true);
+      await FirebaseCrashlytics.instance.setCustomKey(
+        'rebalance_broker',
+        connectedBroker.broker,
+      );
+      await FirebaseCrashlytics.instance.setCustomKey(
+        'rebalance_phase',
+        'execute_advice',
+      );
+      FirebaseCrashlytics.instance.log(
+        'rebalance_execute_start legs=${trades.length}',
+      );
       final result = await sdk.client.executeAdvice({
         'kind': 'mpRebalance',
         'clientAdviceId': clientAdviceId,
@@ -2191,6 +2205,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           'planHash': _calculatedPlanHash,
         'trades': trades,
       }, pollTimeoutMs: 45000);
+      await FirebaseCrashlytics.instance.setCustomKey(
+        'rebalance_phase',
+        'execute_advice_complete',
+      );
 
       if (!mounted) return;
       // The server refused before dispatch (MARKET_CLOSED, expired broker
@@ -2202,8 +2220,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         final message = recovery is Map
             ? (recovery['message'] ?? '').toString()
             : '';
-        final reconnect = recovery is Map &&
-            recovery['recoveryAction'] == 'reconnect_broker';
+        final reconnect =
+            recovery is Map && recovery['recoveryAction'] == 'reconnect_broker';
         setState(() => loading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -2941,9 +2959,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     final retry = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text('Add balance to $broker'),
         content: Text(
           'Add at least '
@@ -2987,9 +3003,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
           _reduceWouldBreachModelMinimum
               ? 'Below the minimum investment'
@@ -3506,8 +3520,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   child: SafeArea(
                     top: false,
                     child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton(
+                      constraints: const BoxConstraints(
+                        minWidth: double.infinity,
+                        minHeight: 50,
+                      ),
+                      child: ElevatedButton(
                         onPressed: _primaryActionDisabled
                             ? null
                             : _partiallyExecuted
@@ -3672,8 +3689,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           // `_reduceWouldBreachModelMinimum`.
           if (!_reduceWouldBreachModelMinimum) ...[
             ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
-                child: ElevatedButton(
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 44,
+              ),
+              child: ElevatedButton(
                 onPressed: _reducingFunding ? null : _reduceToFunded,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0F172A),
@@ -3701,45 +3721,50 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           // left, so it takes the primary treatment the reduce button
           // would otherwise have held.
           ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: double.infinity,
-                minHeight: _reduceWouldBreachModelMinimum ? 44 : 42,
-              ),
-              child: _reduceWouldBreachModelMinimum
-                  ? ElevatedButton(
-                      onPressed: _reducingFunding
-                          ? null
-                          : _showAddFundsInstructions,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        elevation: 0,
-                      ),
-                      child: const Text(
-                        'Add funds',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    )
-                  : OutlinedButton(
-              onPressed: _reducingFunding ? null : _showAddFundsInstructions,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFF0F172A),
-                side: const BorderSide(color: Color(0xFFCBD5E1)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: const Text(
-                'Add funds instead',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-              ),
+            constraints: BoxConstraints(
+              minWidth: double.infinity,
+              minHeight: _reduceWouldBreachModelMinimum ? 44 : 42,
             ),
+            child: _reduceWouldBreachModelMinimum
+                ? ElevatedButton(
+                    onPressed: _reducingFunding
+                        ? null
+                        : _showAddFundsInstructions,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F172A),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: const Text(
+                      'Add funds',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
+                : OutlinedButton(
+                    onPressed: _reducingFunding
+                        ? null
+                        : _showAddFundsInstructions,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0F172A),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Text(
+                      'Add funds instead',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),
@@ -3928,8 +3953,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ],
           const SizedBox(height: 14),
           ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
-              child: ElevatedButton(
+            constraints: const BoxConstraints(
+              minWidth: double.infinity,
+              minHeight: 44,
+            ),
+            child: ElevatedButton(
               onPressed: () {
                 Navigator.push(
                   context,
@@ -4036,7 +4064,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           Colors.grey.shade700,
         ),
       if (shortfall != null && shortfall > 0)
-        _infoRow('Amount Still Needed', _inr(shortfall), Colors.orange.shade800),
+        _infoRow(
+          'Amount Still Needed',
+          _inr(shortfall),
+          Colors.orange.shade800,
+        ),
     ];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -4111,8 +4143,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ],
           const SizedBox(height: 14),
           ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
-              child: ElevatedButton(
+            constraints: const BoxConstraints(
+              minWidth: double.infinity,
+              minHeight: 44,
+            ),
+            child: ElevatedButton(
               onPressed: () {
                 Navigator.push(
                   context,

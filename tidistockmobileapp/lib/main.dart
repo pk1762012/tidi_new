@@ -24,6 +24,17 @@ final RouteObserver<ModalRoute<void>> routeObserver =
     RouteObserver<ModalRoute<void>>();
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
+class _CrashLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (kReleaseMode) {
+      FirebaseCrashlytics.instance.log('app_lifecycle=${state.name}');
+    }
+  }
+}
+
+final _crashLifecycleObserver = _CrashLifecycleObserver();
+
 Future<void> main() async {
   // Everything below runs inside a Zone whose default `package:http` client
   // attaches `Authorization: Bearer <firebase-id-token>` to our own AQ
@@ -42,11 +53,13 @@ Future<void> main() async {
     // ("the app suddenly exited while typing the Zerodha OTP") left no trace
     // anywhere — Play Console vitals were the only signal.
     if (kReleaseMode) {
-      FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+      FlutterError.onError =
+          FirebaseCrashlytics.instance.recordFlutterFatalError;
       PlatformDispatcher.instance.onError = (error, stack) {
         FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
         return true;
       };
+      WidgetsBinding.instance.addObserver(_crashLifecycleObserver);
     }
 
     FirebaseMessaging messaging = FirebaseMessaging.instance;
