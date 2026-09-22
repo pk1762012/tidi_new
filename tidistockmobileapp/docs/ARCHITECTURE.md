@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-09-15
+> **Last updated**: 2026-09-22
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -9,6 +9,7 @@
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-09-22 | **Flutter SDK sell-auth parity (`3.0.27+130`)** — equity-delivery sells now ask the canonical `/sell-auth` endpoint before placement. A positive Groww/DDPI verdict skips the redundant local prompt; an unavailable or negative verdict retains the visible authorization gate. | aq_mobile_sdk Flutter client; Tidi release pin |
 | 2026-09-15 | **Durable app notification inbox (`2.9.17+103`)** — every single-user or segmented admin send snapshots its reachable Tidi recipients in PostgreSQL before Firebase delivery. Authenticated users can list their own notifications and mark one/all read. Mobile adds a bell with unread badge, pull-to-refresh history, foreground badge refresh, and background/terminated generic-push routing to the inbox. Historical sends made before this schema cannot be reconstructed. | Tidi backend notification models/migration/admin+user services/routes; `NotificationInboxService`, `NotificationInboxScreen`, `FCMHandler`, `CustomScaffold`, `HomeScreen` |
 | 2026-09-14 | **NSE GMP visibility and freshness** — official NSE/BSE IPO rows remain authoritative, while unmatched current/upcoming IPO Watch rows are retained as clearly labelled unofficial display-only GMP entries with source/update metadata. Closed unmatched rows never enter the official recently-listed view. GMP freshness is bounded by a five-minute shared backend scrape cache, one-minute HTTP cache and fifteen-minute mobile fallback instead of the former multi-hour cache stack. | IPO listing/GMP merge, backend GMP source/cache, mobile cache policy |
 | 2026-09-14 | **Model Portfolio Release B (`2.9.13+99`)** — Tidi surfaces fail-closed `BOOK_VERIFICATION_REQUIRED` ownership state on portfolio list/detail screens. Unresolved historical ownership never becomes a Repair action; the customer sees Verify/ownership messaging until operations resolves the exact fingerprint through the canonical server writer. | model portfolio list/detail repair status; model portfolio mobile architecture |
