@@ -390,12 +390,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           'poll returned stale success data from previous execution',
         );
       } else {
-        if (widget.sdkResult != null &&
-            _effectiveBrokerName.toLowerCase() == 'zerodha') {
-          results = mergePublisherOrderResults(results, newResults);
-        } else {
-          results = newResults;
-        }
+        results =
+            widget.sdkResult != null &&
+                _effectiveBrokerName.toLowerCase() == 'zerodha'
+            ? mergePublisherOrderResults(results, newResults)
+            : mergeExecutionPollResults(results, newResults);
         completedCount = results.length;
       }
     }

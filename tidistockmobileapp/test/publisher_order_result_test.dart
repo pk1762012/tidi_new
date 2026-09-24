@@ -167,4 +167,61 @@ void main() {
     expect(row.remainingQuantity, 2);
     expect(row.toApiJson()['filledQuantity'], 4);
   });
+
+  test('portfolio poll cannot replace the current batch with old holdings', () {
+    final current = [
+      OrderResult.fromJson({
+        'symbol': 'IDEA',
+        'quantity': 2,
+        'orderId': 'new-order',
+        'orderStatus': 'OPEN',
+        'filledShares': 1,
+        'unfilledShares': 1,
+      }),
+    ];
+    final cumulativeHoldings = [
+      OrderResult.fromJson({
+        'symbol': 'IDEA',
+        'quantity': 12,
+        'orderId': 'old-order',
+        'orderStatus': 'COMPLETE',
+        'filledShares': 10,
+      }),
+    ];
+
+    final merged = mergeExecutionPollResults(current, cumulativeHoldings);
+
+    expect(merged.single.orderId, 'new-order');
+    expect(merged.single.quantity, 2);
+    expect(merged.single.effectiveFilledQuantity, 1);
+    expect(merged.single.isPartial, isTrue);
+  });
+
+  test('exact order-id poll updates status but keeps batch quantity', () {
+    final current = [
+      OrderResult.fromJson({
+        'symbol': 'IDEA',
+        'quantity': 2,
+        'orderId': 'new-order',
+        'orderStatus': 'OPEN',
+      }),
+    ];
+    final poll = [
+      OrderResult.fromJson({
+        'symbol': 'IDEA',
+        'quantity': 12,
+        'orderId': 'new-order',
+        'orderStatus': 'PARTIAL',
+        'filledShares': 1,
+        'unfilledShares': 1,
+      }),
+    ];
+
+    final merged = mergeExecutionPollResults(current, poll);
+
+    expect(merged.single.quantity, 2);
+    expect(merged.single.effectiveFilledQuantity, 1);
+    expect(merged.single.remainingQuantity, 1);
+    expect(merged.single.isPartial, isTrue);
+  });
 }

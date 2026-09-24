@@ -280,6 +280,65 @@ List<OrderResult> mergePublisherOrderResults(
   ];
 }
 
+/// Merge a portfolio poll into the batch currently shown on the execution
+/// screen without replacing it with a cumulative holdings snapshot.
+///
+/// `user-portfolio/latest` is a holdings read model. It may reuse an older
+/// order id and put the current holding in `quantity` (for example 12 shares)
+/// while the batch that just ran requested only 2. Only an exact broker order
+/// id or Publisher tag is therefore safe evidence for updating a visible row;
+/// unmatched historical holdings stay out of this execution detail screen.
+List<OrderResult> mergeExecutionPollResults(
+  List<OrderResult> current,
+  List<OrderResult> polled,
+) {
+  final byOrderId = <String, OrderResult>{
+    for (final row in polled)
+      if (row.orderId != null && row.orderId!.isNotEmpty) row.orderId!: row,
+  };
+  final byPublisherTag = <String, OrderResult>{
+    for (final row in polled)
+      if (row.publisherTag != null && row.publisherTag!.isNotEmpty)
+        row.publisherTag!: row,
+  };
+
+  return [
+    for (final previous in current)
+      _exactPolledResult(previous, byOrderId, byPublisherTag) ?? previous,
+  ];
+}
+
+OrderResult? _exactPolledResult(
+  OrderResult previous,
+  Map<String, OrderResult> byOrderId,
+  Map<String, OrderResult> byPublisherTag,
+) {
+  final polled = previous.orderId?.isNotEmpty == true
+      ? byOrderId[previous.orderId]
+      : previous.publisherTag?.isNotEmpty == true
+      ? byPublisherTag[previous.publisherTag]
+      : null;
+  if (polled == null) return null;
+
+  // Retain the batch's requested quantity even when the holdings projection
+  // carries a cumulative position quantity for the same broker row.
+  return OrderResult(
+    symbol: previous.symbol,
+    transactionType: previous.transactionType,
+    quantity: previous.quantity,
+    filledQuantity: polled.filledQuantity,
+    unfilledQuantity: polled.unfilledQuantity,
+    price: polled.price ?? previous.price,
+    orderId: polled.orderId ?? previous.orderId,
+    publisherTag: polled.publisherTag ?? previous.publisherTag,
+    status: polled.status,
+    exchange: polled.exchange ?? previous.exchange,
+    productType: polled.productType ?? previous.productType,
+    orderType: polled.orderType ?? previous.orderType,
+    message: polled.message ?? previous.message,
+  );
+}
+
 /// Refresh only the Publisher legs whose exact tags are present in Zerodha's
 /// current order book. A missing tag is not a failed order and an old OPEN
 /// snapshot must never roll a terminal result back to pending.
