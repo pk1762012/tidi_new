@@ -2,6 +2,8 @@ class OrderResult {
   final String symbol;
   final String transactionType; // buy, sell
   final int quantity;
+  final int? filledQuantity;
+  final int? unfilledQuantity;
   final double? price;
   final String? orderId;
   final String? publisherTag;
@@ -15,6 +17,8 @@ class OrderResult {
     required this.symbol,
     required this.transactionType,
     required this.quantity,
+    this.filledQuantity,
+    this.unfilledQuantity,
     this.price,
     this.orderId,
     this.publisherTag,
@@ -26,6 +30,39 @@ class OrderResult {
   });
 
   factory OrderResult.fromJson(Map<String, dynamic> json) {
+    final quantity = _safeInt(
+      json['quantity'] ??
+          json['requestedQuantity'] ??
+          json['qty'] ??
+          json['filledQuantity'] ??
+          json['filled_quantity'] ??
+          json['tradedQty'],
+    );
+    final filledRaw = _firstPresent(json, const [
+      'filledShares',
+      'filledQuantity',
+      'filled_quantity',
+      'tradedQty',
+      'traded_quantity',
+    ]);
+    final unfilledRaw = _firstPresent(json, const [
+      'unfilledShares',
+      'unfilledQuantity',
+      'unfilled_quantity',
+      'pendingQuantity',
+    ]);
+    final filled = filledRaw == null ? null : _safeInt(filledRaw);
+    final unfilled = unfilledRaw == null ? null : _safeInt(unfilledRaw);
+    final status = _parseStatusWithRebalance(
+      json['orderStatus'] ??
+          json['order_status'] ??
+          json['trade_place_status'] ??
+          json['status'],
+      json['rebalance_status'],
+      quantity: quantity,
+      filledQuantity: filled,
+      unfilledQuantity: unfilled,
+    );
     return OrderResult(
       symbol:
           json['tradingSymbol'] ??
@@ -37,13 +74,9 @@ class OrderResult {
           json['transaction_type'] ??
           json['type'] ??
           'buy',
-      quantity: _safeInt(
-        json['quantity'] ??
-            json['filledQuantity'] ??
-            json['filled_quantity'] ??
-            json['tradedQty'] ??
-            json['qty'],
-      ),
+      quantity: quantity,
+      filledQuantity: filled,
+      unfilledQuantity: unfilled,
       price: _safeDouble(
         json['averageEntryPrice'] ??
             json['averagePrice'] ??
@@ -70,13 +103,7 @@ class OrderResult {
       // Check all possible status field names returned by different brokers.
       // Also check rebalance_status — prod MPStatusModal.js treats
       // rebalance_status "failed"/"failure" as failed (lines 38-39).
-      status: _parseStatusWithRebalance(
-        json['orderStatus'] ??
-            json['order_status'] ??
-            json['trade_place_status'] ??
-            json['status'],
-        json['rebalance_status'],
-      ),
+      status: status,
       exchange: json['exchange'],
       productType: json['productType'] ?? json['product_type'],
       orderType: json['orderType'] ?? json['order_type'],
@@ -103,14 +130,47 @@ class OrderResult {
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
+  static dynamic _firstPresent(Map<String, dynamic> json, List<String> keys) {
+    for (final key in keys) {
+      if (json.containsKey(key) &&
+          json[key] != null &&
+          json[key].toString().trim().isNotEmpty) {
+        return json[key];
+      }
+    }
+    return null;
+  }
+
   /// Combines orderStatus and rebalance_status to determine final status.
   /// Matches prod MPStatusModal.js isStockFailed() which checks both fields.
   static String _parseStatusWithRebalance(
     dynamic orderStatus,
-    dynamic rebalanceStatus,
-  ) {
+    dynamic rebalanceStatus, {
+    required int quantity,
+    int? filledQuantity,
+    int? unfilledQuantity,
+  }) {
     final parsed = _parseStatus(orderStatus);
+    if (parsed == 'success') {
+      // A broker status word must not override its own quantity evidence.
+      // ICICI has returned COMPLETE with 0 filled and all shares pending.
+      if (filledQuantity != null &&
+          filledQuantity <= 0 &&
+          (unfilledQuantity ?? 0) > 0) {
+        return 'pending';
+      }
+      if (filledQuantity != null &&
+          filledQuantity > 0 &&
+          (filledQuantity < quantity || (unfilledQuantity ?? 0) > 0)) {
+        return 'partial';
+      }
+    }
     if (parsed != 'pending') return parsed;
+    if ((filledQuantity ?? 0) > 0 &&
+        ((quantity > 0 && filledQuantity! < quantity) ||
+            (unfilledQuantity ?? 0) > 0)) {
+      return 'partial';
+    }
     // If orderStatus is ambiguous/pending but rebalance_status signals failure,
     // treat as failed (matching prod MPStatusModal.js lines 38-39).
     if (rebalanceStatus != null) {
@@ -123,6 +183,10 @@ class OrderResult {
   static String _parseStatus(dynamic status) {
     if (status == null) return 'pending';
     final s = status.toString().toLowerCase().trim();
+
+    // Partial must be checked before the broad `contains('filled')` success
+    // test; otherwise "partially filled" is silently promoted to success.
+    if (s.contains('partial')) return 'partial';
 
     // Success statuses (Zerodha: 'complete', Angel One: 'traded', etc.)
     if (s == 'success' ||
@@ -151,8 +215,6 @@ class OrderResult {
       return 'failed';
     }
 
-    if (s.contains('partial')) return 'partial';
-
     // 'open', 'trigger pending', 'pending', 'transit', 'placed', unknown → pending
     return 'pending';
   }
@@ -162,7 +224,9 @@ class OrderResult {
     'tradingSymbol': symbol,
     'transactionType': transactionType,
     'quantity': quantity,
-    'filledQuantity': quantity,
+    'filledQuantity': effectiveFilledQuantity,
+    'filledShares': effectiveFilledQuantity,
+    'unfilledShares': remainingQuantity,
     'averagePrice': price ?? 0,
     'exchange': exchange ?? 'NSE',
     'orderType': orderType ?? 'MARKET',
@@ -181,6 +245,18 @@ class OrderResult {
 
   bool get isSuccess => status == 'success';
   bool get isFailed => status == 'failed';
+  bool get isPartial => status == 'partial';
+
+  /// Actual executed quantity. Legacy full-success rows did not carry a
+  /// separate fill field, so only those safely fall back to requested qty.
+  int get effectiveFilledQuantity =>
+      filledQuantity ?? (isSuccess ? quantity : 0);
+
+  int get remainingQuantity {
+    if (unfilledQuantity != null) return unfilledQuantity!;
+    final remaining = quantity - effectiveFilledQuantity;
+    return remaining < 0 ? 0 : remaining;
+  }
 }
 
 /// A portfolio snapshot can omit an unobserved Publisher leg. Preserve every
@@ -271,6 +347,10 @@ OrderResult _publisherBrokerResult(
         previous.orderId,
     'orderStatus': normalizedStatus,
     'filledQuantity': filled,
+    'unfilledQuantity':
+        brokerOrder['unfilledShares'] ??
+        brokerOrder['unfilledQuantity'] ??
+        brokerOrder['unfilled_quantity'],
     'averagePrice':
         brokerOrder['averagePrice'] ??
         brokerOrder['average_price'] ??

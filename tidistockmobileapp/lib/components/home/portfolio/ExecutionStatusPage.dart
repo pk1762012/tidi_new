@@ -1217,7 +1217,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             'symbol': r.symbol,
             'transactionType': r.transactionType,
             'quantity': r.quantity,
-            'filledShares': r.quantity,
+            'filledShares': r.effectiveFilledQuantity,
+            'unfilledShares': r.remainingQuantity,
             'averagePrice': r.price ?? 0,
             'averageEntryPrice': r.price ?? 0,
             'exchange': r.exchange ?? 'NSE',
@@ -1265,6 +1266,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               symbol: results[i].symbol,
               transactionType: results[i].transactionType,
               quantity: results[i].quantity,
+              filledQuantity: results[i].quantity,
+              unfilledQuantity: 0,
               price: results[i].price,
               exchange: results[i].exchange,
               status: 'success',
@@ -1505,8 +1508,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
               child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: ElevatedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 46,
+                ),
+                child: ElevatedButton(
                   onPressed: () => Navigator.pop(ctx),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.red.shade600,
@@ -1611,6 +1617,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
 
   int get _successCount => results.where((r) => r.isSuccess).length;
   int get _failedCount => results.where((r) => r.isFailed).length;
+  int get _partialCount => results.where((r) => r.isPartial).length;
   int get _pendingCount => results.where((r) => r.status == 'pending').length;
 
   bool get _hasPendingOrPartialOrders {
@@ -1656,8 +1663,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               child: SafeArea(
                 top: false,
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton.icon(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 50,
+                  ),
+                  child: ElevatedButton.icon(
                     onPressed: _handleZerodhaBasketSuccess,
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
@@ -1709,8 +1719,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               child: SafeArea(
                 top: false,
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton.icon(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 50,
+                  ),
+                  child: ElevatedButton.icon(
                     onPressed: _handleFyersBasketSuccess,
                     icon: const Icon(Icons.check_circle_outline, size: 20),
                     label: const Text(
@@ -2018,7 +2031,30 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
       );
     }
 
-    // Partial — some placed, some not
+    // A partial fill is neither a full success nor a failure. Keep the exact
+    // share count visible so the customer never retries the already-owned
+    // portion.
+    if (_partialCount > 0) {
+      final filledShares = results.fold<int>(
+        0,
+        (sum, row) => sum + row.effectiveFilledQuantity,
+      );
+      final requestedShares = results.fold<int>(
+        0,
+        (sum, row) => sum + row.quantity,
+      );
+      return _statusRow(
+        icon: Icons.timelapse_rounded,
+        iconBgColor: const Color(0xFFFFCD28),
+        iconColor: Colors.black,
+        title: 'Some orders are partly filled',
+        subtitle:
+            '$filledShares of $requestedShares requested shares are filled. '
+            'Review each row below; only the unfilled balance remains.',
+      );
+    }
+
+    // Mixed full fills and working orders.
     if (_successCount > 0 && _pendingCount > 0) {
       return _statusRow(
         icon: Icons.hourglass_top_rounded,
@@ -2122,10 +2158,13 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     final sc = _successCount;
     final statusText = sc == total
         ? 'Placed'
-        : (sc > 0
-              ? 'Partially Placed'
-              : (_pendingCount == total ? 'Pending' : 'Failed'));
+        : (_partialCount > 0
+              ? 'Partly Filled'
+              : (sc > 0
+                    ? 'Partially Placed'
+                    : (_pendingCount == total ? 'Pending' : 'Failed')));
     final successFraction = total > 0 ? sc / total : 0.0;
+    final partialFraction = total > 0 ? _partialCount / total : 0.0;
     final failureFraction = total > 0 ? _failedCount / total : 0.0;
 
     return Container(
@@ -2198,7 +2237,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    "$sc of $total Executed",
+                    _partialCount > 0
+                        ? "$sc filled · $_partialCount partial"
+                        : "$sc of $total Executed",
                     style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
                   ),
                   const SizedBox(height: 6),
@@ -2218,7 +2259,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                               flex: (failureFraction * 100).round(),
                               child: Container(color: const Color(0xFFEF344A)),
                             ),
-                          if (sc == 0 && _failedCount == 0)
+                          if (_partialCount > 0)
+                            Flexible(
+                              flex: (partialFraction * 100).round(),
+                              child: Container(color: const Color(0xFFFFB300)),
+                            ),
+                          if (sc == 0 &&
+                              _failedCount == 0 &&
+                              _partialCount == 0)
                             Flexible(
                               flex: 100,
                               child: Container(color: Colors.grey.shade300),
@@ -2244,10 +2292,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     final isSuccess = result.isSuccess;
     final isPending = result.status == 'pending';
     final isFailed = result.isFailed;
+    final isPartial = result.isPartial;
 
     final bgColor = isSuccess
         ? const Color(0xFFB6FF92) // green — confirmed placed
-        : (isPending
+        : (isPending || isPartial
               ? const Color(
                   0xFFFFF9C4,
                 ) // light yellow — submitted, awaiting confirmation
@@ -2282,7 +2331,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                         letterSpacing: 0.5,
                       ),
                     ),
-                    if (isFailed) ...[
+                    if (isFailed || isPartial) ...[
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -2290,16 +2339,22 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEE2E2),
+                          color: isPartial
+                              ? const Color(0xFFFFF3CD)
+                              : const Color(0xFFFEE2E2),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          (result.status.isNotEmpty
-                                  ? result.status
-                                  : 'REJECTED')
-                              .toUpperCase(),
-                          style: const TextStyle(
-                            color: Color(0xFFDC2626),
+                          isPartial
+                              ? 'PARTLY FILLED'
+                              : (result.status.isNotEmpty
+                                        ? result.status
+                                        : 'REJECTED')
+                                    .toUpperCase(),
+                          style: TextStyle(
+                            color: isPartial
+                                ? const Color(0xFF8A5A00)
+                                : const Color(0xFFDC2626),
                             fontSize: 10,
                             fontWeight: FontWeight.w500,
                           ),
@@ -2332,12 +2387,14 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             ],
           ),
 
-          // Row 2: Qty
+          // Row 2: requested and actually filled quantity
           const SizedBox(height: 2),
           Row(
             children: [
               Text(
-                "Qty.",
+                isPartial || (isPending && result.effectiveFilledQuantity > 0)
+                    ? "Filled"
+                    : "Qty.",
                 style: TextStyle(
                   fontSize: 12,
                   color: Colors.grey.shade600,
@@ -2345,7 +2402,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 ),
               ),
               Text(
-                " ${result.quantity}",
+                isPartial || (isPending && result.effectiveFilledQuantity > 0)
+                    ? " ${result.effectiveFilledQuantity} of ${result.quantity} · ${result.remainingQuantity} remaining"
+                    : " ${result.quantity}",
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -2764,7 +2823,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 ),
               ),
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 50,
+              ),
               child: ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pushReplacement(
@@ -2794,7 +2856,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             ),
             const SizedBox(height: 8),
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 46,
+              ),
               child: OutlinedButton(
                 onPressed: () =>
                     Navigator.of(context).popUntil((route) => route.isFirst),
@@ -2835,8 +2900,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           child: Column(
             children: [
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton.icon(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 50,
+                ),
+                child: ElevatedButton.icon(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   label: const Text(
@@ -2855,8 +2923,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
               const SizedBox(height: 8),
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 46,
+                ),
+                child: OutlinedButton(
                   onPressed: () =>
                       Navigator.of(context).popUntil((route) => route.isFirst),
                   style: OutlinedButton.styleFrom(
@@ -2900,8 +2971,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           child: Column(
             children: [
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 52),
-              child: ElevatedButton.icon(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 52,
+                ),
+                child: ElevatedButton.icon(
                   onPressed: _isMarketOpen ? _executeOrders : null,
                   icon: Icon(
                     _isMarketOpen ? Icons.send_rounded : Icons.schedule,
@@ -2927,8 +3001,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
               const SizedBox(height: 8),
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 46,
+                ),
+                child: OutlinedButton(
                   onPressed: () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFF1A237E)),
@@ -2973,8 +3050,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton.icon(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 46,
+                  ),
+                  child: OutlinedButton.icon(
                     onPressed: _showOrderErrorModal,
                     icon: const Icon(Icons.error_outline, size: 18),
                     label: const Text(
@@ -2998,8 +3078,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 46,
+                  ),
+                  child: OutlinedButton(
                     onPressed: _retryFailed,
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Colors.orange),
@@ -3022,8 +3105,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton.icon(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 46,
+                  ),
+                  child: OutlinedButton.icon(
                     onPressed: () => _showMPStatusModal('confirmFailed'),
                     icon: const Icon(Icons.check_circle_outline, size: 18),
                     label: const Text(
@@ -3048,8 +3134,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton.icon(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 46,
+                ),
+                child: OutlinedButton.icon(
                   onPressed: () => _showMPStatusModal('viewing'),
                   icon: const Icon(Icons.edit_note, size: 18),
                   label: const Text(
@@ -3070,8 +3159,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: OutlinedButton.icon(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 46,
+                  ),
+                  child: OutlinedButton.icon(
                     onPressed: () {
                       Navigator.push(
                         context,
@@ -3112,7 +3204,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 ),
               ),
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 50,
+              ),
               child: ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pushReplacement(
@@ -3142,7 +3237,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             ),
             const SizedBox(height: 8),
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 46,
+              ),
               child: OutlinedButton(
                 onPressed: () {
                   Navigator.of(context).popUntil((route) => route.isFirst);

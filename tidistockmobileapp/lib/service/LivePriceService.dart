@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/utils/market_symbol.dart';
 
 /// Fetches live market prices for a list of stock symbols.
 /// Uses the websocket REST endpoint (market-data/ltp) which supports
@@ -18,8 +19,10 @@ class LivePriceService {
           .map((s) => {'symbol': s, 'exchange': 'NSE'})
           .toList();
       final result = await AqApiService.instance.fetchMarketDataLtp(orders);
-      debugPrint('[LivePriceService] fetchLtps: ${result.length} prices for ${symbols.length} symbols');
-      return result;
+      debugPrint(
+        '[LivePriceService] fetchLtps: ${result.length} prices for ${symbols.length} symbols',
+      );
+      return alignPricesToRequestedSymbols(symbols, result);
     } catch (e) {
       debugPrint('[LivePriceService] fetchLtps error: $e');
       return {};
@@ -31,9 +34,12 @@ class LivePriceService {
   /// Adds/updates 'ltp' and 'pnl' keys.
   /// Returns updated totals as (invested, current).
   Future<(double, double)> updateHoldingsWithLivePrices(
-      List<Map<String, dynamic>> holdings) async {
-    final symbols =
-        holdings.map((h) => (h['symbol'] as String? ?? '')).where((s) => s.isNotEmpty).toList();
+    List<Map<String, dynamic>> holdings,
+  ) async {
+    final symbols = holdings
+        .map((h) => (h['symbol'] as String? ?? ''))
+        .where((s) => s.isNotEmpty)
+        .toList();
 
     final ltps = await fetchLtps(symbols);
 

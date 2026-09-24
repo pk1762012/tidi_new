@@ -15,6 +15,7 @@ void main() {
     expect(row.orderId, 'broker-123');
     expect(row.publisherTag, '10021565');
     expect(row.isSuccess, isTrue);
+    expect(row.effectiveFilledQuantity, 24);
   });
 
   test('exact-tag refresh preserves an unobserved seventh order', () {
@@ -123,6 +124,8 @@ void main() {
       {'tag': '23176486', 'orderStatus': 'OPEN', 'filledShares': 6},
     ]);
     expect(partial.single.status, 'partial');
+    expect(partial.single.effectiveFilledQuantity, 6);
+    expect(partial.single.remainingQuantity, 8);
 
     final rejected = mergePublisherBrokerStatuses(partial, [
       {
@@ -133,5 +136,35 @@ void main() {
     ]);
     expect(rejected.single.isFailed, isTrue);
     expect(rejected.single.message, 'Exchange rejected the order');
+  });
+
+  test('COMPLETE with zero filled and all shares pending is not a fill', () {
+    final row = OrderResult.fromJson({
+      'symbol': 'TAPARIA',
+      'quantity': 8,
+      'orderStatus': 'COMPLETE',
+      'filledShares': 0,
+      'unfilledShares': 8,
+    });
+
+    expect(row.status, 'pending');
+    expect(row.effectiveFilledQuantity, 0);
+    expect(row.remainingQuantity, 8);
+    expect(row.toApiJson()['filledShares'], 0);
+  });
+
+  test('partial fill is preserved in API projection', () {
+    final row = OrderResult.fromJson({
+      'symbol': 'IDEA',
+      'quantity': 6,
+      'orderStatus': 'PARTIALLY FILLED',
+      'filledShares': 4,
+      'unfilledShares': 2,
+    });
+
+    expect(row.isPartial, isTrue);
+    expect(row.effectiveFilledQuantity, 4);
+    expect(row.remainingQuantity, 2);
+    expect(row.toApiJson()['filledQuantity'], 4);
   });
 }
