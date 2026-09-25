@@ -2074,19 +2074,37 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Zerodha: permanent DDPI or session-level TPIN authorization
         canSell = hasPermanentDdpi || effectiveBroker.isAuthorizedForSell;
       } else if (brokerLower == 'dhan') {
-        // Dhan: live EDIS status check (matching prod dhanEdisStatus check)
-        canSell = await _checkDhanEdisStatus(effectiveBroker);
+        // Dhan authorization is per holding and quantity. Read it immediately
+        // before dispatch and check only the requested SELL legs.
+        canSell = await _checkDhanEdisStatus(effectiveBroker, orders);
       } else if (brokerLower == 'angel one' || brokerLower == 'angelone') {
-        // Angel One: ddpi_enabled or is_authorized_for_sell
+        // Prefer standing/session state, otherwise use Angel's live verify API.
+        if (effectiveBroker.ddpiEnabled ||
+            effectiveBroker.isAuthorizedForSell) {
+          canSell = true;
+        } else {
+          final liveStatus = await _checkAngelOneEdisStatus(effectiveBroker);
+          // An unavailable check is not proof that authorization is missing;
+          // submit and let the broker return a classified refusal if needed.
+          canSell = liveStatus != false;
+        }
+      } else if (brokerLower == 'fyers') {
+        // Fyers exposes a standing DDPI flag as well as its session flow.
         canSell =
             effectiveBroker.ddpiEnabled || effectiveBroker.isAuthorizedForSell;
-      } else if (brokerLower == 'fyers') {
-        // Fyers: is_authorized_for_sell
-        canSell = effectiveBroker.isAuthorizedForSell;
+      } else if (brokerLower == 'aliceblue') {
+        // AliceBlue has no eDIS endpoint, but holdings expose authorizedQuantity.
+        // Prompt only after a readable, quantity-aware negative result.
+        final liveStatus = await _checkAliceBlueSellAuthorization(
+          effectiveBroker,
+          orders,
+        );
+        canSell = liveStatus != false;
       } else {
-        // Other brokers (AliceBlue, Axis, ICICI, Upstox, Kotak, HDFC, Motilal, Groww):
-        // is_authorized_for_sell
-        canSell = effectiveBroker.isAuthorizedForSell;
+        // Upstox, Groww, ICICI, Kotak, HDFC, Motilal and Axis do not expose a
+        // reliable AlphaQuark pre-check. Submit first; recovery is shown only
+        // after SELL_AUTH_REQUIRED / SELL_AUTH_REVOKED from the broker.
+        canSell = true;
       }
 
       if (!canSell) {
@@ -2562,7 +2580,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Live Dhan EDIS status check — matching prod UpdateRebalanceModal.js:
   ///   if (!dhanEdisStatus?.data?.length || dhanEdisStatus?.data?.some(h => h.edis === false))
   /// Returns true if all holdings are EDIS-authorized.
-  Future<bool> _checkDhanEdisStatus(BrokerConnection broker) async {
+  Future<bool> _checkDhanEdisStatus(
+    BrokerConnection broker,
+    List<Map<String, dynamic>> orders,
+  ) async {
     try {
       final clientId = broker.clientCode ?? '';
       final accessToken = broker.jwtToken ?? '';
@@ -2578,13 +2599,128 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         if (holdings == null || holdings is! List || holdings.isEmpty) {
           return false;
         }
-        // If ANY holding has edis === false, authorization is needed
-        return !holdings.any((h) => h is Map && h['edis'] == false);
+        final sellOrders = orders.where(
+          (order) =>
+              (order['transactionType'] ?? '').toString().toUpperCase() ==
+              'SELL',
+        );
+        for (final order in sellOrders) {
+          final symbol = _normalizeSymbol(
+            (order['symbol'] ?? order['tradingSymbol'] ?? '').toString(),
+          ).toUpperCase();
+          final required = _asInt(order['quantity'] ?? order['qty']);
+          final holding = holdings.whereType<Map>().cast<Map>().firstWhere((
+            row,
+          ) {
+            final rowSymbol = _normalizeSymbol(
+              (row['symbol'] ?? row['tradingSymbol'] ?? '').toString(),
+            ).toUpperCase();
+            return rowSymbol == symbol;
+          }, orElse: () => <String, dynamic>{});
+          final edis =
+              holding['edis'] == true ||
+              holding['edis']?.toString().toUpperCase() == 'TRUE';
+          final approved = _asInt(
+            holding['aprvdQty'] ??
+                holding['approvedQty'] ??
+                holding['authorizedQuantity'] ??
+                holding['authQty'],
+          );
+          if (holding.isEmpty || !edis || approved < required) return false;
+        }
+        return true;
       }
     } catch (e) {
       debugPrint('[RebalanceReview] Dhan EDIS status check error: $e');
     }
     return false;
+  }
+
+  Future<bool?> _checkAngelOneEdisStatus(BrokerConnection broker) async {
+    try {
+      final clientId = broker.clientCode ?? '';
+      final accessToken = broker.jwtToken ?? '';
+      if (clientId.isEmpty || accessToken.isEmpty) return null;
+      final response = await AqApiService.instance.angelOneVerifyDis(
+        clientId: clientId,
+        jwtToken: accessToken,
+      );
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      return data is Map && data['edis'] == true;
+    } catch (error) {
+      debugPrint('[RebalanceReview] Angel One EDIS check unavailable: $error');
+      return null;
+    }
+  }
+
+  Future<bool?> _checkAliceBlueSellAuthorization(
+    BrokerConnection broker,
+    List<Map<String, dynamic>> orders,
+  ) async {
+    try {
+      final response = await AqApiService.instance.fetchAllHoldings(
+        broker: broker.broker,
+        userEmail: widget.email,
+        jwtToken: broker.jwtToken,
+        clientCode: broker.clientCode,
+      );
+      if (response.statusCode != 200) return null;
+      final decoded = jsonDecode(response.body);
+      final rows = _holdingRows(decoded);
+      if (rows == null) return null;
+
+      for (final order in orders.where(
+        (row) =>
+            (row['transactionType'] ?? '').toString().toUpperCase() == 'SELL',
+      )) {
+        final symbol = _normalizeSymbol(
+          (order['symbol'] ?? order['tradingSymbol'] ?? '').toString(),
+        ).toUpperCase();
+        final required = _asInt(order['quantity'] ?? order['qty']);
+        final holding = rows.whereType<Map>().cast<Map>().firstWhere(
+          (row) =>
+              _normalizeSymbol(
+                (row['symbol'] ??
+                        row['tradingSymbol'] ??
+                        row['tradingsymbol'] ??
+                        '')
+                    .toString(),
+              ).toUpperCase() ==
+              symbol,
+          orElse: () => <String, dynamic>{},
+        );
+        final authorized = _asInt(
+          holding['authQty'] ??
+              holding['authorizedQuantity'] ??
+              holding['approvedQty'],
+        );
+        if (holding.isEmpty || authorized < required) return false;
+      }
+      return true;
+    } catch (error) {
+      debugPrint(
+        '[RebalanceReview] AliceBlue authorization check unavailable: $error',
+      );
+      return null;
+    }
+  }
+
+  List<dynamic>? _holdingRows(dynamic data) {
+    if (data is List) return data;
+    if (data is! Map) return null;
+    if (data['holdings'] is List) return data['holdings'] as List;
+    final nested = data['data'];
+    if (nested is List) return nested;
+    if (nested is Map && nested['holdings'] is List) {
+      return nested['holdings'] as List;
+    }
+    return null;
+  }
+
+  int _asInt(dynamic value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
   /// Parse broker holdings response into a symbol → quantity map.

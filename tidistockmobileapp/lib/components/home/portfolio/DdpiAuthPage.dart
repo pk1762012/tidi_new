@@ -5,6 +5,7 @@ import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/BrokerCryptoService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// Unified EDIS / DDPI / TPIN authorization page for all brokers.
@@ -25,11 +26,21 @@ class DdpiAuthPage extends StatefulWidget {
   /// (matching prod DdpiModal.js).
   final String? email;
 
+  /// True when this page is recovery for a broker-classified failed SELL,
+  /// rather than a reliable pre-trade authorization check.
+  final bool postFailure;
+
+  /// Failed/unfilled SELL quantities. Successful quantities are intentionally
+  /// omitted so the recovery screen cannot imply that the full basket retries.
+  final List<Map<String, dynamic>> failedSellOrders;
+
   const DdpiAuthPage({
     super.key,
     required this.broker,
     this.sellOrders = const [],
     this.email,
+    this.postFailure = false,
+    this.failedSellOrders = const [],
   });
 
   @override
@@ -54,6 +65,25 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       _brokerLower == 'angel one' || _brokerLower == 'angelone';
   bool get _isManualBroker =>
       !_isZerodha && !_isDhan && !_isFyers && !_isAngelOne;
+
+  bool get _hasRecordedPermanentDdpi =>
+      widget.broker.ddpiEnabled ||
+      const {
+        'ddpi',
+        'physical',
+      }.contains(widget.broker.ddpiStatus?.toLowerCase());
+
+  String? get _brokerPortalUrl => const {
+    'upstox': 'https://login.upstox.com/',
+    'groww': 'https://groww.in/',
+    'icici direct': 'https://secure.icicidirect.com/customer/login',
+    'kotak': 'https://neo.kotaksecurities.com/',
+    'hdfc securities': 'https://ntrade.hdfcsec.com/',
+    'motilal oswal': 'https://invest.motilaloswal.com/',
+    'axis securities': 'https://simplehai.axisdirect.in/',
+    'aliceblue': 'https://ant.aliceblueonline.com/',
+    'iifl securities': 'https://ttweb.indiainfoline.com/Trade/Login.aspx',
+  }[_brokerLower];
 
   String get _pageTitle {
     if (_isZerodha) return "DDPI Authorization";
@@ -659,8 +689,67 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     }
 
     // info state — show broker-appropriate info and "Proceed" button
-    if (_isManualBroker) return _buildManualAuthContent();
-    return _buildApiAuthContent();
+    return SingleChildScrollView(
+      child: _isManualBroker
+          ? _buildManualAuthContent()
+          : _buildApiAuthContent(),
+    );
+  }
+
+  List<Widget> _buildPostFailureSummary() {
+    if (!widget.postFailure) return const [];
+    return [
+      if (_hasRecordedPermanentDdpi) ...[
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.blue.shade50,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.blue.shade100),
+          ),
+          child: Text(
+            "AlphaQuark has DDPI recorded as active, but $_brokerName rejected "
+            "this sell for authorization. Verify the standing DDPI status in "
+            "$_brokerName before retrying; do not activate a daily TPIN unless "
+            "the broker says it is required.",
+            style: TextStyle(color: Colors.blue.shade900, height: 1.4),
+          ),
+        ),
+      ],
+      if (widget.failedSellOrders.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        ...widget.failedSellOrders.map((order) {
+          final symbol = (order['symbol'] ?? '').toString();
+          final quantity = order['quantity'] ?? 0;
+          return Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.red.shade100),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    symbol,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  "$quantity share${quantity == 1 ? '' : 's'} not placed",
+                  style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    ];
   }
 
   /// Info screen for brokers with API-based EDIS (Zerodha, Dhan, Fyers, Angel One)
@@ -687,7 +776,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      "Share Authorization Required",
+                      widget.postFailure
+                          ? "$_brokerName needs sell authorization"
+                          : "Share Authorization Required",
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -699,12 +790,16 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
               ),
               const SizedBox(height: 14),
               Text(
-                "To sell shares from your $_brokerName demat account, you need to "
-                "authorize them via CDSL's $brokerLabel process.\n\n"
-                "This is a one-time authorization mandated by SEBI for the "
-                "safety of your holdings. You will be redirected to "
-                "${_isAngelOne ? "CDSL's" : "$_brokerName's"} secure portal "
-                "to complete the verification.",
+                widget.postFailure
+                    ? "$_brokerName explicitly rejected the sell quantities "
+                          "below because authorization is missing or expired. "
+                          "Completed quantities will not be submitted again."
+                    : "To sell shares from your $_brokerName demat account, you "
+                          "need authorization via CDSL's $brokerLabel process. "
+                          "DDPI is standing authorization; TPIN/eDIS is temporary "
+                          "and may need to be completed again. You will be "
+                          "redirected to ${_isAngelOne ? "CDSL's" : "$_brokerName's"} "
+                          "secure portal.",
                 style: TextStyle(
                   fontSize: 14,
                   color: Colors.grey.shade700,
@@ -714,6 +809,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
             ],
           ),
         ),
+        ..._buildPostFailureSummary(),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(16),
@@ -757,7 +853,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
             ],
           ),
         ),
-        const Spacer(),
+        const SizedBox(height: 20),
         SafeArea(
           top: false,
           child: Column(
@@ -777,9 +873,14 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     ),
                     elevation: 0,
                   ),
-                  child: const Text(
-                    "Proceed with Authorization",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  child: Text(
+                    widget.postFailure
+                        ? "Authorize failed sells"
+                        : "Proceed with Authorization",
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -836,7 +937,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      "Manual Authorization Required",
+                      widget.postFailure
+                          ? "$_brokerName needs sell authorization"
+                          : "Manual Authorization Required",
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -848,10 +951,14 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
               ),
               const SizedBox(height: 14),
               Text(
-                "To sell shares via $_brokerName, you need to authorize "
-                "them through your broker's EDIS/TPIN process.\n\n"
-                "Please open the $_brokerName app or website and complete "
-                "the CDSL TPIN authorization for your holdings before proceeding.",
+                widget.postFailure
+                    ? "$_brokerName did not accept the sell orders below because "
+                          "the broker reported missing or expired authorization. "
+                          "Completed quantities will not be submitted again."
+                    : "To sell shares via $_brokerName, you need to authorize "
+                          "them through your broker's EDIS/TPIN process.\n\n"
+                          "Please open the $_brokerName app or website and complete "
+                          "the CDSL TPIN authorization for your holdings before proceeding.",
                 style: TextStyle(
                   fontSize: 14,
                   color: Colors.grey.shade700,
@@ -861,6 +968,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
             ],
           ),
         ),
+        ..._buildPostFailureSummary(),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(16),
@@ -917,11 +1025,30 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
             ],
           ),
         ),
-        const Spacer(),
+        const SizedBox(height: 20),
         SafeArea(
           top: false,
           child: Column(
             children: [
+              if (_brokerPortalUrl != null) ...[
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 48,
+                  ),
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      await launchUrl(
+                        Uri.parse(_brokerPortalUrl!),
+                        mode: LaunchMode.externalApplication,
+                      );
+                    },
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: Text("Open $_brokerName"),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               ConstrainedBox(
                 constraints: const BoxConstraints(
                   minWidth: double.infinity,
@@ -939,9 +1066,14 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     ),
                     elevation: 0,
                   ),
-                  child: const Text(
-                    "I've Authorized — Continue",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  child: Text(
+                    widget.postFailure
+                        ? "Retry failed sells"
+                        : "I've Authorized — Continue",
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),

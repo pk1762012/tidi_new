@@ -100,6 +100,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   Timer? _sdkStatusPollTimer;
   bool _sdkStatusPollInFlight = false;
   bool _appResumed = true;
+  bool _sellAuthRecoveryShown = false;
   static const _sdkStatusPollInterval = Duration(seconds: 15);
 
   // ── Order book polling fallback (matching prod UpdateRebalanceModal.js) ──
@@ -143,6 +144,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     WidgetsBinding.instance.addObserver(this);
     if (widget.sdkResult != null) {
       _hydrateSdkResult(widget.sdkResult!);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkRejectedSellsForEdis(results);
+      });
       if (results.any((row) => !row.isSuccess && !row.isFailed)) {
         if (_isSdkPublisher) {
           _scheduleSdkStatusPoll(const Duration(seconds: 3));
@@ -556,13 +560,20 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     }
   }
 
-  /// Post-execution: if sell orders were rejected, auto-trigger DDPI/EDIS auth
-  /// (matching prod UpdateRebalanceModal.js: if rejectedSellCount >= 1 → show TPIN modal)
+  /// Post-execution recovery is shown only when the backend explicitly marks a
+  /// SELL as authorization-related. A generic rejection is not DDPI evidence.
   Future<void> _checkRejectedSellsForEdis(
     List<OrderResult> orderResults,
   ) async {
+    if (_sellAuthRecoveryShown) return;
     final rejectedSells = orderResults
-        .where((r) => r.isFailed && r.transactionType.toUpperCase() == 'SELL')
+        .where(
+          (r) =>
+              (r.isFailed || r.isPartial) &&
+              r.remainingQuantity > 0 &&
+              r.isSellAuthorizationFailure &&
+              r.transactionType.toUpperCase() == 'SELL',
+        )
         .toList();
 
     if (rejectedSells.isEmpty) return;
@@ -574,9 +585,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     if (!hasSells) return;
 
     debugPrint(
-      '[ExecutionStatus] ${rejectedSells.length} sell order(s) rejected — checking EDIS/DDPI',
+      '[ExecutionStatus] ${rejectedSells.length} sell order(s) explicitly classified for EDIS/DDPI recovery',
     );
-
     // Get the connected broker info
     final brokerName = _effectiveBrokerName;
     if (brokerName.isEmpty || brokerName == 'DummyBroker') return;
@@ -598,6 +608,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           .firstOrNull;
 
       if (broker == null || !mounted) return;
+      _sellAuthRecoveryShown = true;
 
       // Collect sell order details for EDIS flow
       final sellOrderDetails = widget.orders
@@ -614,6 +625,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             broker: broker,
             sellOrders: sellOrderDetails,
             email: widget.email,
+            postFailure: true,
+            failedSellOrders: [
+              for (final result in rejectedSells)
+                {
+                  'symbol': result.symbol,
+                  'quantity': result.remainingQuantity,
+                  'filledQuantity': result.effectiveFilledQuantity,
+                  'message': result.message,
+                },
+            ],
           ),
         ),
       );
@@ -1535,10 +1556,39 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
 
   Future<void> _retryFailed() async {
     final failedOrders = <Map<String, dynamic>>[];
-    for (int i = 0; i < widget.orders.length; i++) {
-      if (i < results.length && results[i].isFailed) {
-        failedOrders.add(widget.orders[i]);
+    final retrySourceResults = <OrderResult>[];
+    final usedOrderIndexes = <int>{};
+    for (final result in results) {
+      if (!(result.isFailed || result.isPartial) ||
+          result.remainingQuantity <= 0) {
+        continue;
       }
+      final resultSymbol = result.symbol.trim().toUpperCase();
+      final resultSide = result.transactionType.trim().toUpperCase();
+      var orderIndex = -1;
+      for (var index = 0; index < widget.orders.length; index++) {
+        if (usedOrderIndexes.contains(index)) continue;
+        final order = widget.orders[index];
+        final orderSymbol = (order['symbol'] ?? order['tradingSymbol'] ?? '')
+            .toString()
+            .trim()
+            .toUpperCase();
+        final orderSide = (order['transactionType'] ?? order['type'] ?? '')
+            .toString()
+            .trim()
+            .toUpperCase();
+        if (orderSymbol == resultSymbol && orderSide == resultSide) {
+          orderIndex = index;
+          break;
+        }
+      }
+      if (orderIndex < 0) continue;
+      usedOrderIndexes.add(orderIndex);
+      failedOrders.add({
+        ...widget.orders[orderIndex],
+        'quantity': result.remainingQuantity,
+      });
+      retrySourceResults.add(result);
     }
 
     if (failedOrders.isEmpty) return;
@@ -1570,10 +1620,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
         },
       );
 
-      for (final retry in retryResults) {
-        final idx = results.indexWhere((r) => r.symbol == retry.symbol);
+      for (int retryIndex = 0; retryIndex < retryResults.length; retryIndex++) {
+        final retry = retryResults[retryIndex];
+        final previous = retrySourceResults[retryIndex];
+        final idx = results.indexOf(previous);
         if (idx >= 0) {
-          results[idx] = retry;
+          results[idx] = mergeRetryOrderResult(previous, retry);
         }
       }
 

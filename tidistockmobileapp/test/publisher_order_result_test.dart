@@ -168,6 +168,74 @@ void main() {
     expect(row.toApiJson()['filledQuantity'], 4);
   });
 
+  test('sell authorization recovery uses backend classification only', () {
+    final authFailure = OrderResult.fromJson({
+      'symbol': 'IDEA',
+      'transactionType': 'SELL',
+      'quantity': 6,
+      'orderStatus': 'REJECTED',
+      'classification': 'SELL_AUTH_REQUIRED',
+    });
+    final ordinaryFailure = OrderResult.fromJson({
+      'symbol': 'TCS',
+      'transactionType': 'SELL',
+      'quantity': 1,
+      'orderStatus': 'REJECTED',
+      'orderStatusMessage': 'Insufficient funds',
+    });
+
+    expect(authFailure.isSellAuthorizationFailure, isTrue);
+    expect(authFailure.toApiJson()['classification'], 'SELL_AUTH_REQUIRED');
+    expect(ordinaryFailure.isSellAuthorizationFailure, isFalse);
+  });
+
+  test('partial authorization rejection exposes only unfilled quantity', () {
+    final row = OrderResult.fromJson({
+      'symbol': 'IDEA',
+      'transactionType': 'SELL',
+      'quantity': 6,
+      'orderStatus': 'PARTIALLY FILLED',
+      'filledShares': 4,
+      'unfilledShares': 2,
+      'classification': 'SELL_AUTH_REVOKED',
+    });
+
+    expect(row.isPartial, isTrue);
+    expect(row.isSellAuthorizationFailure, isTrue);
+    expect(row.remainingQuantity, 2);
+  });
+
+  test('retry merge preserves full quantity and cumulative partial fills', () {
+    final original = OrderResult.fromJson({
+      'symbol': 'IDEA',
+      'transactionType': 'SELL',
+      'quantity': 6,
+      'orderStatus': 'PARTIALLY FILLED',
+      'filledShares': 4,
+      'unfilledShares': 2,
+      'averagePrice': 10,
+      'classification': 'SELL_AUTH_REQUIRED',
+    });
+    final retry = OrderResult.fromJson({
+      'symbol': 'IDEA',
+      'transactionType': 'SELL',
+      'quantity': 2,
+      'orderStatus': 'COMPLETE',
+      'filledShares': 2,
+      'unfilledShares': 0,
+      'averagePrice': 13,
+    });
+
+    final merged = mergeRetryOrderResult(original, retry);
+
+    expect(merged.quantity, 6);
+    expect(merged.effectiveFilledQuantity, 6);
+    expect(merged.remainingQuantity, 0);
+    expect(merged.status, 'success');
+    expect(merged.price, 11);
+    expect(merged.classification, isNull);
+  });
+
   test('portfolio poll cannot replace the current batch with old holdings', () {
     final current = [
       OrderResult.fromJson({

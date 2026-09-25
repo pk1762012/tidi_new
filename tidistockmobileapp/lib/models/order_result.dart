@@ -12,6 +12,7 @@ class OrderResult {
   final String? productType;
   final String? orderType;
   final String? message;
+  final String? classification;
 
   OrderResult({
     required this.symbol,
@@ -27,6 +28,7 @@ class OrderResult {
     this.productType,
     this.orderType,
     this.message,
+    this.classification,
   });
 
   factory OrderResult.fromJson(Map<String, dynamic> json) {
@@ -115,6 +117,8 @@ class OrderResult {
           json['status_message'] ??
           json['message_aq'] ??
           json['message'],
+      classification: (json['classification'] ?? json['errorClassification'])
+          ?.toString(),
     );
   }
 
@@ -241,11 +245,16 @@ class OrderResult {
               ? 'partial'
               : (status == 'pending' ? 'pending' : 'failed')),
     'orderStatusMessage': message ?? '',
+    if (classification != null) 'classification': classification,
   };
 
   bool get isSuccess => status == 'success';
   bool get isFailed => status == 'failed';
   bool get isPartial => status == 'partial';
+
+  bool get isSellAuthorizationFailure =>
+      classification == 'SELL_AUTH_REVOKED' ||
+      classification == 'SELL_AUTH_REQUIRED';
 
   /// Actual executed quantity. Legacy full-success rows did not carry a
   /// separate fill field, so only those safely fall back to requested qty.
@@ -257,6 +266,53 @@ class OrderResult {
     final remaining = quantity - effectiveFilledQuantity;
     return remaining < 0 ? 0 : remaining;
   }
+}
+
+/// Merge a quantity-safe retry into the original visible row. The retry is
+/// submitted only for the previous unfilled quantity, but the order-details
+/// screen must continue to show the customer's full requested quantity and
+/// cumulative fills across both attempts.
+OrderResult mergeRetryOrderResult(OrderResult previous, OrderResult retry) {
+  final previousFilled = previous.effectiveFilledQuantity;
+  final retryFilled = retry.effectiveFilledQuantity;
+  final totalFilled = (previousFilled + retryFilled)
+      .clamp(0, previous.quantity)
+      .toInt();
+  final remaining = previous.quantity - totalFilled;
+  final status = remaining == 0
+      ? 'success'
+      : totalFilled > 0
+      ? 'partial'
+      : retry.status;
+
+  double? mergedPrice;
+  if (totalFilled > 0) {
+    final previousValue = (previous.price ?? 0) * previousFilled;
+    final retryValue = (retry.price ?? 0) * retryFilled;
+    final pricedQuantity =
+        (previous.price == null ? 0 : previousFilled) +
+        (retry.price == null ? 0 : retryFilled);
+    mergedPrice = pricedQuantity > 0
+        ? (previousValue + retryValue) / pricedQuantity
+        : retry.price ?? previous.price;
+  }
+
+  return OrderResult(
+    symbol: previous.symbol,
+    transactionType: previous.transactionType,
+    quantity: previous.quantity,
+    filledQuantity: totalFilled,
+    unfilledQuantity: remaining,
+    price: mergedPrice ?? retry.price ?? previous.price,
+    orderId: retry.orderId ?? previous.orderId,
+    publisherTag: retry.publisherTag ?? previous.publisherTag,
+    status: status,
+    exchange: retry.exchange ?? previous.exchange,
+    productType: retry.productType ?? previous.productType,
+    orderType: retry.orderType ?? previous.orderType,
+    message: retry.message ?? previous.message,
+    classification: retry.classification,
+  );
 }
 
 /// A portfolio snapshot can omit an unobserved Publisher leg. Preserve every
@@ -336,6 +392,7 @@ OrderResult? _exactPolledResult(
     productType: polled.productType ?? previous.productType,
     orderType: polled.orderType ?? previous.orderType,
     message: polled.message ?? previous.message,
+    classification: polled.classification ?? previous.classification,
   );
 }
 
@@ -422,5 +479,6 @@ OrderResult _publisherBrokerResult(
         brokerOrder['status_message'] ??
         brokerOrder['message'] ??
         previous.message,
+    'classification': brokerOrder['classification'] ?? previous.classification,
   });
 }
