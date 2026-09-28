@@ -162,12 +162,23 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     final rows = (sdkResult['rows'] as List?) ?? const [];
     results = rows.whereType<Map>().map((rawRow) {
       final row = Map<String, dynamic>.from(rawRow);
-      final sdkStatus = (row['status'] ?? '').toString().trim().toUpperCase();
+      final sdkStatus = (row['status'] ?? row['orderStatus'] ?? '')
+          .toString()
+          .trim()
+          .toUpperCase();
       row['orderStatus'] = switch (sdkStatus) {
-        'FILLED' => 'complete',
+        'FILLED' ||
+        'COMPLETE' ||
+        'COMPLETED' ||
+        'EXECUTED' ||
+        'TRADED' => 'complete',
         'PLACED' || 'AMO_QUEUED' => 'pending',
-        'PARTIAL' => 'partial',
-        'REJECTED' || 'CANCELLED' || 'NOT_SUBMITTED' => 'rejected',
+        'PARTIAL' || 'PARTIALLY_FILLED' || 'PARTIALLY FILLED' => 'partial',
+        'REJECTED' ||
+        'FAILURE' ||
+        'FAILED' ||
+        'CANCELLED' ||
+        'NOT_SUBMITTED' => 'rejected',
         _ => 'pending',
       };
       return OrderResult.fromJson(row);

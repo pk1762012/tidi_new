@@ -1,5 +1,14 @@
 # Broker Setup & Trading Architecture
 
+## 2026-09-28 — funds and status parity with AlphaB2B
+
+Mobile funds verification calls the same broker-specific ccxt routes and body
+shapes as AlphaB2B (`/{broker}/funds`). The nonexistent
+`/rebalance/fetch-funds` call, which returned HTTP 405, is removed. Flutter SDK
+polling uses the shared evidence-aware status classifier and sends each leg's
+exchange; COMPLETE/EXECUTED/TRADED fills settle, while a zero-filled/all-
+pending ICICI row remains live.
+
 > **Last updated**: 2026-09-28
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`

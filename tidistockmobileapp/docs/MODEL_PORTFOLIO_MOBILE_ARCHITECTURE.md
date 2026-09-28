@@ -1,5 +1,15 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-09-28 — Dhan reservation-conflict recovery
+
+The review page consumes `rebalanceContract` on non-2xx Calculate responses as
+well as 2xx responses. `REVIEW_OTHER_PORTFOLIO` is blocking but actionable:
+the bottom button returns to the portfolio surface so the named owner can be
+reviewed. It never becomes generic Retry Calculation; retry remains for
+transient, non-blocking failures. SDK hydration also recognizes broker fill
+synonyms, while `OrderResult` quantity evidence keeps ICICI zero-fill rows
+pending.
+
 > **Last updated**: 2026-09-28
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`

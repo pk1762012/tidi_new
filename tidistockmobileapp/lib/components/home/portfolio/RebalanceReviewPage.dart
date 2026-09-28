@@ -191,6 +191,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _canRetryCalculation => _calculationFailed && !_contractBlocking;
 
+  bool get _canReviewOtherPortfolio =>
+      _contractBlocking && _contractActionCode == 'REVIEW_OTHER_PORTFOLIO';
+
   bool get _hasExecutableActions =>
       actions.any((action) => action.quantity > 0);
 
@@ -212,6 +215,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       // never left facing a greyed-out button with no way forward.
       (_contractBlocking &&
           !_canModifyInvestmentForContract &&
+          !_canReviewOtherPortfolio &&
           !_fundingConsentRequired) ||
       (!_partiallyExecuted &&
           !_hasExecutableActions &&
@@ -789,6 +793,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     await _initRebalance();
   }
 
+  void _reviewOtherPortfolio() {
+    // Return to the owning portfolio surface. It already refreshes on a true
+    // result, so the customer can open the named blocking portfolio or add
+    // funds without stacking another doomed Calculate request.
+    Navigator.of(context).pop(true);
+  }
+
   /// Check for upcoming corporate actions (splits, dividends) for trade symbols.
   /// Matching alphab2b UpdateRebalanceModal.js corporate action check.
   Future<void> _checkUpcomingCorporateActions(
@@ -1202,6 +1213,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       // verify this rebalance with your broker. Reconnect or refresh" for a
       // barrier that a reconnect cannot clear (QA 2026-09-21, item 2: an
       // OPEN circuit-locked order, then a rolled-day claim).
+      try {
+        final refusal = jsonDecode(resp.body);
+        if (refusal is Map) {
+          _applyRebalanceContract(Map<String, dynamic>.from(refusal));
+        }
+      } catch (_) {
+        // Keep the server sentence fallback for non-JSON/proxy refusals.
+      }
       _serverErrorMessage = _refusalMessage(resp.body) ?? _serverErrorMessage;
     } catch (e) {
       debugPrint('[RebalanceReview] rebalanceCalculate error: $e');
@@ -3667,6 +3686,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                             ? _resumePartialExecution
                             : _canRetryCalculation
                             ? _retryCalculation
+                            : _canReviewOtherPortfolio
+                            ? _reviewOtherPortfolio
                             : _fundingConsentRequired
                             ? _showFundingDecision
                             : _canModifyInvestmentForContract
@@ -3683,6 +3704,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               ? Colors.grey.shade400
                               : _canRetryCalculation
                               ? Colors.orange.shade700
+                              : _canReviewOtherPortfolio
+                              ? Colors.orange.shade700
                               : (_canModifyInvestmentForContract ||
                                     _fundingConsentRequired)
                               ? Colors.orange.shade700
@@ -3697,6 +3720,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                         child: Text(
                           _canRetryCalculation
                               ? 'Retry Calculation'
+                              : _canReviewOtherPortfolio
+                              ? (_contractActionLabel ??
+                                    'Review model portfolios')
                               : _alreadyExecuted
                               ? (_noActionRequired
                                     ? "No Action Required"

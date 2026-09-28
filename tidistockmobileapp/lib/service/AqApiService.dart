@@ -25,13 +25,9 @@ class UserDetailsRead {
   final bool failed;
   final String? error;
 
-  const UserDetailsRead.ok(this.user)
-      : failed = false,
-        error = null;
+  const UserDetailsRead.ok(this.user) : failed = false, error = null;
 
-  const UserDetailsRead.failed(this.error)
-      : user = null,
-        failed = true;
+  const UserDetailsRead.failed(this.error) : user = null, failed = true;
 }
 
 /// Outcome of [AqApiService.disconnectBroker]. `ok` reflects the
@@ -73,7 +69,10 @@ class AqApiService {
   ///   X-Advisor-Subdomain: <subdomain>
   ///   aq-encrypted-key: <JWT signed with HMAC-SHA256>
   Map<String, String> _headers() {
-    final encryptedKey = AqCryptoService.instance.encryptApiKey(_apiKey, _apiSecret);
+    final encryptedKey = AqCryptoService.instance.encryptApiKey(
+      _apiKey,
+      _apiSecret,
+    );
     return {
       'Content-Type': 'application/json',
       'X-Advisor-Subdomain': advisorSubdomain,
@@ -108,7 +107,9 @@ class AqApiService {
     );
     final hdrs = _headers();
     debugPrint('[AqApiService] getCachedPortfolios url=$uri');
-    debugPrint('[AqApiService] headers: subdomain=${hdrs['X-Advisor-Subdomain']}, key=${hdrs['aq-encrypted-key']?.substring(0, 20.clamp(0, hdrs['aq-encrypted-key']?.length ?? 0))}...');
+    debugPrint(
+      '[AqApiService] headers: subdomain=${hdrs['X-Advisor-Subdomain']}, key=${hdrs['aq-encrypted-key']?.substring(0, 20.clamp(0, hdrs['aq-encrypted-key']?.length ?? 0))}...',
+    );
     return CacheService.instance.fetchWithCache(
       key: 'aq/admin/plan/portfolios',
       fetcher: () => http.get(uri, headers: hdrs),
@@ -123,7 +124,8 @@ class AqApiService {
       final uri = Uri.parse(
         '${baseUrl}api/admin/plan/$advisorName/model%20portfolio/guest',
       );
-      final response = await http.get(uri, headers: _headers())
+      final response = await http
+          .get(uri, headers: _headers())
           .timeout(const Duration(seconds: 5));
       debugPrint('[AqApiService] healthCheck status=${response.statusCode}');
       return response.statusCode;
@@ -194,7 +196,9 @@ class AqApiService {
     return CacheService.instance.cachedGet(
       key: 'aq/model-portfolio/subscribed:$email',
       fetcher: () => http.get(
-        Uri.parse('${baseUrl}api/model-portfolio/subscribed-strategies/$encoded'),
+        Uri.parse(
+          '${baseUrl}api/model-portfolio/subscribed-strategies/$encoded',
+        ),
         headers: _headers(),
       ),
     );
@@ -209,7 +213,9 @@ class AqApiService {
     return CacheService.instance.fetchWithCache(
       key: 'aq/model-portfolio/subscribed:$email',
       fetcher: () => http.get(
-        Uri.parse('${baseUrl}api/model-portfolio/subscribed-strategies/$encoded'),
+        Uri.parse(
+          '${baseUrl}api/model-portfolio/subscribed-strategies/$encoded',
+        ),
         headers: _headers(),
       ),
       onData: onData,
@@ -262,17 +268,21 @@ class AqApiService {
     // Pass broker-specific credentials using the same mapping as
     // web's buildBrokerPayloadFields() in rebalanceHelpers.js.
     if (brokerCredentials != null) {
-      body.addAll(buildBrokerPayloadFields(
-        broker: userBroker,
-        credentials: brokerCredentials,
-      ));
+      body.addAll(
+        buildBrokerPayloadFields(
+          broker: userBroker,
+          credentials: brokerCredentials,
+        ),
+      );
     }
 
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/calculate'),
-      headers: _headers(),
-      body: jsonEncode(body),
-    ).timeout(const Duration(seconds: 30));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/calculate'),
+          headers: _headers(),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 30));
   }
 
   /// POST /rebalance/reduce-to-funded — collapse the customer's subscription
@@ -421,7 +431,8 @@ class AqApiService {
     final uri = Uri.parse('${baseUrl}api/admin/frontend-config');
     return CacheService.instance.cachedGet(
       key: 'aq/admin/frontend-config',
-      fetcher: () => http.get(uri, headers: _headers())
+      fetcher: () => http
+          .get(uri, headers: _headers())
           .timeout(const Duration(seconds: 10)),
     );
   }
@@ -431,11 +442,13 @@ class AqApiService {
   /// (latestAppVersion*/minAppVersion*/forceUpdate/iosAppStoreId).
   /// Response shape: `{ data: { ...appAdvisorFields } }`.
   Future<http.Response> getAppAdvisorConfig() async {
-    final uri = Uri.parse('${baseUrl}api/app-advisor/get')
-        .replace(queryParameters: {'appSubdomain': advisorSubdomain});
+    final uri = Uri.parse(
+      '${baseUrl}api/app-advisor/get',
+    ).replace(queryParameters: {'appSubdomain': advisorSubdomain});
     return CacheService.instance.cachedGet(
       key: 'aq/app-advisor/get',
-      fetcher: () => http.get(uri, headers: _headers())
+      fetcher: () => http
+          .get(uri, headers: _headers())
           .timeout(const Duration(seconds: 10)),
     );
   }
@@ -451,11 +464,13 @@ class AqApiService {
   }) async {
     return CacheService.instance.cachedGet(
       key: 'aq/ccxt/performance:$advisor:$modelName',
-      fetcher: () => http.post(
-        Uri.parse('${ccxtUrl}rebalance/v2/get-portfolio-performance'),
-        headers: _headers(),
-        body: jsonEncode({'advisor': advisor, 'modelName': modelName}),
-      ).timeout(const Duration(seconds: 10)),
+      fetcher: () => http
+          .post(
+            Uri.parse('${ccxtUrl}rebalance/v2/get-portfolio-performance'),
+            headers: _headers(),
+            body: jsonEncode({'advisor': advisor, 'modelName': modelName}),
+          )
+          .timeout(const Duration(seconds: 10)),
     );
   }
 
@@ -474,7 +489,8 @@ class AqApiService {
     );
     return CacheService.instance.cachedGet(
       key: 'aq/ccxt/index-data:$symbol:$startDate:$endDate',
-      fetcher: () => http.get(uri, headers: _headers())
+      fetcher: () => http
+          .get(uri, headers: _headers())
           .timeout(const Duration(seconds: 10)),
     );
   }
@@ -492,16 +508,18 @@ class AqApiService {
     String returnPath = '/stock-recommendation',
   }) async {
     try {
-      final resp = await http.post(
-        Uri.parse('https://alphaquark.in/api/deploy/broker/register'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'origin': 'https://$advisorSubdomain.alphaquark.in',
-          'broker': broker,
-          'returnPath': returnPath,
-          'nonce': nonce,
-        }),
-      ).timeout(const Duration(seconds: 5));
+      final resp = await http
+          .post(
+            Uri.parse('https://alphaquark.in/api/deploy/broker/register'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'origin': 'https://$advisorSubdomain.alphaquark.in',
+              'broker': broker,
+              'returnPath': returnPath,
+              'nonce': nonce,
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
 
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
@@ -520,15 +538,17 @@ class AqApiService {
   }) async {
     final params = {'email': email};
     if (modelName != null) params['modelName'] = modelName;
-    final uri = Uri.parse('${baseUrl}api/model-portfolio-db-update/available-brokers')
-        .replace(queryParameters: params);
+    final uri = Uri.parse(
+      '${baseUrl}api/model-portfolio-db-update/available-brokers',
+    ).replace(queryParameters: params);
     return http.get(uri, headers: _headers());
   }
 
   /// Get all connected brokers for a user
   Future<http.Response> getConnectedBrokers(String email) async {
-    final uri = Uri.parse('${baseUrl}api/user/brokers')
-        .replace(queryParameters: {'email': email});
+    final uri = Uri.parse(
+      '${baseUrl}api/user/brokers',
+    ).replace(queryParameters: {'email': email});
     return CacheService.instance.cachedGet(
       key: 'aq/user/brokers:$email',
       fetcher: () => http.get(uri, headers: _headers()),
@@ -572,17 +592,19 @@ class AqApiService {
     }
     try {
       final encodedEmail = Uri.encodeComponent(email);
-      final resp = await http.get(
-        Uri.parse('${baseUrl}api/user/getUser/$encodedEmail'),
-        headers: _headers(),
-      ).timeout(const Duration(seconds: 10));
+      final resp = await http
+          .get(
+            Uri.parse('${baseUrl}api/user/getUser/$encodedEmail'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 10));
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         // Backend may return { User: {...} } or the user object directly
         final user = data is Map && data.containsKey('User')
             ? (data['User'] is Map
-                ? Map<String, dynamic>.from(data['User'])
-                : null)
+                  ? Map<String, dynamic>.from(data['User'])
+                  : null)
             : (data is Map ? Map<String, dynamic>.from(data) : null);
         if (user != null) {
           _cachedUserDetails = user;
@@ -651,10 +673,7 @@ class AqApiService {
     return http.post(
       Uri.parse('${ccxtUrl}zerodha/login-url'),
       headers: _headers(),
-      body: jsonEncode({
-        'apiKey': zerodhaApiKey,
-        'site': advisorSubdomain,
-      }),
+      body: jsonEncode({'apiKey': zerodhaApiKey, 'site': advisorSubdomain}),
     );
   }
 
@@ -667,10 +686,7 @@ class AqApiService {
     return http.post(
       Uri.parse('${ccxtUrl}zerodha/gen-access-token'),
       headers: _headers(),
-      body: jsonEncode({
-        'apiKey': zerodhaApiKey,
-        'requestToken': requestToken,
-      }),
+      body: jsonEncode({'apiKey': zerodhaApiKey, 'requestToken': requestToken}),
     );
   }
 
@@ -725,16 +741,18 @@ class AqApiService {
     required String code,
     required String redirectUri,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}upstox/gen-access-token'),
-      headers: _headers(),
-      body: jsonEncode({
-        'apiKey': apiKey,
-        'apiSecret': apiSecret,
-        'code': code,
-        'redirectUri': redirectUri,
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}upstox/gen-access-token'),
+          headers: _headers(),
+          body: jsonEncode({
+            'apiKey': apiKey,
+            'apiSecret': apiSecret,
+            'code': code,
+            'redirectUri': redirectUri,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   // ── Fyers ─────────────────────────────────────────────────────────
@@ -765,15 +783,17 @@ class AqApiService {
     required String clientSecret,
     required String authCode,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}fyers/gen-access-token'),
-      headers: _headers(),
-      body: jsonEncode({
-        'clientId': clientId,
-        'clientSecret': clientSecret,
-        'authCode': authCode,
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}fyers/gen-access-token'),
+          headers: _headers(),
+          body: jsonEncode({
+            'clientId': clientId,
+            'clientSecret': clientSecret,
+            'authCode': authCode,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   // ── HDFC Securities ───────────────────────────────────────────────
@@ -802,15 +822,17 @@ class AqApiService {
     required String apiSecret,
     required String requestToken,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}hdfc/access-token'),
-      headers: _headers(),
-      body: jsonEncode({
-        'apiKey': apiKey,
-        'apiSecret': apiSecret,
-        'requestToken': requestToken,
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}hdfc/access-token'),
+          headers: _headers(),
+          body: jsonEncode({
+            'apiKey': apiKey,
+            'apiSecret': apiSecret,
+            'requestToken': requestToken,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   // ── ICICI Direct ──────────────────────────────────────────────────
@@ -840,14 +862,13 @@ class AqApiService {
     required String apiKey,
     required String accessToken,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}icici/customer-details'),
-      headers: _headers(),
-      body: jsonEncode({
-        'apiKey': apiKey,
-        'accessToken': accessToken,
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}icici/customer-details'),
+          headers: _headers(),
+          body: jsonEncode({'apiKey': apiKey, 'accessToken': accessToken}),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   // ── Motilal Oswal ─────────────────────────────────────────────────
@@ -905,21 +926,25 @@ class AqApiService {
   /// POST ccxt/axis/login-url — gets SSO redirect URL.
   /// Matches prod AxisConnection.js.
   Future<http.Response> axisGetLoginUrl({required String redirectUrl}) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}axis/login-url'),
-      headers: _headers(),
-      body: jsonEncode({'redirectUrl': redirectUrl}),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}axis/login-url'),
+          headers: _headers(),
+          body: jsonEncode({'redirectUrl': redirectUrl}),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   /// POST ccxt/axis/callback — exchanges ssoId for auth tokens.
   /// Matches prod connectBroker.js Axis SSO callback.
   Future<http.Response> axisCallback({required String ssoId}) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}axis/callback'),
-      headers: _headers(),
-      body: jsonEncode({'ssoId': ssoId}),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}axis/callback'),
+          headers: _headers(),
+          body: jsonEncode({'ssoId': ssoId}),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   // ── Groww OAuth ───────────────────────────────────────────────────
@@ -940,7 +965,10 @@ class AqApiService {
     required Map<String, dynamic> brokerData,
   }) async {
     return connectBrokerByEmail(
-        email: email, broker: broker, brokerData: brokerData);
+      email: email,
+      broker: broker,
+      brokerData: brokerData,
+    );
   }
 
   /// Generic getBrokerLoginUrl kept for backward compat
@@ -970,8 +998,9 @@ class AqApiService {
     String? broker,
   }) async {
     final path = broker != null ? 'api/user/funds/$broker' : 'api/user/funds';
-    final uri = Uri.parse('$baseUrl$path')
-        .replace(queryParameters: {'email': email});
+    final uri = Uri.parse(
+      '$baseUrl$path',
+    ).replace(queryParameters: {'email': email});
     return http.get(uri, headers: _headers());
   }
 
@@ -980,9 +1009,12 @@ class AqApiService {
     required String email,
     String? broker,
   }) async {
-    final path = broker != null ? 'api/user/holdings/$broker' : 'api/user/holdings';
-    final uri = Uri.parse('$baseUrl$path')
-        .replace(queryParameters: {'email': email});
+    final path = broker != null
+        ? 'api/user/holdings/$broker'
+        : 'api/user/holdings';
+    final uri = Uri.parse(
+      '$baseUrl$path',
+    ).replace(queryParameters: {'email': email});
     return http.get(uri, headers: _headers());
   }
 
@@ -1015,22 +1047,28 @@ class AqApiService {
     // Fire in parallel — don't wait for each sequentially.
     final results = await Future.wait([
       // [0] AUTHORITATIVE: remove from the multi-broker store.
-      http.post(
-        Uri.parse('${baseUrl}api/user/brokers/disconnect'),
-        headers: _headers(),
-        body: jsonEncode({'email': email, 'broker': broker}),
-      ).timeout(timeout).catchError((_) => http.Response('', 599)),
+      http
+          .post(
+            Uri.parse('${baseUrl}api/user/brokers/disconnect'),
+            headers: _headers(),
+            body: jsonEncode({'email': email, 'broker': broker}),
+          )
+          .timeout(timeout)
+          .catchError((_) => http.Response('', 599)),
 
       // [1] Best effort: mark status disconnected via the connect endpoint.
-      http.post(
-        Uri.parse('${baseUrl}api/user/brokers/connect'),
-        headers: _headers(),
-        body: jsonEncode({
-          'email': email,
-          'broker': broker,
-          'status': 'disconnected',
-        }),
-      ).timeout(timeout).catchError((_) => http.Response('', 599)),
+      http
+          .post(
+            Uri.parse('${baseUrl}api/user/brokers/connect'),
+            headers: _headers(),
+            body: jsonEncode({
+              'email': email,
+              'broker': broker,
+              'status': 'disconnected',
+            }),
+          )
+          .timeout(timeout)
+          .catchError((_) => http.Response('', 599)),
 
       // [2] Best effort: point the user document at DummyBroker.
       _disconnectUserBroker(email).catchError((_) => http.Response('', 599)),
@@ -1060,15 +1098,17 @@ class AqApiService {
   Future<http.Response> _disconnectUserBroker(String email) async {
     final uid = await getUserObjectId(email);
     if (uid == null) return http.Response('', 404);
-    return http.put(
-      Uri.parse('${baseUrl}api/user/connect-broker'),
-      headers: _headers(),
-      body: jsonEncode({
-        'uid': uid,
-        'user_broker': 'DummyBroker',
-        'connect_broker_status': 'Disconnected',
-      }),
-    ).timeout(const Duration(seconds: 8));
+    return http
+        .put(
+          Uri.parse('${baseUrl}api/user/connect-broker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'uid': uid,
+            'user_broker': 'DummyBroker',
+            'connect_broker_status': 'Disconnected',
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
   }
 
   // ── Local broker preference (client-side gate) ──────────────────────
@@ -1096,10 +1136,7 @@ class AqApiService {
     return http.put(
       Uri.parse('${ccxtUrl}comms/no-broker-required/save'),
       headers: _headers(),
-      body: jsonEncode({
-        'userEmail': email,
-        'noBrokerRequired': true,
-      }),
+      body: jsonEncode({'userEmail': email, 'noBrokerRequired': true}),
     );
   }
 
@@ -1264,10 +1301,7 @@ class AqApiService {
     return http.post(
       Uri.parse('${ccxtUrl}dhan/edis-status'),
       headers: _headers(),
-      body: jsonEncode({
-        'clientId': clientId,
-        'accessToken': accessToken,
-      }),
+      body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
     );
   }
 
@@ -1279,19 +1313,24 @@ class AqApiService {
   /// Matching web's brokerPublisher.js convertSymbolsToZerodha().
   /// Returns a map of { originalSymbol: { zerodha_symbol, exchange, lot_size } }.
   Future<Map<String, Map<String, dynamic>>> convertSymbolsToZerodha(
-      List<String> symbols) async {
+    List<String> symbols,
+  ) async {
     try {
-      final resp = await http.post(
-        Uri.parse('${ccxtUrl}zerodha/convert-symbol'),
-        headers: _headers(),
-        body: jsonEncode({'symbols': symbols}),
-      ).timeout(const Duration(seconds: 10));
+      final resp = await http
+          .post(
+            Uri.parse('${ccxtUrl}zerodha/convert-symbol'),
+            headers: _headers(),
+            body: jsonEncode({'symbols': symbols}),
+          )
+          .timeout(const Duration(seconds: 10));
 
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         if (data is Map) {
-          return data.map((k, v) => MapEntry(
-              k.toString(), Map<String, dynamic>.from(v as Map)));
+          return data.map(
+            (k, v) =>
+                MapEntry(k.toString(), Map<String, dynamic>.from(v as Map)),
+          );
         }
       }
     } catch (e) {
@@ -1330,26 +1369,28 @@ class AqApiService {
   }) async {
     final attachFrozenPlan =
         planId != null &&
-            (AdvisorConfigService.instance.rebalanceFreezePlan ||
-                AdvisorConfigService.instance.repairFreezePlan);
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/process-trade'),
-      headers: _headers(),
-      body: jsonEncode({
-        'user_broker': broker,
-        'user_email': email,
-        'trades': trades,
-        'model_id': modelId,
-        'modelName': modelName,
-        'advisor': advisor,
-        'unique_id': uniqueId,
-        if (clientCode != null) 'clientCode': clientCode,
-        if (accessToken != null) 'accessToken': accessToken,
-        'caPendingInfo': caPendingInfo ?? [],
-        if (attachFrozenPlan) 'plan_id': planId,
-        if (attachFrozenPlan) 'plan_version': planVersion,
-      }),
-    ).timeout(const Duration(seconds: 120));
+        (AdvisorConfigService.instance.rebalanceFreezePlan ||
+            AdvisorConfigService.instance.repairFreezePlan);
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/process-trade'),
+          headers: _headers(),
+          body: jsonEncode({
+            'user_broker': broker,
+            'user_email': email,
+            'trades': trades,
+            'model_id': modelId,
+            'modelName': modelName,
+            'advisor': advisor,
+            'unique_id': uniqueId,
+            if (clientCode != null) 'clientCode': clientCode,
+            if (accessToken != null) 'accessToken': accessToken,
+            'caPendingInfo': caPendingInfo ?? [],
+            if (attachFrozenPlan) 'plan_id': planId,
+            if (attachFrozenPlan) 'plan_version': planVersion,
+          }),
+        )
+        .timeout(const Duration(seconds: 120));
   }
 
   /// Zerodha publisher: update DB before WebView basket redirect.
@@ -1360,7 +1401,9 @@ class AqApiService {
     required String advisor,
   }) async {
     return http.post(
-      Uri.parse('${baseUrl}api/zerodha/model-portfolio/update-reco-with-zerodha-model-pf'),
+      Uri.parse(
+        '${baseUrl}api/zerodha/model-portfolio/update-reco-with-zerodha-model-pf',
+      ),
       headers: _headers(),
       body: jsonEncode({
         'stockDetails': stockDetails,
@@ -1386,7 +1429,9 @@ class AqApiService {
       headers: _headers(),
       body: jsonEncode({
         'stockDetails': stockDetails,
-        'publisherResults': [{'status': 'success', 'batchIndex': 0}],
+        'publisherResults': [
+          {'status': 'success', 'batchIndex': 0},
+        ],
         'userEmail': email,
         'broker': 'Zerodha',
         'model_id': modelId,
@@ -1464,13 +1509,11 @@ class AqApiService {
     required String modelName,
     String? userBroker,
   }) async {
-    final params = <String, String>{
-      'email': email,
-      'modelName': modelName,
-    };
+    final params = <String, String>{'email': email, 'modelName': modelName};
     if (userBroker != null) params['user_broker'] = userBroker;
-    final uri = Uri.parse('${baseUrl}api/model-portfolio-db-update/subscription-raw-amount')
-        .replace(queryParameters: params);
+    final uri = Uri.parse(
+      '${baseUrl}api/model-portfolio-db-update/subscription-raw-amount',
+    ).replace(queryParameters: params);
     return CacheService.instance.cachedGet(
       key: 'aq/subscription-raw:$email:$modelName:${userBroker ?? "all"}',
       fetcher: () => http.get(uri, headers: _headers()),
@@ -1479,8 +1522,9 @@ class AqApiService {
 
   /// Get all broker records with holdings for a user
   Future<http.Response> getUserBrokerRecords(String email) async {
-    final uri = Uri.parse('${baseUrl}api/model-portfolio-db-update/user-broker-records')
-        .replace(queryParameters: {'email': email});
+    final uri = Uri.parse(
+      '${baseUrl}api/model-portfolio-db-update/user-broker-records',
+    ).replace(queryParameters: {'email': email});
     return http.get(uri, headers: _headers());
   }
 
@@ -1491,7 +1535,9 @@ class AqApiService {
     required List<Map<String, dynamic>> migrations,
   }) async {
     return http.post(
-      Uri.parse('${baseUrl}api/model-portfolio-db-update/handle-broker-migration'),
+      Uri.parse(
+        '${baseUrl}api/model-portfolio-db-update/handle-broker-migration',
+      ),
       headers: _headers(),
       body: jsonEncode({
         'userEmail': userEmail,
@@ -1509,7 +1555,9 @@ class AqApiService {
     required List<String> recordIds,
   }) async {
     return http.post(
-      Uri.parse('${baseUrl}api/model-portfolio-db-update/migrate-broker-records'),
+      Uri.parse(
+        '${baseUrl}api/model-portfolio-db-update/migrate-broker-records',
+      ),
       headers: _headers(),
       body: jsonEncode({
         'userEmail': userEmail,
@@ -1544,7 +1592,9 @@ class AqApiService {
     required int amount,
   }) async {
     return http.post(
-      Uri.parse('${baseUrl}api/admin/subscription/one-time-payment/subscription'),
+      Uri.parse(
+        '${baseUrl}api/admin/subscription/one-time-payment/subscription',
+      ),
       headers: _headers(),
       body: jsonEncode({
         'plan_id': planId,
@@ -1569,7 +1619,9 @@ class AqApiService {
     required String endDate,
   }) async {
     return http.post(
-      Uri.parse('${baseUrl}api/admin/subscription/one-time-payment/subscription/complete-one-time-payment'),
+      Uri.parse(
+        '${baseUrl}api/admin/subscription/one-time-payment/subscription/complete-one-time-payment',
+      ),
       headers: _headers(),
       body: jsonEncode({
         'razorpay_order_id': razorpayOrderId,
@@ -1672,8 +1724,9 @@ class AqApiService {
   }) async {
     final encodedEmail = Uri.encodeComponent(email);
     final encodedModel = Uri.encodeComponent(modelName);
-    final uri = Uri.parse('${ccxtUrl}rebalance/user-portfolio/latest/$encodedEmail/$encodedModel')
-        .replace(queryParameters: broker != null ? {'broker': broker} : null);
+    final uri = Uri.parse(
+      '${ccxtUrl}rebalance/user-portfolio/latest/$encodedEmail/$encodedModel',
+    ).replace(queryParameters: broker != null ? {'broker': broker} : null);
     return http.get(uri, headers: _headers());
   }
 
@@ -1719,10 +1772,7 @@ class AqApiService {
   /// Returns the CCXT order book endpoint for a given broker.
   /// Matching prod getOrderBookEndpoint() in brokerPublisher.js.
   String? getOrderBookEndpoint(String broker) {
-    final slug = {
-      'Zerodha': 'zerodha',
-      'Fyers': 'fyers',
-    }[broker];
+    final slug = {'Zerodha': 'zerodha', 'Fyers': 'fyers'}[broker];
     if (slug != null) return '${ccxtUrl}$slug/order-book';
     return null;
   }
@@ -1730,15 +1780,20 @@ class AqApiService {
   /// Fetch broker order book for order-polling fallback.
   /// POST {ccxtBaseUrl}{broker}/order-book with userEmail.
   /// Returns list of orders (each with orderId, tradingsymbol, etc.).
-  Future<List<Map<String, dynamic>>> fetchOrderBook(String broker, String email) async {
+  Future<List<Map<String, dynamic>>> fetchOrderBook(
+    String broker,
+    String email,
+  ) async {
     final endpoint = getOrderBookEndpoint(broker);
     if (endpoint == null) return [];
     try {
-      final response = await http.post(
-        Uri.parse(endpoint),
-        headers: _headers(),
-        body: jsonEncode({'userEmail': email}),
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .post(
+            Uri.parse(endpoint),
+            headers: _headers(),
+            body: jsonEncode({'userEmail': email}),
+          )
+          .timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final orderBook = data['orderBook'];
@@ -1827,12 +1882,15 @@ class AqApiService {
   /// Returns data with `surveillance` array containing { symbol, found, surveillance }.
   /// Stocks with surveillance != 'N' and found == true may be rejected via API.
   Future<http.Response> checkAngelOneSurveillance(
-      List<Map<String, String>> symbols) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}angelone/equity/surveillance'),
-      headers: _headers(),
-      body: jsonEncode(symbols),
-    ).timeout(const Duration(seconds: 15));
+    List<Map<String, String>> symbols,
+  ) async {
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}angelone/equity/surveillance'),
+          headers: _headers(),
+          body: jsonEncode(symbols),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   // ---------------------------------------------------------------------------
@@ -1861,18 +1919,21 @@ class AqApiService {
     if (accessToken != null) body['accessToken'] = accessToken;
     if (clientCode != null) body['clientCode'] = clientCode;
 
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/check-broker-holdings'),
-      headers: _headers(),
-      body: jsonEncode(body),
-    ).timeout(const Duration(seconds: 20));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/check-broker-holdings'),
+          headers: _headers(),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 20));
   }
 
   /// Fetch LTP (last traded price) for a list of symbols via REST fallback.
   /// Matching prod marketDataLTP.js: POST /market-data/ltp
   /// Uses the websocket server's REST endpoint (https://websocket.alphaquark.in).
   Future<Map<String, double>> fetchMarketDataLtp(
-      List<Map<String, String>> orders) async {
+    List<Map<String, String>> orders,
+  ) async {
     final result = <String, double>{};
     if (orders.isEmpty) return result;
 
@@ -1888,16 +1949,22 @@ class AqApiService {
           .replaceFirst('ws://', 'http://')
           .replaceAll(RegExp(r'/ltp$'), '');
 
-      final response = await http.post(
-        Uri.parse('$baseUrl/market-data/ltp'),
-        headers: _headers(),
-        body: jsonEncode({
-          'Orders': orders.map((o) => {
-            'exchange': o['exchange'] ?? 'NSE',
-            'tradingSymbol': o['symbol'] ?? '',
-          }).toList(),
-        }),
-      ).timeout(const Duration(seconds: 12));
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/market-data/ltp'),
+            headers: _headers(),
+            body: jsonEncode({
+              'Orders': orders
+                  .map(
+                    (o) => {
+                      'exchange': o['exchange'] ?? 'NSE',
+                      'tradingSymbol': o['symbol'] ?? '',
+                    },
+                  )
+                  .toList(),
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -1925,24 +1992,29 @@ class AqApiService {
   /// response can still contain a days-old last trade, so never use the generic
   /// market-data endpoint to set broker execution limits.
   Future<Map<String, PublisherQuote>> fetchSafeZerodhaPublisherPrices(
-      List<Map<String, String>> orders) async {
+    List<Map<String, String>> orders,
+  ) async {
     if (orders.isEmpty) return {};
     if (userEmail.isEmpty) {
       throw StateError('Sign in again before opening a Zerodha basket.');
     }
-    final response = await http.post(
-      Uri.parse('${ccxtUrl}zerodha/publisher-safe-quotes'),
-      headers: _headers(),
-      body: jsonEncode({'userEmail': userEmail, 'orders': orders}),
-    ).timeout(const Duration(seconds: 15));
+    final response = await http
+        .post(
+          Uri.parse('${ccxtUrl}zerodha/publisher-safe-quotes'),
+          headers: _headers(),
+          body: jsonEncode({'userEmail': userEmail, 'orders': orders}),
+        )
+        .timeout(const Duration(seconds: 15));
     final data = jsonDecode(response.body);
     if (response.statusCode != 200 || data is! Map || data['status'] != 0) {
       final blocked = data is Map && data['blocked'] is List
           ? (data['blocked'] as List)
-              .map((entry) => '${entry['symbol']}: ${entry['reason']}')
-              .join('; ')
+                .map((entry) => '${entry['symbol']}: ${entry['reason']}')
+                .join('; ')
           : '';
-      throw StateError('Zerodha basket blocked: ${blocked.isNotEmpty ? blocked : 'broker quote unavailable'}. No order was sent.');
+      throw StateError(
+        'Zerodha basket blocked: ${blocked.isNotEmpty ? blocked : 'broker quote unavailable'}. No order was sent.',
+      );
     }
     // `bands` carries each instrument's circuit limits. It is additive — a
     // backend that predates it simply yields no band and the orchestrator
@@ -1993,8 +2065,7 @@ class AqApiService {
           }),
         )
         .timeout(const Duration(seconds: 10));
-    debugPrint(
-        '[AqApi] basket evidence -> HTTP ${response.statusCode}');
+    debugPrint('[AqApi] basket evidence -> HTTP ${response.statusCode}');
   }
 
   /// Fetch index quote from tidistock-node backend.
@@ -2006,9 +2077,9 @@ class AqApiService {
       final apiUrl = dotenv.env['API_URL'] ?? '';
       if (apiUrl.isEmpty) return result;
 
-      final response = await http.get(
-        Uri.parse('${apiUrl}index/quote/${Uri.encodeComponent(symbol)}'),
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(Uri.parse('${apiUrl}index/quote/${Uri.encodeComponent(symbol)}'))
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
@@ -2019,7 +2090,8 @@ class AqApiService {
           final change = data['change'];
           final changePct = data['change_percent'];
           if (cmp is num && cmp > 0) result['cmp'] = cmp.toDouble();
-          if (prevClose is num && prevClose > 0) result['prev_close'] = prevClose.toDouble();
+          if (prevClose is num && prevClose > 0)
+            result['prev_close'] = prevClose.toDouble();
           if (change is num) result['change'] = change.toDouble();
           if (changePct is num) result['change_percent'] = changePct.toDouble();
         }
@@ -2051,14 +2123,17 @@ class AqApiService {
   /// Fetch previous close prices for market indices.
   /// POST ccxt/misc/indices-previous-close — matching rgx_app MarketIndices.js.
   Future<Map<String, double>> getIndicesPreviousClose(
-      List<Map<String, String>> symbols) async {
+    List<Map<String, String>> symbols,
+  ) async {
     final result = <String, double>{};
     try {
-      final response = await http.post(
-        Uri.parse('${ccxtUrl}misc/indices-previous-close'),
-        headers: _headers(),
-        body: jsonEncode({'symbols': symbols}),
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .post(
+            Uri.parse('${ccxtUrl}misc/indices-previous-close'),
+            headers: _headers(),
+            body: jsonEncode({'symbols': symbols}),
+          )
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
@@ -2091,18 +2166,21 @@ class AqApiService {
   /// Subscribe symbols for LTP updates via websocket server.
   /// POST websocket.alphaquark.in/subscribe-array — matching rgx_app WebSocketManager.js.
   Future<void> subscribeArrayForLtp(
-      List<Map<String, String>> symbolExchange) async {
+    List<Map<String, String>> symbolExchange,
+  ) async {
     try {
       final base = websocketBaseUrl;
       if (base.isEmpty) return;
-      await http.post(
-        Uri.parse('$base/subscribe-array'),
-        headers: _headers(),
-        body: jsonEncode({
-          'symbolExchange': symbolExchange,
-          'dbName': advisorSubdomain,
-        }),
-      ).timeout(const Duration(seconds: 10));
+      await http
+          .post(
+            Uri.parse('$base/subscribe-array'),
+            headers: _headers(),
+            body: jsonEncode({
+              'symbolExchange': symbolExchange,
+              'dbName': advisorSubdomain,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
     } catch (e) {
       debugPrint('[AqApi] subscribeArrayForLtp error: $e');
     }
@@ -2114,14 +2192,13 @@ class AqApiService {
     required List<String> symbols,
     int days = 7,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/corporate-actions/upcoming'),
-      headers: _headers(),
-      body: jsonEncode({
-        'symbols': symbols,
-        'days': days,
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/corporate-actions/upcoming'),
+          headers: _headers(),
+          body: jsonEncode({'symbols': symbols, 'days': days}),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   /// Update user portfolio order results after manual edit.
@@ -2133,21 +2210,23 @@ class AqApiService {
     required List<Map<String, dynamic>> orderResults,
     required String userBroker,
   }) async {
-    return http.put(
-      Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest'),
-      headers: _headers(),
-      body: jsonEncode({
-        'data': {
-          '_id': {'\$oid': documentId},
-          'model_name': modelName,
-          'user_email': userEmail,
-          'user_net_pf_model': {
-            'order_results': orderResults,
-            'user_broker': userBroker,
-          },
-        },
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .put(
+          Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest'),
+          headers: _headers(),
+          body: jsonEncode({
+            'data': {
+              '_id': {'\$oid': documentId},
+              'model_name': modelName,
+              'user_email': userEmail,
+              'user_net_pf_model': {
+                'order_results': orderResults,
+                'user_broker': userBroker,
+              },
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   /// Confirm manually-handled failed orders.
@@ -2161,24 +2240,27 @@ class AqApiService {
     required String userBroker,
     required bool allOrdersComplete,
   }) async {
-    return http.put(
-      Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest/keys'),
-      headers: _headers(),
-      body: jsonEncode({
-        'userEmail': userEmail,
-        'modelObjectId': modelObjectId,
-        'modelUserObjectId': modelObjectId,
-        'updatedPortfolio': updatedPortfolio,
-        'advisor': advisor,
-        'modelName': modelName,
-        'userBroker': userBroker,
-        'allOrdersComplete': allOrdersComplete,
-      }),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .put(
+          Uri.parse('${ccxtUrl}rebalance/update/user-portfolio/latest/keys'),
+          headers: _headers(),
+          body: jsonEncode({
+            'userEmail': userEmail,
+            'modelObjectId': modelObjectId,
+            'modelUserObjectId': modelObjectId,
+            'updatedPortfolio': updatedPortfolio,
+            'advisor': advisor,
+            'modelName': modelName,
+            'userBroker': userBroker,
+            'allOrdersComplete': allOrdersComplete,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
-  /// Fetch broker funds/balance.
-  /// GET /ccxt/{broker}/funds or POST /ccxt/fetch-funds
+  /// Fetch broker funds/balance through the same broker-specific routes used
+  /// by AlphaB2B. There is no `/rebalance/fetch-funds` route in ccxt; calling
+  /// it returned HTTP 405 and made a valid broker session look unavailable.
   Future<http.Response> fetchFunds({
     required String email,
     required String broker,
@@ -2189,22 +2271,64 @@ class AqApiService {
     String? sid,
     String? serverId,
   }) async {
-    final body = <String, dynamic>{
-      'userEmail': email,
-      'user_broker': broker,
+    final brokerKey = broker.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    const routes = <String, String>{
+      'iifl': 'iifl/funds',
+      'iiflsecurities': 'iifl/funds',
+      'icici': 'icici/funds',
+      'icicidirect': 'icici/funds',
+      'upstox': 'upstox/funds',
+      'angelone': 'angelone/funds',
+      'motilaloswal': 'motilal-oswal/funds',
+      'zerodha': 'zerodha/funds',
+      'hdfc': 'hdfc/funds',
+      'hdfcsecurities': 'hdfc/funds',
+      'kotak': 'kotak/funds',
+      'dhan': 'dhan/funds',
+      'groww': 'groww/funds',
+      'aliceblue': 'aliceblue/funds',
+      'fyers': 'fyers/funds',
+      'axis': 'axis/funds',
+      'axissecurities': 'axis/funds',
+      'arihant': 'arihant/funds',
+      'arihantcapital': 'arihant/funds',
+      'definedge': 'definedge/funds',
+      'definedgesecurities': 'definedge/funds',
     };
-    if (apiKey != null) body['apiKey'] = apiKey;
-    if (secretKey != null) body['secretKey'] = secretKey;
-    if (jwtToken != null) body['accessToken'] = jwtToken;
-    if (clientCode != null) body['clientCode'] = clientCode;
+    final route = routes[brokerKey];
+    if (route == null) {
+      throw ArgumentError.value(broker, 'broker', 'Unsupported funds broker');
+    }
+
+    final body = <String, dynamic>{'userEmail': email};
+    if (jwtToken != null) {
+      body['accessToken'] = jwtToken;
+      if (brokerKey.startsWith('definedge')) {
+        body['apiSessionKey'] = jwtToken;
+      }
+    }
+    if (clientCode != null) {
+      body['clientCode'] = clientCode;
+      if (brokerKey == 'dhan' ||
+          brokerKey == 'aliceblue' ||
+          brokerKey == 'fyers') {
+        body['clientId'] = clientCode;
+      } else if (brokerKey.startsWith('arihant')) {
+        body['userId'] = clientCode;
+      } else if (brokerKey.startsWith('definedge')) {
+        body['actid'] = clientCode;
+      }
+    }
     if (sid != null) body['sid'] = sid;
     if (serverId != null) body['serverId'] = serverId;
 
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/fetch-funds'),
-      headers: _headers(),
-      body: jsonEncode(body),
-    ).timeout(const Duration(seconds: 15));
+    return http
+        .post(
+          Uri.parse('$ccxtUrl$route'),
+          headers: _headers(),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   /// Fetch live broker holdings via broker-specific CCXT endpoint.
@@ -2222,7 +2346,10 @@ class AqApiService {
     }
 
     String? url;
-    Map<String, dynamic> body = {'accessToken': jwtToken, 'userEmail': userEmail};
+    Map<String, dynamic> body = {
+      'accessToken': jwtToken,
+      'userEmail': userEmail,
+    };
 
     switch (broker) {
       case 'Axis Securities':
@@ -2272,11 +2399,9 @@ class AqApiService {
         return http.Response('{"error":"unsupported broker"}', 400);
     }
 
-    return http.post(
-      Uri.parse(url),
-      headers: _headers(),
-      body: jsonEncode(body),
-    ).timeout(const Duration(seconds: 20));
+    return http
+        .post(Uri.parse(url), headers: _headers(), body: jsonEncode(body))
+        .timeout(const Duration(seconds: 20));
   }
 
   /// Fetch repair trades for model portfolios.
@@ -2289,16 +2414,18 @@ class AqApiService {
     required String advisor,
     required String userBroker,
   }) async {
-    return http.post(
-      Uri.parse('${ccxtUrl}rebalance/get-repair'),
-      headers: _headers(),
-      body: jsonEncode({
-        'userEmail': email,
-        'modelName': modelNames,
-        'advisor': advisor,
-        'userBroker': userBroker,
-      }),
-    ).timeout(const Duration(seconds: 10));
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}rebalance/get-repair'),
+          headers: _headers(),
+          body: jsonEncode({
+            'userEmail': email,
+            'modelName': modelNames,
+            'advisor': advisor,
+            'userBroker': userBroker,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
   }
 
   // ---------------------------------------------------------------------------
@@ -2308,7 +2435,9 @@ class AqApiService {
   /// Fetch all notifications for a user
   Future<http.Response> getUserNotifications(String email) async {
     final encodedEmail = Uri.encodeComponent(email);
-    final uri = Uri.parse('${baseUrl}api/sendnotification/get-user-notifications/$encodedEmail');
+    final uri = Uri.parse(
+      '${baseUrl}api/sendnotification/get-user-notifications/$encodedEmail',
+    );
     return http.get(uri, headers: _headers());
   }
 
@@ -2319,11 +2448,18 @@ class AqApiService {
       try {
         final List<dynamic> allNotifications = json.decode(response.body);
         final rebalanceNotifications = allNotifications
-            .where((n) => n is Map && (n['type'] == 'rebalance' || n['modelName'] != null))
+            .where(
+              (n) =>
+                  n is Map &&
+                  (n['type'] == 'rebalance' || n['modelName'] != null),
+            )
             .toList();
         return http.Response(json.encode(rebalanceNotifications), 200);
       } catch (e) {
-        return http.Response(json.encode({'error': 'Failed to parse notifications'}), 500);
+        return http.Response(
+          json.encode({'error': 'Failed to parse notifications'}),
+          500,
+        );
       }
     }
     return response;
@@ -2346,16 +2482,18 @@ class AqApiService {
     String? phone,
     String? name,
   }) async {
-    return http.put(
-      Uri.parse('${baseUrl}api/user/update/user-details'),
-      headers: _headers(),
-      body: jsonEncode({
-        'email': email,
-        'phoneNumber': phone,
-        'userName': name ?? email.split('@')[0],
-        'advisorName': advisorName,
-      }),
-    ).timeout(const Duration(seconds: 10));
+    return http
+        .put(
+          Uri.parse('${baseUrl}api/user/update/user-details'),
+          headers: _headers(),
+          body: jsonEncode({
+            'email': email,
+            'phoneNumber': phone,
+            'userName': name ?? email.split('@')[0],
+            'advisorName': advisorName,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
   }
 
   /// Create a model_portfolio_user document on ccxt-india
@@ -2398,10 +2536,12 @@ class AqApiService {
   Future<String?> findEmailByPhone(String phone) async {
     try {
       final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-      final resp = await http.get(
-        Uri.parse('${baseUrl}api/user/find-by-phone/$cleanPhone'),
-        headers: _headers(),
-      ).timeout(const Duration(seconds: 8));
+      final resp = await http
+          .get(
+            Uri.parse('${baseUrl}api/user/find-by-phone/$cleanPhone'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 8));
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         return data['email'] as String?;
@@ -2483,11 +2623,13 @@ class AqApiService {
       final firstName = await storage.read(key: 'first_name') ?? '';
       final lastName = await storage.read(key: 'last_name') ?? '';
       final userName = '$firstName $lastName'.trim();
-      await instance.registerOrUpdateUser(
-        email: email,
-        phone: phone,
-        name: userName.isNotEmpty ? userName : null,
-      ).timeout(const Duration(seconds: 10));
+      await instance
+          .registerOrUpdateUser(
+            email: email,
+            phone: phone,
+            name: userName.isNotEmpty ? userName : null,
+          )
+          .timeout(const Duration(seconds: 10));
       debugPrint('[AQ] Registered synthetic user on AQ');
     } catch (e) {
       debugPrint('[AQ] ensureAqRegistration failed (non-blocking): $e');
@@ -2496,7 +2638,9 @@ class AqApiService {
 
   /// Fetch the user's email from the Tidi backend (GET /api/user).
   /// Returns the email if set by admin or user, or null.
-  static Future<String?> _fetchTidiUserEmail(FlutterSecureStorage storage) async {
+  static Future<String?> _fetchTidiUserEmail(
+    FlutterSecureStorage storage,
+  ) async {
     try {
       final token = await storage.read(key: 'token');
       if (token == null || token.isEmpty) return null;
@@ -2504,13 +2648,15 @@ class AqApiService {
       final apiUrl = dotenv.env['API_URL'] ?? '';
       if (apiUrl.isEmpty) return null;
 
-      final resp = await http.get(
-        Uri.parse('${apiUrl}api/user'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-      ).timeout(const Duration(seconds: 8));
+      final resp = await http
+          .get(
+            Uri.parse('${apiUrl}api/user'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
 
       if (resp.statusCode == 200) {
         final body = jsonDecode(resp.body);
