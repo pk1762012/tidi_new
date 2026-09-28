@@ -1,6 +1,6 @@
 # Model Portfolio — Mobile App Architecture
 
-> **Last updated**: 2026-09-22
+> **Last updated**: 2026-09-28
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-28 | **Tab 4 partial-fill/status closure (`3.0.30+133`).** Tidi preserves requested/filled/unfilled quantities, merges polls only by exact execution identity, derives the waiting symbol and completion from actual rows, aligns `-EQ`/`-BE` quote aliases for aggregate totals, and retries only a classified sell-auth remainder. | `publisher_order_result.dart`, `ExecutionStatusPage.dart`, `CurrentHoldingsPreviewPage.dart`, `market_symbol.dart`, aq_mobile_sdk status UI |
 | 2026-09-22 | **Groww sell-auth preflight (`3.0.27+130`).** The Flutter SDK consults canonical broker authorization before model-portfolio placement. Server-authorized sells are no longer stopped by a redundant local gate; unresolved authorization remains fail-safe behind the visible gate. | aq_mobile_sdk `AqSdkClient`; Tidi release pin |
 | 2026-09-21 | **Repair shows FUNDING_PENDING legs + "Add ₹X to complete this allocation" (Phase 2 parity with Alphab2bapp `604e4c8` / `eceb43c`).** A BUY quantity the last frozen plan could not fund even after settlement arrives from `/rebalance/get-repair` as an exact Repair leg (`isFundingPending`, `fundingRequired`, `frozenPrice`) instead of a "Review allocation" recompute. Repair rows now carry those fields, render an amber **Waiting for funds · ₹X** chip, and an amber panel above the basket sums the gap with an **Add ₹X to complete this allocation** button that records a `fund_pending` capital instruction (`AqApiService.recordFundPendingInstruction`: `/rebalance/investment-preview` → `fundPendingEntry` → `/rebalance/insert-user-doc`; a preview that is not `status:0` with a numeric base throws — never a guessed base). The backend deploys that cash buy-only into the recorded gaps; nothing else is recalculated. Repair itself still needs only the cash in the broker. See §2.2. | `RebalanceReviewPage.dart`, `fund_pending_gap.dart` (new), `AqApiService.dart`, `test/fund_pending_gap_test.dart` |
 | 2026-09-18 | **The funding block was right; what it said was not (`015e232`).** Three presentation defects on a Dhan rebalance (₹2,80,000 intent / ₹630.49 funded / ₹81,877.75 model minimum / 3 legs fitted to ₹598.62). (1) "Buying Power Available" read **₹0** — the chain fell through to `verifiedModelCash` (*cash already verified as belonging to this model*, 0 on a first deployment) because `marginProjection` was null and `calculationCashAvailable` absent; `cashAllocatedToModel` / `activeBudget` now precede it, whole-account totals still excluded. The modal one tap later already said ₹630, so the screen contradicted itself. (2) **"Update total investment" is withheld when `reduceTo < minInvestmentValue`** — writing ₹630 against an ₹81,878 minimum permanently redefines the plan into 3 of 26 names, and it was the emphasised primary button; "Add funds" is promoted and the copy reframes on the gap to the minimum (₹81,247) not the gap to the intent (₹2,79,370). "Not now" unchanged. (3) `_lowAllowedBalanceCard` now stands down while a decision is pending; its numbers moved into the consent card. The block itself stays: a 99.8% shortfall must ask for consent. | `RebalanceReviewPage.dart`, `test/rebalance_funding_visibility_test.dart` |
@@ -581,6 +582,24 @@ Also in this build: Firebase Crashlytics (`firebase_crashlytics`, release-only
 "app exited during the Zerodha OTP" report had no telemetry to chase; and the
 Current Holdings summary tiles share one precision (`lib/utils/summary_rupees.dart`:
 paise below ₹1,000) with a signed loss, instead of "₹205 / ₹205 / −0.2% (₹1)".
+
+## 13. Partial fills and status truth (25–28 September 2026)
+
+`OrderResult` preserves the broker contract's requested, filled and unfilled
+quantities. `ExecutionStatusPage` keeps the current submitted batch separate from the
+cumulative holdings snapshot and accepts a poll update only when its broker order id
+or Publisher tag exactly identifies that row. It renders partial progress (for example,
+**Filled 4 of 6 · 2 remaining**) and continues polling while any non-zero remainder is
+live. A broker status string such as `COMPLETE` cannot override a contradictory pending
+quantity.
+
+The SDK derives the progress header's waiting symbol and the completed state from the
+actual result rows, so a filled IDEA row cannot remain the displayed blocker while a
+different order is working. A sell-authorization retry is allowed only when the
+backend classified the failed remainder as an authorization failure; the retry sends
+only `unfilledShares`. Quote keys are canonicalized across broker suffixes such as
+`IDEA-EQ`/`IDEA-BE` before holdings totals are calculated, so one alias cannot blank
+Current Value and P&L when row prices are otherwise available.
 
 ## 11. File Reference
 

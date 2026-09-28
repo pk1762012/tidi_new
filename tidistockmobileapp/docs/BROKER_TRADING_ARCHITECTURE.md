@@ -1,6 +1,6 @@
 # Broker Setup & Trading Architecture
 
-> **Last updated**: 2026-09-22
+> **Last updated**: 2026-09-28
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -10,6 +10,7 @@
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-28 | **Quantity-safe partial-fill and sell-auth recovery (`3.0.30+133`).** Order rows retain requested, filled and unfilled quantities; polling can update a submitted row only by exact broker order id or Publisher tag and cannot replace it with cumulative holdings. Only the backend's explicit sell-authorization classification opens DDPI/TPIN recovery, and a retry submits the remaining quantity rather than the original amount. | §11, §16 |
 | 2026-09-22 | **Server-authoritative sell-auth preflight (`3.0.27+130`).** Flutter `executeAdvice` checks `/sdk/v1/connections/:broker/sell-auth` for equity-delivery sells before placement. A positive Groww/DDPI verdict proceeds; negative or unreadable status retains the visible local gate. | §10, §16 |
 | 2026-09-21 | **The SDK OAuth WebView no longer fails silently (Flutter SDK `develop`, `webview_auth_flow.dart`).** Two blank-screen classes from the 2026-09-19 tidi report: (1) Upstox answered the authorization dialog with a raw JSON document (`UDAPI100016 Invalid Credentials`) that the WebView rendered verbatim, Chrome "Pretty print" checkbox included — `_checkForJsonErrorPage` (port of legacy `BrokerAuthPage._checkForJsonErrorPage`) reads `document.body.innerText` on `onPageFinished`, `parseBrokerJsonErrorPage` turns `{status:"error", errors:[…]}` / `{status, message}` into a sentence, and the flow raises `SdkRequestError('broker_page_error', 0, detail)` so `Phase3SdkConnectScreen._onError` drops back to the form with the reason + a broker hint (Upstox: check client_id / Redirect URL; a just-created app can take minutes to propagate — the same key worked 22 min later). (2) ICICI Direct's login is a 370-byte trampoline that JS-POSTs to `tradelogin`; a slow or failed load showed a white page with no message — the WebView phase now draws a `LinearProgressIndicator` + "Loading … login…" from `onProgress`, and a main-frame `onWebResourceError` raises `broker_page_load_failed` with the host + description (sub-resource errors ignored; an error on a callback URL still exchanges). Pinned by SDK `test/broker_page_error_test.dart` (SDK commit `7d151df`; tidi `4fcd8b2`). Server-side findings from the same report are in `prod-alphaquark-github/docs/server_issues/2026-09-21-tidi-sdk-connect-502-icici-checksum-upstox-udapi100016.md`. | §4 Mobile Flow |
 | 2026-09-19 | **Upstox token exchange preserves the exact tenant Redirect URL (SDK `develop`).** The Tidi authorize request used `https://tidi.alphaquark.in/stock-recommendation`, but the Flutter SDK omitted `redirectUrl` from `/exchange-token`; the backend therefore redeemed the valid code with its legacy `prod.alphaquark.in` fallback. Upstox requires an exact redirect match and returned HTTP 401, surfaced to the app as `non_json_response (HTTP 502)`. The Flutter and RN WebView flows now carry the original redirect through token exchange; aq_backend `9b3ab6c` also derives the tenant URL when older APKs omit it, so installed builds recover without waiting for an APK update. Release bumped to `3.0.21+124`. | Connect lane; `WebViewBrokerAuthFlow` |
@@ -562,6 +563,20 @@ toExecute ──[user triggers rebalance]──► pending
     ├──[modify investment]──► toExecute (status reset)
     └──[change broker]──► toExecute (new broker entry)
 ```
+
+The status screen treats a submitted order batch as immutable execution identity,
+not as a holdings snapshot. Each row preserves `quantity`, `filledShares`, and
+`unfilledShares`; broker polling may merge status only through an exact broker order
+id or Publisher tag. A row such as 4 filled of 6 therefore remains one partially
+filled six-share order with two remaining, and cumulative portfolio holdings cannot
+inflate or replace it. A terminal-looking broker status with a non-zero pending
+quantity remains open. The waiting symbol and overall completion state are derived
+from these rows rather than stale counters.
+
+Sell-authorization recovery is similarly classification-driven: only an explicit
+backend sell-auth classification opens the DDPI/TPIN flow, and a successful recovery
+retries `unfilledShares` only. Network failures and unrelated broker rejections do not
+trigger authorization UI or duplicate an already filled quantity.
 
 ---
 

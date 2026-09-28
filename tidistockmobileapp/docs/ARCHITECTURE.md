@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-09-22
+> **Last updated**: 2026-09-28
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -9,6 +9,7 @@
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-09-28 | **Tab 4 closure build (`3.0.30+133`).** Broker execution keeps the immutable submitted batch separate from cumulative holdings, preserves broker-reported filled/unfilled quantities, aligns exchange-suffixed quote symbols before totals, and retries only classified sell-authorization failures for the remaining quantity. | `publisher_order_result.dart`, `ExecutionStatusPage.dart`, `market_symbol.dart`, aq_mobile_sdk Flutter client |
 | 2026-09-22 | **Flutter SDK sell-auth parity (`3.0.27+130`)** — equity-delivery sells now ask the canonical `/sell-auth` endpoint before placement. A positive Groww/DDPI verdict skips the redundant local prompt; an unavailable or negative verdict retains the visible authorization gate. | aq_mobile_sdk Flutter client; Tidi release pin |
 | 2026-09-15 | **Durable app notification inbox (`2.9.17+103`)** — every single-user or segmented admin send snapshots its reachable Tidi recipients in PostgreSQL before Firebase delivery. Authenticated users can list their own notifications and mark one/all read. Mobile adds a bell with unread badge, pull-to-refresh history, foreground badge refresh, and background/terminated generic-push routing to the inbox. Historical sends made before this schema cannot be reconstructed. | Tidi backend notification models/migration/admin+user services/routes; `NotificationInboxService`, `NotificationInboxScreen`, `FCMHandler`, `CustomScaffold`, `HomeScreen` |
 | 2026-09-14 | **NSE GMP visibility and freshness** — official NSE/BSE IPO rows remain authoritative, while unmatched current/upcoming IPO Watch rows are retained as clearly labelled unofficial display-only GMP entries with source/update metadata. Closed unmatched rows never enter the official recently-listed view. GMP freshness is bounded by a five-minute shared backend scrape cache, one-minute HTTP cache and fifteen-minute mobile fallback instead of the former multi-hour cache stack. | IPO listing/GMP merge, backend GMP source/cache, mobile cache policy |
