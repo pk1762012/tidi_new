@@ -690,6 +690,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           .where((action) => action.quantity > 0)
           .toList();
       if (executableServerActions.isEmpty) {
+        // A verified zero-funds response deliberately has no executable legs
+        // until the customer chooses `attempt_broker`. It is a funding
+        // decision, not a failed calculation. Marking it failed here left
+        // `_calculationFailed=true`; after the follow-up Calculate returned a
+        // real frozen basket, that stale flag hid the rows and changed the
+        // footer to "Retry Calculation" (prikc1333, 2026-09-28).
+        if (_fundingConsentRequired) {
+          setState(() {
+            _serverCalculated = true;
+            _calculationFailed = false;
+            actions = [];
+            loading = false;
+            _alreadyExecuted = false;
+          });
+          return;
+        }
+
         // 0 trades = portfolio already aligned. Matching prod
         // UpdateRebalanceModal.js markAsExecuted(): auto-mark as executed
         // so the card greys out with "Already Aligned".
@@ -2998,6 +3015,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       setState(() {
         actions = executable;
         _serverCalculated = true;
+        // The initial zero-funds calculation has no legs by design. A prior
+        // build classified that empty response as a calculation failure and
+        // never cleared the flag after this explicit funding continuation
+        // returned real legs. The basket existed in state but the build hid
+        // it behind the Retry Calculation footer.
+        _calculationFailed = false;
+        _serverErrorMessage = null;
+        _alreadyExecuted = false;
+        _subscriptionAmountNotSet = false;
+        _lowAllowedBalanceBlocking = false;
         loading = false;
         termsAccepted = false;
       });

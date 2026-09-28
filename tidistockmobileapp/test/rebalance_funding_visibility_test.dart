@@ -240,6 +240,33 @@ void main() {
       expect(block, contains("canAttempt ? 'attempt' : 'continue'"));
       expect(block, isNot(contains("Navigator.pop(ctx, 'reduce')")));
     });
+
+    test(
+      'a zero-funds decision and its successful retry clear failure state',
+      () {
+        final computeIdx = page.indexOf(
+          'if (executableServerActions.isEmpty) {',
+        );
+        final computeBlock = page.substring(computeIdx, computeIdx + 1900);
+        expect(computeBlock, contains('if (_fundingConsentRequired) {'));
+        expect(computeBlock, contains('_calculationFailed = false;'));
+        expect(
+          computeBlock.indexOf('if (_fundingConsentRequired) {'),
+          lessThan(computeBlock.indexOf('_calculationFailed = true;')),
+          reason:
+              'the intentional zero-leg funding decision must not be failed',
+        );
+
+        final retryIdx = page.indexOf(
+          'Future<void> _recalculateForFundingChoice',
+        );
+        final retryBlock = page.substring(retryIdx, retryIdx + 2100);
+        expect(retryBlock, contains('actions = executable;'));
+        expect(retryBlock, contains('_calculationFailed = false;'));
+        expect(retryBlock, contains('_serverErrorMessage = null;'));
+        expect(retryBlock, contains('termsAccepted = false;'));
+      },
+    );
   });
 
   group('One funding message, not three', () {
