@@ -211,6 +211,8 @@ class OrderResult {
     if (s == 'rejected' ||
         s == 'failed' ||
         s == 'failure' ||
+        s == 'not_attempted' ||
+        s == 'not_submitted' ||
         s == 'cancelled' ||
         s == 'canceled' ||
         s.contains('reject') ||
@@ -256,6 +258,8 @@ class OrderResult {
       classification == 'SELL_AUTH_REVOKED' ||
       classification == 'SELL_AUTH_REQUIRED';
 
+  bool get isNotAttempted => classification == 'DEPENDENT_LEG_NOT_ATTEMPTED';
+
   /// Actual executed quantity. Legacy full-success rows did not carry a
   /// separate fill field, so only those safely fall back to requested qty.
   int get effectiveFilledQuantity =>
@@ -266,6 +270,58 @@ class OrderResult {
     final remaining = quantity - effectiveFilledQuantity;
     return remaining < 0 ? 0 : remaining;
   }
+}
+
+const portalSellAuthorizationBrokers = <String>{
+  'upstox',
+  'icici',
+  'icici direct',
+  'kotak',
+  'kotak securities',
+  'hdfc',
+  'hdfc securities',
+  'iifl',
+  'iifl securities',
+  'motilal oswal',
+  'groww',
+  'axis',
+  'axis securities',
+  'aliceblue',
+  'alice blue',
+};
+
+/// Compatibility fallback for an older execution backend that returned only
+/// generic FAILURE rows for portal-authorized brokers. Exact backend
+/// classifications remain authoritative. The fallback is intentionally
+/// limited to an all-zero-fill SELL phase and refuses to override any stronger
+/// classification (token, funds, rate limit, restricted scrip, ambiguity).
+bool shouldRecoverPortalSellAuthorization({
+  required String brokerName,
+  required int expectedSellCount,
+  required List<OrderResult> results,
+}) {
+  if (!portalSellAuthorizationBrokers.contains(
+        brokerName.trim().toLowerCase(),
+      ) ||
+      expectedSellCount <= 0) {
+    return false;
+  }
+  final sells = results
+      .where((row) => row.transactionType.trim().toUpperCase() == 'SELL')
+      .toList();
+  if (sells.length < expectedSellCount) return false;
+  const allowed = <String?>{
+    null,
+    '',
+    'SELL_AUTH_REQUIRED',
+    'SELL_AUTH_REVOKED',
+  };
+  return sells.every(
+    (row) =>
+        row.isFailed &&
+        row.effectiveFilledQuantity == 0 &&
+        allowed.contains(row.classification),
+  );
 }
 
 /// Merge a quantity-safe retry into the original visible row. The retry is

@@ -22,6 +22,7 @@ import 'DdpiAuthPage.dart';
 import 'MPStatusModal.dart';
 import 'PendingOrdersPage.dart';
 import 'PortfolioHoldingsPage.dart';
+import 'RebalanceReviewPage.dart';
 
 class ExecutionStatusPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -178,6 +179,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
         'FAILURE' ||
         'FAILED' ||
         'CANCELLED' ||
+        'NOT_ATTEMPTED' ||
         'NOT_SUBMITTED' => 'rejected',
         _ => 'pending',
       };
@@ -571,13 +573,16 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     }
   }
 
-  /// Post-execution recovery is shown only when the backend explicitly marks a
-  /// SELL as authorization-related. A generic rejection is not DDPI evidence.
+  /// Post-execution recovery normally follows the backend's stable
+  /// classification. Portal-authorized brokers also retain the AlphaB2B
+  /// fallback: every expected SELL failed with zero fill and no contradictory
+  /// classification. Their APIs cannot reliably pre-check eDIS and ICICI can
+  /// return only the generic enum FAILURE.
   Future<void> _checkRejectedSellsForEdis(
     List<OrderResult> orderResults,
   ) async {
     if (_sellAuthRecoveryShown) return;
-    final rejectedSells = orderResults
+    final classifiedRejectedSells = orderResults
         .where(
           (r) =>
               (r.isFailed || r.isPartial) &&
@@ -587,16 +592,34 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
         )
         .toList();
 
+    final expectedSellCount = widget.orders
+        .where(
+          (o) =>
+              (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL',
+        )
+        .length;
+    if (expectedSellCount == 0) return;
+
+    final portalFallback = shouldRecoverPortalSellAuthorization(
+      brokerName: _effectiveBrokerName,
+      expectedSellCount: expectedSellCount,
+      results: orderResults,
+    );
+    final rejectedSells = portalFallback
+        ? orderResults
+              .where(
+                (row) =>
+                    row.transactionType.toUpperCase() == 'SELL' &&
+                    row.isFailed &&
+                    row.effectiveFilledQuantity == 0,
+              )
+              .toList()
+        : classifiedRejectedSells;
+
     if (rejectedSells.isEmpty) return;
 
-    // Check if there are also buy orders (mixed) or all sells
-    final hasSells = widget.orders.any(
-      (o) => (o['transactionType'] ?? '').toString().toUpperCase() == 'SELL',
-    );
-    if (!hasSells) return;
-
     debugPrint(
-      '[ExecutionStatus] ${rejectedSells.length} sell order(s) explicitly classified for EDIS/DDPI recovery',
+      '[ExecutionStatus] ${rejectedSells.length} sell order(s) need EDIS/DDPI recovery (portalFallback=$portalFallback)',
     );
     // Get the connected broker info
     final brokerName = _effectiveBrokerName;
@@ -651,11 +674,24 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
       );
 
       if (edisResult == true && mounted) {
-        // Re-execute failed sell orders after DDPI auth (matching prod reopenRebalanceModal)
+        // AlphaB2B parity: refresh through a new protected calculation/review.
+        // The first dispatch consumed its frozen plan even though the broker
+        // rejected every SELL; blindly calling _retryFailed with that plan
+        // correctly 409s as PLAN_ALREADY_CONSUMED. A fresh review mints a new
+        // plan and retains sell-first / dependent-BUY withholding guarantees.
         debugPrint(
-          '[ExecutionStatus] EDIS auth complete — retrying failed sell orders',
+          '[ExecutionStatus] EDIS auth complete — opening fresh retry review',
         );
-        _retryFailed();
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => RebalanceReviewPage(
+              portfolio: widget.portfolio,
+              email: widget.email,
+              brokerConnection: broker,
+            ),
+          ),
+        );
       }
     } catch (e) {
       debugPrint('[ExecutionStatus] Post-execution EDIS check error: $e');
@@ -2355,9 +2391,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     final isPending = result.status == 'pending';
     final isFailed = result.isFailed;
     final isPartial = result.isPartial;
+    final isNotAttempted = result.isNotAttempted;
 
     final bgColor = isSuccess
         ? const Color(0xFFB6FF92) // green — confirmed placed
+        : isNotAttempted
+        ? const Color(0xFFF3F4F6) // grey — intentionally withheld
         : (isPending || isPartial
               ? const Color(
                   0xFFFFF9C4,
@@ -2401,20 +2440,26 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: isPartial
+                          color: isNotAttempted
+                              ? const Color(0xFFE5E7EB)
+                              : isPartial
                               ? const Color(0xFFFFF3CD)
                               : const Color(0xFFFEE2E2),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          isPartial
+                          isNotAttempted
+                              ? 'NOT ATTEMPTED'
+                              : isPartial
                               ? 'PARTLY FILLED'
                               : (result.status.isNotEmpty
                                         ? result.status
                                         : 'REJECTED')
                                     .toUpperCase(),
                           style: TextStyle(
-                            color: isPartial
+                            color: isNotAttempted
+                                ? const Color(0xFF4B5563)
+                                : isPartial
                                 ? const Color(0xFF8A5A00)
                                 : const Color(0xFFDC2626),
                             fontSize: 10,
@@ -2518,24 +2563,36 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
-                border: Border.all(color: const Color(0xFFFECACA)),
+                color: isNotAttempted
+                    ? const Color(0xFFF9FAFB)
+                    : const Color(0xFFFEF2F2),
+                border: Border.all(
+                  color: isNotAttempted
+                      ? const Color(0xFFD1D5DB)
+                      : const Color(0xFFFECACA),
+                ),
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
-                    Icons.error_outline,
+                  Icon(
+                    isNotAttempted
+                        ? Icons.pause_circle_outline
+                        : Icons.error_outline,
                     size: 14,
-                    color: Color(0xFFDC2626),
+                    color: isNotAttempted
+                        ? const Color(0xFF4B5563)
+                        : const Color(0xFFDC2626),
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       failureReason,
-                      style: const TextStyle(
-                        color: Color(0xFF991B1B),
+                      style: TextStyle(
+                        color: isNotAttempted
+                            ? const Color(0xFF374151)
+                            : const Color(0xFF991B1B),
                         fontSize: 11,
                         height: 1.4,
                       ),

@@ -189,6 +189,68 @@ void main() {
     expect(ordinaryFailure.isSellAuthorizationFailure, isFalse);
   });
 
+  test('dependent BUY is shown as not attempted, not a broker rejection', () {
+    final row = OrderResult.fromJson({
+      'symbol': 'KARNAWATI',
+      'transactionType': 'BUY',
+      'quantity': 62,
+      'orderStatus': 'NOT_ATTEMPTED',
+      'classification': 'DEPENDENT_LEG_NOT_ATTEMPTED',
+      'orderStatusMessage': 'Sell phase failed - buy order not attempted',
+    });
+
+    expect(row.isFailed, isTrue);
+    expect(row.isNotAttempted, isTrue);
+    expect(row.message, contains('not attempted'));
+  });
+
+  test('portal broker generic all-sell failure retains AlphaB2B recovery', () {
+    final rows = [
+      OrderResult.fromJson({
+        'symbol': 'BRIDGESE',
+        'transactionType': 'SELL',
+        'quantity': 9,
+        'orderStatus': 'FAILURE',
+      }),
+      OrderResult.fromJson({
+        'symbol': 'SWASTIVI',
+        'transactionType': 'SELL',
+        'quantity': 20,
+        'orderStatus': 'FAILURE',
+      }),
+    ];
+
+    expect(
+      shouldRecoverPortalSellAuthorization(
+        brokerName: 'ICICI Direct',
+        expectedSellCount: 2,
+        results: rows,
+      ),
+      isTrue,
+    );
+  });
+
+  test('portal fallback never overrides a stronger failure classification', () {
+    final rows = [
+      OrderResult.fromJson({
+        'symbol': 'BRIDGESE',
+        'transactionType': 'SELL',
+        'quantity': 9,
+        'orderStatus': 'FAILURE',
+        'classification': 'TOKEN_EXPIRED',
+      }),
+    ];
+
+    expect(
+      shouldRecoverPortalSellAuthorization(
+        brokerName: 'ICICI Direct',
+        expectedSellCount: 1,
+        results: rows,
+      ),
+      isFalse,
+    );
+  });
+
   test('partial authorization rejection exposes only unfilled quantity', () {
     final row = OrderResult.fromJson({
       'symbol': 'IDEA',

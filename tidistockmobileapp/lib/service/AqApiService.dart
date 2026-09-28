@@ -254,6 +254,9 @@ class AqApiService {
     String userFund = '0',
     int flag = 0,
     BrokerConnection? brokerCredentials,
+    bool continueWithAvailableFunds = false,
+    bool attemptWithInsufficientFunds = false,
+    bool forceRefresh = false,
   }) async {
     final body = <String, dynamic>{
       'userEmail': userEmail,
@@ -263,6 +266,9 @@ class AqApiService {
       'model_id': modelId,
       'userFund': userFund,
       'flag': flag,
+      if (continueWithAvailableFunds) 'continueWithAvailableFunds': true,
+      if (attemptWithInsufficientFunds) 'attemptWithInsufficientFunds': true,
+      if (forceRefresh) 'forceRefresh': true,
     };
 
     // Pass broker-specific credentials using the same mapping as
@@ -283,56 +289,6 @@ class AqApiService {
           body: jsonEncode(body),
         )
         .timeout(const Duration(seconds: 30));
-  }
-
-  /// POST /rebalance/reduce-to-funded — collapse the customer's subscription
-  /// intent down to the amount actually funded in the broker, recorded as a
-  /// `subscription_amount_raw` row with `changeMode="reduce_to_funding"`.
-  ///
-  /// This is the explicit "you asked for Rs X but only Rs Y is funded" choice
-  /// offered by the calculate contract's `fundingConsent` block. It is
-  /// server-authoritative: the backend re-reads live cash, the client never
-  /// asserts its own. A success response is `{ outcome: "reduced" }`; any
-  /// other outcome must be surfaced, not swallowed, because the alternative
-  /// (keeping the higher intent) is what generates unfunded top-up orders the
-  /// broker rejects.
-  ///
-  /// [planId] is the frozen plan the customer is looking at. When it is
-  /// supplied AND the plan still verifies server-side (same email / broker /
-  /// model / model_id, state `pending_acceptance`, and a cash figure the
-  /// backend itself marked `continuity_estimate`), the server honours that
-  /// plan's frozen `reducedAuthorizedAmount` instead of re-reading live cash.
-  /// Without it the server re-reads the balance at tap time, so a settlement
-  /// or a deposit landing between calculate and the tap silently changes the
-  /// amount actually written — the button quotes one number and the account
-  /// gets another. Every other case falls back to the live read exactly as
-  /// before, so passing it is safe and strictly more faithful to what the
-  /// customer consented to.
-  ///
-  /// Mirrors Alphab2bapp `RebalanceReviewScreen.reduceToFunded` (which does
-  /// NOT yet send `plan_id` — tracked as a parity follow-up there).
-  Future<http.Response> reduceToFunded({
-    required String userEmail,
-    required String modelName,
-    required String advisor,
-    required String modelId,
-    String userBroker = 'DummyBroker',
-    String? planId,
-  }) {
-    return http
-        .post(
-          Uri.parse('${ccxtUrl}rebalance/reduce-to-funded'),
-          headers: _headers(),
-          body: jsonEncode({
-            'userEmail': userEmail,
-            'userBroker': userBroker,
-            'modelName': modelName,
-            'advisor': advisor,
-            'model_id': modelId,
-            if (planId != null && planId.isNotEmpty) 'plan_id': planId,
-          }),
-        )
-        .timeout(const Duration(seconds: 20));
   }
 
   /// POST /rebalance/investment-preview — the customer's current investment

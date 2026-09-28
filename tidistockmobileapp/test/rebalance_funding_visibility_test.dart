@@ -20,6 +20,7 @@ String _read(String path) => File(path).readAsStringSync();
 void main() {
   final page = _read('lib/components/home/portfolio/RebalanceReviewPage.dart');
   final api = _read('lib/service/AqApiService.dart');
+  final fundingReview = _read('lib/models/rebalance_funding_review.dart');
 
   group('A blocking contract is not a dead end when it is the funding decision', () {
     test(
@@ -37,13 +38,12 @@ void main() {
       },
     );
 
-    test('fundingConsent is parsed off the contract', () {
-      expect(page, contains("contract['fundingConsent']"));
+    test('fundingConsent is parsed by the shared review projection', () {
+      expect(fundingReview, contains("contract['fundingConsent']"));
       for (final field in [
         '_fundingDesiredAmount',
         '_fundingFundedAmount',
         '_fundingShortfall',
-        '_fundingReduceTo',
       ]) {
         expect(page, contains(field));
       }
@@ -51,7 +51,7 @@ void main() {
 
     test('the funding panel renders above the legs, not instead of them', () {
       final cardIdx = page.indexOf(
-        'if (_fundingConsentRequired) _fundingConsentCard(),',
+        'if (_fundingReviewVisible) _fundingConsentCard(),',
       );
       final legsIdx = page.indexOf('_actionsSection(),');
       expect(cardIdx, greaterThan(-1));
@@ -78,20 +78,15 @@ void main() {
   });
 
   group('Both funding choices are reachable', () {
-    test('reduce-to-funded is server-authoritative and outcome-checked', () {
-      expect(
-        api,
-        contains("Uri.parse('\${ccxtUrl}rebalance/reduce-to-funded')"),
-      );
-      expect(page, contains("outcome != 'reduced'"));
-      expect(page, contains('AqApiService.instance.reduceToFunded('));
-    });
-
-    test('the write is anchored to the reviewed plan', () {
-      // Without plan_id the server re-reads live cash at tap time, so the
-      // amount written can differ from the amount the button quoted.
-      expect(api, contains("'plan_id': planId"));
-      expect(page, contains('planId: _calculatedPlanId,'));
+    test('both choices are calculation-only and never reduce the target', () {
+      expect(api, contains("'continueWithAvailableFunds': true"));
+      expect(api, contains("'attemptWithInsufficientFunds': true"));
+      expect(page, contains('continueWithAvailableFunds: !attemptBroker'));
+      expect(page, contains('attemptWithInsufficientFunds: attemptBroker'));
+      expect(page, isNot(contains('AqApiService.instance.reduceToFunded(')));
+      expect(page, isNot(contains('Update total investment to')));
+      expect(api, isNot(contains('Future<http.Response> reduceToFunded(')));
+      expect(api, isNot(contains('rebalance/reduce-to-funded')));
     });
 
     test('add-funds keeps the investment amount unchanged', () {
@@ -116,12 +111,9 @@ void main() {
     });
 
     test('the primary button is not greyed out in the funding case', () {
-      expect(
-        page,
-        contains(
-          '!_canModifyInvestmentForContract &&\n          !_fundingConsentRequired',
-        ),
-      );
+      final idx = page.indexOf('bool get _primaryActionDisabled =>');
+      final block = page.substring(idx, idx + 900);
+      expect(block, contains('!_fundingConsentRequired'));
       expect(page, contains('? _showFundingDecision'));
     });
   });
@@ -197,7 +189,7 @@ void main() {
           'if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;',
         ),
       );
-      expect(block, contains('if (_fundingConsentRequired) return null;'));
+      expect(block, contains('if (_fundingReviewVisible) return null;'));
     });
   });
 
@@ -231,43 +223,22 @@ void main() {
     },
   );
 
-  group('Reducing below the model minimum is withheld', () {
-    test('the guard compares the reduce target against the minimum', () {
-      expect(page, contains('bool get _reduceWouldBreachModelMinimum'));
-      final idx = page.indexOf('bool get _reduceWouldBreachModelMinimum');
-      final block = page.substring(idx, idx + 320);
-      expect(block, contains('_fundingReduceTarget'));
-      expect(block, contains('_minInvestmentValue'));
-      expect(block, contains('target < minimum'));
-    });
-
-    test('the card hides the reduce button and promotes add-funds', () {
+  group('Investment intent is preserved at every funding level', () {
+    test('the card offers continuation or broker attempt, never reduction', () {
       final idx = page.indexOf('Widget _fundingConsentCard()');
       final block = page.substring(idx, idx + 6000);
-      expect(
-        block,
-        contains('if (!_reduceWouldBreachModelMinimum) ...['),
-        reason: 'the reduce CTA must be withheld below the minimum',
-      );
-      expect(
-        block,
-        matches(
-          RegExp(r'_reduceWouldBreachModelMinimum\s*\? ElevatedButton\('),
-        ),
-        reason: 'add-funds takes the primary treatment when reduce is gone',
-      );
+      expect(block, contains('Review stocks and attempt buy'));
+      expect(block, contains('Continue with available funds'));
+      expect(block, contains('Add funds instead'));
+      expect(block, isNot(contains('Update total investment')));
     });
 
-    test('the modal withholds it too, and reframes on the minimum', () {
+    test('the modal preserves the target and exposes the same choices', () {
       final idx = page.indexOf('Future<void> _showFundingDecision()');
       final block = page.substring(idx, idx + 3200);
-      expect(block, contains('Below the minimum investment'));
-      expect(block, contains('if (_reduceWouldBreachModelMinimum)'));
-      expect(block, contains("Navigator.pop(ctx, 'reduce')"));
-      // The reduce action must sit in the else-branch, never unconditional.
-      final guard = block.indexOf('if (_reduceWouldBreachModelMinimum)');
-      final reduce = block.indexOf("Navigator.pop(ctx, 'reduce')");
-      expect(guard, lessThan(reduce));
+      expect(block, contains('Your investment target stays unchanged.'));
+      expect(block, contains("canAttempt ? 'attempt' : 'continue'"));
+      expect(block, isNot(contains("Navigator.pop(ctx, 'reduce')")));
     });
   });
 
@@ -275,7 +246,7 @@ void main() {
     test('the orange card stands down while a decision is pending', () {
       expect(
         page,
-        contains('if (_lowAllowedBalance && !_fundingConsentRequired)'),
+        contains('if (_lowAllowedBalance && !_fundingReviewVisible)'),
         reason: 'the consent card already carries the message AND the actions',
       );
     });
@@ -284,8 +255,8 @@ void main() {
       final idx = page.indexOf('Widget _fundingConsentCard()');
       final block = page.substring(idx, idx + 6000);
       expect(block, contains("_infoRow(\n                  'Available today'"));
-      expect(block, contains("'Minimum investment'"));
-      expect(block, contains("'Needed to reach the minimum'"));
+      expect(block, contains("'Amount still needed'"));
+      expect(block, contains('Investment target:'));
     });
   });
 }

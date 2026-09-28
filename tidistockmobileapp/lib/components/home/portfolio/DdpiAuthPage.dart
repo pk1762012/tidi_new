@@ -54,6 +54,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
   WebViewController? _webViewController;
   bool _callbackHandled = false;
   bool _manualConfirmed = false;
+  bool _manualSubmitting = false;
 
   String get _brokerLower => widget.broker.broker.toLowerCase();
   String get _brokerName => widget.broker.broker;
@@ -76,18 +77,97 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
   String? get _brokerPortalUrl => const {
     'upstox': 'https://login.upstox.com/',
     'groww': 'https://groww.in/',
+    'icici': 'https://secure.icicidirect.com/customer/login',
     'icici direct': 'https://secure.icicidirect.com/customer/login',
     'kotak': 'https://neo.kotaksecurities.com/',
+    'kotak securities': 'https://neo.kotaksecurities.com/',
+    'hdfc': 'https://ntrade.hdfcsec.com/',
     'hdfc securities': 'https://ntrade.hdfcsec.com/',
     'motilal oswal': 'https://invest.motilaloswal.com/',
+    'axis': 'https://simplehai.axisdirect.in/',
     'axis securities': 'https://simplehai.axisdirect.in/',
     'aliceblue': 'https://ant.aliceblueonline.com/',
+    'alice blue': 'https://ant.aliceblueonline.com/',
+    'iifl': 'https://ttweb.indiainfoline.com/Trade/Login.aspx',
     'iifl securities': 'https://ttweb.indiainfoline.com/Trade/Login.aspx',
   }[_brokerLower];
 
   String get _pageTitle {
     if (_isZerodha) return "DDPI Authorization";
     return "EDIS Authorization";
+  }
+
+  List<String> get _manualAuthorizationSteps => switch (_brokerLower) {
+    'icici' || 'icici direct' => const [
+      'Open ICICI Direct and go to Portfolio.',
+      'Tap Add Mandate above Overall Gain.',
+      'Select the stocks, tap Proceed, enter MPIN and submit.',
+      'Accept the terms, enter the OTP and submit.',
+      'Return here and confirm below.',
+    ],
+    'upstox' => const [
+      'Open Upstox and go to Holdings.',
+      'Tap Authorize near the Day P&L value.',
+      'Choose Authorize with T-PIN, then Continue to CDSL.',
+      'Enter your TPIN and OTP.',
+      'Return here and confirm below.',
+    ],
+    'kotak' || 'kotak securities' => const [
+      'Open Kotak Neo and go to Portfolio → Holdings.',
+      'Tap Authorize next to the stocks.',
+      'Complete TPIN and OTP verification on CDSL.',
+      'Return here and confirm below.',
+    ],
+    'hdfc' || 'hdfc securities' => const [
+      'Open HDFC Securities and go to Portfolio → Demat Balance → Equity.',
+      'Choose Raise eDIS Request and select the stocks.',
+      'Accept the terms and tap Authorize Now.',
+      'Complete TPIN and OTP verification on CDSL.',
+      'Return here and confirm below.',
+    ],
+    'iifl' || 'iifl securities' => const [
+      'Open IIFL Securities and go to Holdings.',
+      'Select the stocks, tap Transfer, then Authorize Now.',
+      'Complete TPIN and OTP verification.',
+      'Return here and confirm below.',
+    ],
+    'motilal oswal' => const [
+      'Open Motilal Oswal and go to Portfolio → Holdings.',
+      'Select the stocks and tap Authorize for Sell / EDIS Authorization.',
+      'Complete TPIN and OTP verification on CDSL.',
+      'Return here and confirm below.',
+    ],
+    'groww' => const [
+      'Open Groww and go to Portfolio → Holdings.',
+      'Open a stock to sell and follow the CDSL authorization prompt.',
+      'Enter your TPIN and OTP.',
+      'Return here and confirm below.',
+    ],
+    'axis' || 'axis securities' => const [
+      'Open Axis Direct and go to Portfolio → Holdings.',
+      'Tap Authorize next to the stocks.',
+      'Complete TPIN and OTP verification on CDSL.',
+      'Return here and confirm below.',
+    ],
+    'aliceblue' || 'alice blue' => const [
+      'Open AliceBlue ANT and go to Portfolio → Holdings.',
+      'Tap Authorize below Portfolio Value.',
+      'Select the stocks and complete TPIN and OTP verification on CDSL.',
+      'Return here and confirm below.',
+    ],
+    _ => [
+      'Open the $_brokerName app and go to Holdings / Portfolio.',
+      'Choose EDIS / TPIN / Authorize for the stocks.',
+      'Complete TPIN and OTP verification on CDSL.',
+      'Return here and confirm below.',
+    ],
+  };
+
+  Future<void> _completeManualAuthorization() async {
+    if (!_manualConfirmed || _manualSubmitting) return;
+    setState(() => _manualSubmitting = true);
+    await _persistEdisStatus();
+    if (mounted) Navigator.pop(context, true);
   }
 
   // ---------------------------------------------------------------------------
@@ -952,8 +1032,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
               const SizedBox(height: 14),
               Text(
                 widget.postFailure
-                    ? "$_brokerName did not accept the sell orders below because "
-                          "the broker reported missing or expired authorization. "
+                    ? "Every sell order below was rejected with no shares filled. "
+                          "For $_brokerName this is the recovery signal for missing "
+                          "or expired sell authorization. "
                           "Completed quantities will not be submitted again."
                     : "To sell shares via $_brokerName, you need to authorize "
                           "them through your broker's EDIS/TPIN process.\n\n"
@@ -969,6 +1050,48 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           ),
         ),
         ..._buildPostFailureSummary(),
+        const SizedBox(height: 16),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.green.shade50,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.green.shade200),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.verified_user, color: Colors.green.shade800),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Activate DDPI — sell easily every time',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.green.shade900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'eDIS/TPIN is temporary and may be required again. DDPI is '
+                'standing authorization: activate it in $_brokerName to make '
+                'future delivery sells simpler.',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: Colors.green.shade900,
+                ),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(16),
@@ -988,11 +1111,12 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 ),
               ),
               const SizedBox(height: 10),
-              _stepRow("1", "Open the $_brokerName app on your phone"),
-              _stepRow("2", "Go to Holdings / Portfolio section"),
-              _stepRow("3", "Look for EDIS / TPIN / Authorize option"),
-              _stepRow("4", "Complete CDSL TPIN verification"),
-              _stepRow("5", "Come back here and confirm below"),
+              for (
+                var index = 0;
+                index < _manualAuthorizationSteps.length;
+                index++
+              )
+                _stepRow('${index + 1}', _manualAuthorizationSteps[index]),
             ],
           ),
         ),
@@ -1056,7 +1180,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                 ),
                 child: ElevatedButton(
                   onPressed: _manualConfirmed
-                      ? () => Navigator.pop(context, true)
+                      ? _completeManualAuthorization
                       : null,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2E7D32),
@@ -1068,7 +1192,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   ),
                   child: Text(
                     widget.postFailure
-                        ? "Retry failed sells"
+                        ? (_manualSubmitting
+                              ? "Saving authorization..."
+                              : "Review & retry failed sells")
                         : "I've Authorized — Continue",
                     style: const TextStyle(
                       fontSize: 16,

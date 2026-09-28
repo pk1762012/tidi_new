@@ -10,6 +10,7 @@ import 'package:tidistockmobileapp/utils/market_hours.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_stock.dart';
 import 'package:tidistockmobileapp/models/rebalance_entry.dart';
+import 'package:tidistockmobileapp/models/rebalance_funding_review.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/OrderExecutionService.dart';
@@ -125,15 +126,17 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Funding consent — the calculate contract's `fundingConsent` block, present
   // whenever a substantive funding gap survives an authorised cash injection
   // (classification NEEDS_TOP_UP). This is a DECISION, not a dead end: the
-  // basket has already been fitted to the funded amount, so the legs must stay
-  // visible and the customer chooses between adding funds and collapsing the
-  // intent to what is funded. Mirrors Alphab2bapp RebalanceReviewScreen.
+  // basket stays visible and the customer chooses between adding funds and a
+  // calculation-only continuation/attempt. The saved target is never reduced
+  // by this screen. Mirrors AlphaB2B RebalanceReviewScreen.
   bool _fundingConsentRequired = false;
+  bool _fundingReviewVisible = false;
+  bool _canContinueWithAvailableFunds = false;
+  bool _canAttemptWithInsufficientFunds = false;
   double? _fundingDesiredAmount; // what the full plan needs
   double?
   _fundingFundedAmount; // what is available today (cash + sale proceeds)
   double? _fundingShortfall; // desired - funded
-  double? _fundingReduceTo; // what "update total investment" would write
   bool _reducingFunding = false;
 
   // Non-blocking funding disclosure (Alphab2bapp LowFundsRebalanceWarning
@@ -168,26 +171,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _canModifyInvestmentForContract =>
       _contractBlocking && _contractActionCode == 'MODIFY_INVESTMENT';
-
-  /// The amount "Update total investment" would write.
-  double? get _fundingReduceTarget => _fundingReduceTo ?? _fundingFundedAmount;
-
-  /// True when reducing the investment to today's funded amount would land
-  /// BELOW this model's own minimum investment.
-  ///
-  /// That write is not a small adjustment — it permanently redefines the
-  /// customer's plan into something that cannot track the model. On
-  /// 2026-09-18 (tidi, prikc1333 / Bluechip Fund / Dhan) the offer was to
-  /// rewrite a Rs 2,80,000 intent down to Rs 630 against a Rs 81,878 model
-  /// minimum, buying 3 of 26 names — and it was the emphasised primary
-  /// button. When this is true we withhold the reduce option entirely and
-  /// leave "add funds" / "not now", which are the only outcomes that keep
-  /// the customer's portfolio able to follow the model.
-  bool get _reduceWouldBreachModelMinimum {
-    final target = _fundingReduceTarget;
-    final minimum = _minInvestmentValue;
-    return target != null && minimum != null && target < minimum;
-  }
 
   bool get _canRetryCalculation => _calculationFailed && !_contractBlocking;
 
@@ -976,7 +959,11 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Call POST /rebalance/calculate (server-side, like rgx_app).
   /// Returns BUY/SELL actions with exact quantities, or null on failure.
   /// Passes broker credentials so CCXT can fetch live holdings.
-  Future<List<_RebalanceAction>?> _tryServerSideCalculation() async {
+  Future<List<_RebalanceAction>?> _tryServerSideCalculation({
+    bool continueWithAvailableFunds = false,
+    bool attemptWithInsufficientFunds = false,
+    bool forceRefresh = false,
+  }) async {
     try {
       final modelId = _activeModelId;
 
@@ -993,7 +980,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       //
       // DummyBroker is deliberately left at '0': there is no broker to read,
       // and web sends '0' for it too.
-      final userFund = await _resolveUserFund(broker);
+      final isFundingChoice =
+          continueWithAvailableFunds || attemptWithInsufficientFunds;
+      final userFund = isFundingChoice ? '0' : await _resolveUserFund(broker);
 
       final advisor = widget.portfolio.advisor.isNotEmpty
           ? widget.portfolio.advisor
@@ -1019,6 +1008,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         userFund: userFund,
         flag: _rebalanceFlag,
         brokerCredentials: broker,
+        continueWithAvailableFunds: continueWithAvailableFunds,
+        attemptWithInsufficientFunds: attemptWithInsufficientFunds,
+        forceRefresh: forceRefresh,
       );
 
       debugPrint(
@@ -1386,20 +1378,16 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     _contractTitle = presentation['title']?.toString();
     _contractBlocking = action['blocking'] == true;
 
-    final consent = contract['fundingConsent'];
-    _fundingConsentRequired = consent is Map && consent['required'] == true;
-    if (_fundingConsentRequired) {
-      final c = Map<String, dynamic>.from(consent as Map);
-      _fundingDesiredAmount = _asDouble(c['desiredAmount']);
-      _fundingFundedAmount = _asDouble(c['fundedAmount']);
-      _fundingShortfall = _asDouble(c['shortfall']);
-      _fundingReduceTo = _asDouble(c['reduceTo']) ?? _fundingFundedAmount;
-    } else {
-      _fundingDesiredAmount = null;
-      _fundingFundedAmount = null;
-      _fundingShortfall = null;
-      _fundingReduceTo = null;
-    }
+    final fundingReview = RebalanceFundingReview.fromResponse(data);
+    _fundingConsentRequired = fundingReview.required;
+    _fundingReviewVisible = fundingReview.show;
+    _canContinueWithAvailableFunds =
+        fundingReview.canContinueWithAvailableFunds;
+    _canAttemptWithInsufficientFunds =
+        fundingReview.canAttemptWithInsufficientFunds;
+    _fundingDesiredAmount = fundingReview.desiredAmount;
+    _fundingFundedAmount = fundingReview.fundedAmount;
+    _fundingShortfall = fundingReview.shortfall;
     _noActionRequired = _contractActionCode == 'NONE';
     _calculatedPlanId = plan['id']?.toString();
     _calculatedPlanVersion = plan['version'];
@@ -1410,6 +1398,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           presentation['message']?.toString().isNotEmpty == true
           ? presentation['message'].toString()
           : _contractTitle ?? 'This rebalance needs verification.';
+    } else {
+      _serverErrorMessage = null;
     }
   }
 
@@ -1435,6 +1425,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _contractTitle = null;
       _contractBlocking = false;
       _fundingConsentRequired = false;
+      _fundingReviewVisible = false;
+      _canContinueWithAvailableFunds = false;
+      _canAttemptWithInsufficientFunds = false;
       _subscriptionAmountNotSet = false;
       _lowAllowedBalance = false;
       _lowAllowedBalanceBlocking = false;
@@ -2111,18 +2104,13 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         // Fyers exposes a standing DDPI flag as well as its session flow.
         canSell =
             effectiveBroker.ddpiEnabled || effectiveBroker.isAuthorizedForSell;
-      } else if (brokerLower == 'aliceblue') {
-        // AliceBlue has no eDIS endpoint, but holdings expose authorizedQuantity.
-        // Prompt only after a readable, quantity-aware negative result.
-        final liveStatus = await _checkAliceBlueSellAuthorization(
-          effectiveBroker,
-          orders,
-        );
-        canSell = liveStatus != false;
       } else {
-        // Upstox, Groww, ICICI, Kotak, HDFC, Motilal and Axis do not expose a
-        // reliable AlphaQuark pre-check. Submit first; recovery is shown only
-        // after SELL_AUTH_REQUIRED / SELL_AUTH_REVOKED from the broker.
+        // Portal-authorized brokers (Upstox, ICICI, Kotak, HDFC, IIFL,
+        // Motilal, Groww, Axis and AliceBlue) do not expose a reliable
+        // pre-trade account-wide verdict. Preserve AlphaB2B parity: submit
+        // SELLs first and open manual eDIS recovery only after an all-SELL
+        // zero-fill refusal or an explicit broker classification. BUYs remain
+        // withheld by the backend until the SELL phase succeeds.
         canSell = true;
       }
 
@@ -2673,70 +2661,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
   }
 
-  Future<bool?> _checkAliceBlueSellAuthorization(
-    BrokerConnection broker,
-    List<Map<String, dynamic>> orders,
-  ) async {
-    try {
-      final response = await AqApiService.instance.fetchAllHoldings(
-        broker: broker.broker,
-        userEmail: widget.email,
-        jwtToken: broker.jwtToken,
-        clientCode: broker.clientCode,
-      );
-      if (response.statusCode != 200) return null;
-      final decoded = jsonDecode(response.body);
-      final rows = _holdingRows(decoded);
-      if (rows == null) return null;
-
-      for (final order in orders.where(
-        (row) =>
-            (row['transactionType'] ?? '').toString().toUpperCase() == 'SELL',
-      )) {
-        final symbol = _normalizeSymbol(
-          (order['symbol'] ?? order['tradingSymbol'] ?? '').toString(),
-        ).toUpperCase();
-        final required = _asInt(order['quantity'] ?? order['qty']);
-        final holding = rows.whereType<Map>().cast<Map>().firstWhere(
-          (row) =>
-              _normalizeSymbol(
-                (row['symbol'] ??
-                        row['tradingSymbol'] ??
-                        row['tradingsymbol'] ??
-                        '')
-                    .toString(),
-              ).toUpperCase() ==
-              symbol,
-          orElse: () => <String, dynamic>{},
-        );
-        final authorized = _asInt(
-          holding['authQty'] ??
-              holding['authorizedQuantity'] ??
-              holding['approvedQty'],
-        );
-        if (holding.isEmpty || authorized < required) return false;
-      }
-      return true;
-    } catch (error) {
-      debugPrint(
-        '[RebalanceReview] AliceBlue authorization check unavailable: $error',
-      );
-      return null;
-    }
-  }
-
-  List<dynamic>? _holdingRows(dynamic data) {
-    if (data is List) return data;
-    if (data is! Map) return null;
-    if (data['holdings'] is List) return data['holdings'] as List;
-    final nested = data['data'];
-    if (nested is List) return nested;
-    if (nested is Map && nested['holdings'] is List) {
-      return nested['holdings'] as List;
-    }
-    return null;
-  }
-
   int _asInt(dynamic value) {
     if (value is num) return value.toInt();
     return int.tryParse(value?.toString() ?? '') ?? 0;
@@ -3043,57 +2967,50 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     return '\u20B9${NumberFormat('#,##,###').format(value.round())}';
   }
 
-  /// Collapse the subscription intent to the funded amount, then recalculate.
-  /// Server-authoritative: the backend re-reads live cash and decides the
-  /// amount; the client never asserts its own. Anything other than
-  /// `outcome: "reduced"` is surfaced, never swallowed — silently keeping the
-  /// higher intent is what generates unfunded top-up orders the broker
-  /// rejects.
-  Future<void> _reduceToFunded() async {
+  /// Ask Calculate for a replacement frozen plan without changing the saved
+  /// investment target. This is calculation-only: no capital instruction and
+  /// no order placement happens until the customer reviews and accepts again.
+  Future<void> _recalculateForFundingChoice({
+    required bool attemptBroker,
+  }) async {
     if (_reducingFunding) return;
     setState(() => _reducingFunding = true);
     try {
-      final resp = await AqApiService.instance.reduceToFunded(
-        userEmail: widget.email,
-        userBroker: _connectedBroker?.broker ?? 'DummyBroker',
-        modelName: widget.portfolio.modelName,
-        advisor: widget.portfolio.advisor,
-        modelId: _activeModelId,
-        // Anchor the write to the plan the customer actually reviewed, so the
-        // amount written matches the amount the button quoted even if the
-        // broker balance moves in between (see AqApiService.reduceToFunded).
-        planId: _calculatedPlanId,
+      final replacement = await _tryServerSideCalculation(
+        continueWithAvailableFunds: !attemptBroker,
+        attemptWithInsufficientFunds: attemptBroker,
+        forceRefresh: true,
       );
-      final body = resp.body.isNotEmpty ? jsonDecode(resp.body) : null;
-      final outcome = body is Map ? body['outcome']?.toString() : null;
-      if (outcome != 'reduced') {
+      final executable = replacement
+          ?.where((action) => action.quantity > 0)
+          .toList();
+      if (executable == null || executable.isEmpty) {
         throw Exception(
-          (body is Map ? body['message']?.toString() : null) ??
-              'Investment amount was not updated.',
+          attemptBroker
+              ? 'The server could not prepare a verified target basket. No orders were placed.'
+              : 'The server could not prepare an affordable basket. No orders were placed.',
         );
       }
       if (!mounted) return;
+      await _fillMissingPrices(executable);
+      await _checkUpcomingCorporateActions(executable);
+      if (!mounted) return;
       setState(() {
-        loading = true;
-        actions = [];
-        _serverErrorMessage = null;
-        _contractActionCode = null;
-        _contractActionLabel = null;
-        _contractTitle = null;
-        _contractBlocking = false;
-        _fundingConsentRequired = false;
-        _lowAllowedBalance = false;
-        _lowAllowedBalanceBlocking = false;
-        _alreadyExecuted = false;
+        actions = executable;
+        _serverCalculated = true;
+        loading = false;
+        termsAccepted = false;
       });
-      await _initRebalance();
     } catch (e) {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Could not update your total investment'),
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          title: const Text('Could not prepare the rebalance'),
+          content: Text(
+            '${e.toString().replaceFirst('Exception: ', '')}\n\n'
+            'Your investment target is unchanged.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -3118,7 +3035,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         title: Text('Add balance to $broker'),
         content: Text(
           'Add at least '
-          '${_inr(_reduceWouldBreachModelMinimum ? (_minInvestmentValue ?? 0) - (_fundingFundedAmount ?? 0) : _fundingShortfall)} '
+          '${_inr(_fundingShortfall)} '
           'to your $broker account. '
           'Once the balance is available, return here and retry the '
           'rebalance.\n\nYour investment amount will remain unchanged.',
@@ -3155,28 +3072,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// The funding decision, offered when Execute is tapped while the contract
   /// still requires consent.
   Future<void> _showFundingDecision() async {
+    final canContinue = _canContinueWithAvailableFunds;
+    final canAttempt = _canAttemptWithInsufficientFunds;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          _reduceWouldBreachModelMinimum
-              ? 'Below the minimum investment'
-              : (_contractTitle ?? 'Investment amount needs review'),
-        ),
+        title: Text(_contractTitle ?? 'Investment amount needs review'),
         content: Text(
-          _reduceWouldBreachModelMinimum
-              ? 'This portfolio needs at least '
-                    '${_inr(_minInvestmentValue)} to be allocated across its '
-                    'stocks, and ${_inr(_fundingFundedAmount)} is available '
-                    'today (cash + sale proceeds). Add '
-                    '${_inr((_minInvestmentValue ?? 0) - (_fundingFundedAmount ?? 0))} '
-                    'to your broker, then calculate again.'
-              : 'Your full plan needs ${_inr(_fundingDesiredAmount)} but only '
-                    '${_inr(_fundingFundedAmount)} is available today (cash + '
-                    'sale proceeds). Add ${_inr(_fundingShortfall)} to include '
-                    'everything, or explicitly update your total investment '
-                    'to ${_inr(_fundingReduceTarget)}.',
+          'Your full plan needs ${_inr(_fundingDesiredAmount)} but only '
+          '${_inr(_fundingFundedAmount)} is available today (cash + sale '
+          'proceeds). Add ${_inr(_fundingShortfall)} to include everything'
+          '${canContinue
+              ? ', or continue with available funds for this calculation'
+              : canAttempt
+              ? ', or review the target stocks and attempt the buy; the broker may reject orders above your buying power'
+              : ''}. '
+          'Your investment target stays unchanged.',
           style: TextStyle(
             fontSize: 14,
             height: 1.4,
@@ -3191,30 +3103,33 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               style: TextStyle(color: Colors.grey.shade600),
             ),
           ),
-          // Reducing below the model minimum is withheld — see
-          // `_reduceWouldBreachModelMinimum`. "Add funds" then takes the
-          // primary treatment so the customer still has one clear action.
-          if (_reduceWouldBreachModelMinimum)
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, 'add_funds'),
-              child: const Text('Add funds'),
-            )
-          else ...[
+          if (canContinue || canAttempt) ...[
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'add_funds'),
               child: const Text('Add funds instead'),
             ),
             ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, 'reduce'),
-              child: const Text('Update total investment'),
+              onPressed: () =>
+                  Navigator.pop(ctx, canAttempt ? 'attempt' : 'continue'),
+              child: Text(
+                canAttempt
+                    ? 'Review stocks and attempt buy'
+                    : 'Continue with available funds',
+              ),
             ),
-          ],
+          ] else
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, 'add_funds'),
+              child: const Text('How to add funds'),
+            ),
         ],
       ),
     );
     if (!mounted) return;
-    if (choice == 'reduce') {
-      await _reduceToFunded();
+    if (choice == 'continue') {
+      await _recalculateForFundingChoice(attemptBroker: false);
+    } else if (choice == 'attempt') {
+      await _recalculateForFundingChoice(attemptBroker: true);
     } else if (choice == 'add_funds') {
       await _showAddFundsInstructions();
     }
@@ -3530,12 +3445,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       // CTAs, "Update Investment Amount" and "Review
                       // investment amount" (2026-09-18 tidi report). The
                       // banner's numbers now live in the consent card.
-                      if (_lowAllowedBalance && !_fundingConsentRequired)
+                      if (_lowAllowedBalance && !_fundingReviewVisible)
                         _lowAllowedBalanceCard(),
 
                       // Funding decision + non-blocking funding disclosure.
                       // Both render ABOVE the legs and never replace them.
-                      if (_fundingConsentRequired) _fundingConsentCard(),
+                      if (_fundingReviewVisible) _fundingConsentCard(),
                       ?_lowFundsNoteCard(),
 
                       // Canonical backend decisions are authoritative, but
@@ -3756,6 +3671,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// The funding decision panel — shown WITH the fitted legs, never instead
   /// of them. Mirrors Alphab2bapp's `fundingConsentContainer`.
   Widget _fundingConsentCard() {
+    final canChoose =
+        _canContinueWithAvailableFunds || _canAttemptWithInsufficientFunds;
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(16),
@@ -3768,10 +3685,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            _reduceWouldBreachModelMinimum
-                ? 'You are below the minimum investment for this portfolio.'
-                : 'Your full plan needs ${_inr(_fundingDesiredAmount)}, but '
-                      '${_inr(_fundingFundedAmount)} is available today.',
+            'Investment target: ${_inr(_fundingDesiredAmount)}. '
+            'This calculation: ${_inr(_fundingFundedAmount)}.',
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -3781,21 +3696,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            _reduceWouldBreachModelMinimum
-                // Lead with the gap that actually gates participation. The
-                // gap to the stated intent (Rs 2,79,370 in the 2026-09-18
-                // report) is the wrong number to headline when the customer
-                // cannot even reach the model minimum (Rs 81,247 away) —
-                // the card used to show both and read as self-contradictory.
-                ? 'This portfolio needs at least '
-                      '${_inr(_minInvestmentValue)} to be allocated across '
-                      'its stocks. Add '
-                      '${_inr((_minInvestmentValue ?? 0) - (_fundingFundedAmount ?? 0))} '
-                      'to your broker, then calculate again. Going back '
-                      'makes no change.'
-                : 'Add ${_inr(_fundingShortfall)} to include everything, or '
-                      'explicitly update your total investment. Going back '
-                      'makes no change. The orders below are what fits today.',
+            _canContinueWithAvailableFunds
+                ? 'Add ${_inr(_fundingShortfall)} to include everything, or '
+                      'continue with available funds for this calculation.'
+                : _canAttemptWithInsufficientFunds
+                ? 'You can review the target stocks and attempt the buy. '
+                      'Your broker may reject orders above your buying power.'
+                : 'Remaining funding: ${_inr(_fundingShortfall)}. The '
+                      'investment target remains unchanged; the orders below '
+                      'are the server-approved calculation.',
             style: const TextStyle(
               fontSize: 12.5,
               color: Color(0xFF475569),
@@ -3822,41 +3731,28 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   _inr(_fundingFundedAmount),
                   Colors.grey.shade700,
                 ),
-                if (_minInvestmentValue != null) ...[
-                  const SizedBox(height: 6),
-                  _infoRow(
-                    'Minimum investment',
-                    _inr(_minInvestmentValue),
-                    Colors.grey.shade700,
-                  ),
-                ],
                 const SizedBox(height: 6),
                 _infoRow(
-                  _reduceWouldBreachModelMinimum
-                      ? 'Needed to reach the minimum'
-                      : 'Amount still needed',
-                  _inr(
-                    _reduceWouldBreachModelMinimum
-                        ? (_minInvestmentValue ?? 0) -
-                              (_fundingFundedAmount ?? 0)
-                        : _fundingShortfall,
-                  ),
+                  'Amount still needed',
+                  _inr(_fundingShortfall),
                   Colors.orange.shade800,
                 ),
               ],
             ),
           ),
           const SizedBox(height: 14),
-          // Withheld below the model minimum — see
-          // `_reduceWouldBreachModelMinimum`.
-          if (!_reduceWouldBreachModelMinimum) ...[
+          if (canChoose) ...[
             ConstrainedBox(
               constraints: const BoxConstraints(
                 minWidth: double.infinity,
                 minHeight: 44,
               ),
               child: ElevatedButton(
-                onPressed: _reducingFunding ? null : _reduceToFunded,
+                onPressed: _reducingFunding
+                    ? null
+                    : () => _recalculateForFundingChoice(
+                        attemptBroker: _canAttemptWithInsufficientFunds,
+                      ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0F172A),
                   foregroundColor: Colors.white,
@@ -3867,9 +3763,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                 ),
                 child: Text(
                   _reducingFunding
-                      ? 'Updating and recalculating…'
-                      : 'Update total investment to '
-                            '${_inr(_fundingReduceTarget)}',
+                      ? 'Preparing a fresh review…'
+                      : _canAttemptWithInsufficientFunds
+                      ? 'Review stocks and attempt buy'
+                      : 'Continue with available funds',
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -3879,54 +3776,28 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
             const SizedBox(height: 8),
           ],
-          // Below the model minimum this is the ONLY constructive action
-          // left, so it takes the primary treatment the reduce button
-          // would otherwise have held.
           ConstrainedBox(
-            constraints: BoxConstraints(
+            constraints: const BoxConstraints(
               minWidth: double.infinity,
-              minHeight: _reduceWouldBreachModelMinimum ? 44 : 42,
+              minHeight: 42,
             ),
-            child: _reduceWouldBreachModelMinimum
-                ? ElevatedButton(
-                    onPressed: _reducingFunding
-                        ? null
-                        : _showAddFundsInstructions,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F172A),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      elevation: 0,
-                    ),
-                    child: const Text(
-                      'Add funds',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  )
-                : OutlinedButton(
-                    onPressed: _reducingFunding
-                        ? null
-                        : _showAddFundsInstructions,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
-                      side: const BorderSide(color: Color(0xFFCBD5E1)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: const Text(
-                      'Add funds instead',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+            child: OutlinedButton(
+              onPressed: _reducingFunding ? null : _showAddFundsInstructions,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0F172A),
+                side: const BorderSide(color: Color(0xFFCBD5E1)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: Text(
+                canChoose ? 'Add funds instead' : 'How to add funds',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -3939,7 +3810,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// when the funding-consent panel is up (that panel owns the decision) and
   /// whenever no real shortfall is known.
   Widget? _lowFundsNoteCard() {
-    if (_fundingConsentRequired) return null;
+    if (_fundingReviewVisible) return null;
     final addFunds = _additionalFundsRequired ?? 0;
     final todayGap = _fundingGapToday ?? 0;
     if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;

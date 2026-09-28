@@ -20,6 +20,8 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-28 | **Funding continuation parity (`3.0.32+135`).** Tidi no longer converts the saved investment target to today's funded cash. Positive cash uses `continueWithAvailableFunds`; zero cash uses `attemptWithInsufficientFunds`. Each choice recalculates only, preserves the target, requires a non-blocking `EXECUTE` contract with real legs, and returns to review for a separate Accept. | `RebalanceReviewPage.dart`, `rebalance_funding_review.dart`, `AqApiService.dart`, funding contract tests |
+| 2026-09-28 | **Portal eDIS recovery parity (`3.0.32+135`).** The named portal brokers no longer stop before placement. SELLs run first; an all-zero-fill generic refusal becomes `SELL_AUTH_REQUIRED`, dependent BUYs remain visible as `NOT_ATTEMPTED`, and Tidi opens broker-specific instructions plus a DDPI banner immediately. After the user confirms authorization, Tidi opens a fresh protected review instead of replaying the consumed plan. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `DdpiAuthPage.dart`, `order_result.dart`, aq_mobile_sdk result normalization, ccxt sell-first dispatch |
 | 2026-09-28 | **Dhan reservation recovery and broker-status parity (`3.0.31+134`).** A protected-cash conflict names the other model and returns to the portfolio surface; it cannot loop through Retry Calculation. Broker status hydration recognizes COMPLETE/EXECUTED/TRADED while retaining quantity evidence for ICICI zero-fill rows. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `AqApiService.dart`, aq_mobile_sdk classifier |
 | 2026-09-28 | **Tab 4 partial-fill/status closure (`3.0.30+133`).** Tidi preserves requested/filled/unfilled quantities, merges polls only by exact execution identity, derives the waiting symbol and completion from actual rows, aligns `-EQ`/`-BE` quote aliases for aggregate totals, and retries only a classified sell-auth remainder. | `publisher_order_result.dart`, `ExecutionStatusPage.dart`, `CurrentHoldingsPreviewPage.dart`, `market_symbol.dart`, aq_mobile_sdk status UI |
 | 2026-09-22 | **Groww sell-auth preflight (`3.0.27+130`).** The Flutter SDK consults canonical broker authorization before model-portfolio placement. Server-authorized sells are no longer stopped by a redundant local gate; unresolved authorization remains fail-safe behind the visible gate. | aq_mobile_sdk `AqSdkClient`; Tidi release pin |
@@ -101,7 +103,7 @@ Step 3: Final Rebalance (RebalanceReviewPage)
     │  Zerodha → guarded Publisher using this frozen calculation
 ```
 
-### 2.1 Funding shortfalls (2026-09-18)
+### 2.1 Funding shortfalls (updated 2026-09-28)
 
 **Rule: a funding shortfall explains the basket, it does not erase it.** The
 backend fits the plan to the money that is actually available, so the legs it
@@ -112,57 +114,45 @@ Four distinct signals, four different behaviours:
 
 | Signal (from `POST /rebalance/calculate`) | Behaviour |
 |---|---|
-| `rebalanceContract.customerAction.blocking` **and** `fundingConsent.required` (classification `NEEDS_TOP_UP`) | **Legs render.** The `fundingConsent` panel appears above them with the exact numbers and the two real choices. Execute routes to the same decision. |
+| `rebalanceContract.customerAction.blocking` **and** `fundingConsent.required` (classification `NEEDS_TOP_UP`) | **Legs render.** The funding panel appears above them. Positive admitted cash offers `keep_intent`; zero cash offers `attempt_broker`. Execute routes to the same decision. |
 | `rebalanceContract.customerAction.blocking` **without** `fundingConsent` (verification / attribution / broker / amount-missing) | Dead end, as before — legs are withheld and `_canonicalBlockingCard` explains why. |
 | `message` contains *"low allowed balance"* with `status: 0` | Informational. Some names could not be funded; the rest of the basket renders and stays executable. `status` is the discriminator — matching on the message alone is what discarded fitted baskets. |
 | `message` contains *"low allowed balance"* with `status: 1`, or *"less than required minimum"* (any status) | `status: 1` + no legs is a dead end; `status: 1` **with** legs shows them read-only (`_lowAllowedBalanceBlocking` keeps execution closed — display is not permission). A market-value shortfall is **never** a blocker: share counts still match the model. |
 
-**The funding decision** (`fundingConsent` block, mirrors Alphab2bapp
-`RebalanceReviewScreen`). It is rendered **once** — `_lowAllowedBalanceCard`
-stands down while `_fundingConsentRequired`, and its numbers appear inside
-this card instead, so the customer is not told the same thing by an orange
-banner, a grey card and a modal with two near-identical orange CTAs.
+**The funding decision** (`fundingConsent` + `fundingContinuation`, mirrors
+AlphaB2B). It is rendered **once** — `_lowAllowedBalanceCard` stands down while
+the decision is visible, and its numbers appear inside this card instead.
 
 ```
-Your full plan needs ₹<desiredAmount>, but ₹<fundedAmount> is available today.
-Add ₹<shortfall> to include everything, or explicitly update your total
-investment. Going back makes no change. The orders below are what fits today.
+Investment target: ₹<desiredAmount>. This calculation: ₹<fundedAmount>.
+Add ₹<shortfall> to include everything, or choose the available continuation.
+The investment target stays unchanged.
 
   Available today                              ₹<fundedAmount>
-  Minimum investment                           ₹<minInvestmentValue>
   Amount still needed                          ₹<shortfall>
 
-  [ Update total investment to ₹<reduceTo> ]   → POST /rebalance/reduce-to-funded
-                                                 → outcome must be "reduced"
-                                                 → recalculate
-  [ Add funds instead ]                        → "add ₹<shortfall> to <broker>,
-                                                    your investment amount is
-                                                    unchanged" → retry
+  fundedAmount > 0:
+    [ Continue with available funds ]           → POST /rebalance/calculate
+                                                 continueWithAvailableFunds=true
+  fundedAmount == 0:
+    [ Review stocks and attempt buy ]            → POST /rebalance/calculate
+                                                 attemptWithInsufficientFunds=true
+  [ Add funds instead ]                          → target unchanged; retry after top-up
 ```
 
-**Below the model minimum the reduce option is withheld**
-(`_reduceWouldBreachModelMinimum`: `reduceTo < minInvestmentValue`). Writing
-that amount is not an adjustment — it permanently redefines the plan into
-something that cannot track the model, and it was the emphasised primary
-button. The card and the modal then read:
+Both continuation buttons are **calculation-only**. Tidi sends `userFund: "0"`
+and `forceRefresh: true`, accepts the replacement only when the server returns
+a non-blocking `EXECUTE` action and at least one positive-quantity leg, and
+then returns to review with terms unchecked. The user must inspect the fresh
+frozen basket and tap Accept separately. No order is placed from the funding
+choice. `attempt_broker` warns that the broker may reject buys above current
+buying power.
 
-```
-Below the minimum investment
-This portfolio needs at least ₹<minInvestmentValue> to be allocated across its
-stocks. Add ₹<minInvestmentValue - fundedAmount> to your broker, then
-calculate again. Going back makes no change.
-
-  Available today                              ₹<fundedAmount>
-  Minimum investment                           ₹<minInvestmentValue>
-  Needed to reach the minimum                  ₹<min - funded>
-
-  [ Add funds ]   (primary — the only constructive action)
-  [ Not now ]
-```
-
-Note which gap is quoted: the gap to the **minimum**, not the gap to the
-stated intent. On the 2026-09-18 report those were ₹81,247 and ₹2,79,370, and
-the card showed both, which read as self-contradictory.
+The former **Update total investment to ₹R** action and its
+`/rebalance/reduce-to-funded` call are deliberately absent from Tidi. In the
+₹0 report that action wrote zero, cleared the usable subscription state and
+turned the next screen into **Set your investment amount**. A transient broker
+balance must never mutate long-lived investment intent.
 
 **"Buying Power Available" must be the model-ADMITTED figure.**
 `_applyFundingDisclosure` resolves `marginProjection.estBuyingPowerToday →
@@ -173,37 +163,6 @@ this model*, which is 0 on every first deployment — reaching it first rendered
 "₹0" on a calculation that had admitted ₹630.49, contradicting the modal one
 tap later. Whole-account broker cash totals are never used: that money can
 belong to another portfolio.
-
-`reduce-to-funded` is server-authoritative: the backend re-reads live cash and
-decides the amount; the client never asserts its own, and any outcome other
-than `reduced` is surfaced rather than swallowed. Silently keeping the higher
-intent is what generates unfunded top-up orders the broker rejects.
-
-**What it writes.** A new row is pushed onto `model_portfolio_user`
-`subscription_amount_raw` — the same array the modify-investment flow writes —
-with `changeMode: "reduce_to_funding"`, `reason: "funding_shortfall_consented"`
-and the resolved amount, followed by `persist_intent_transition` and
-`supersede_unconsumed_plans_for_intent` (any frozen plan minted against the old
-intent is retired). The amount is **re-derived server-side**, in this order:
-frozen plan continuity → open/partially-funded authorization
-(`targetAmount − unfunded`) → the previous intent row (`raw[-2].amount`, i.e.
-undo the current top-up, never raw live cash — a later "Full Amount" reset
-against cash-as-intent would sell the portfolio down to it) → live cash for a
-first rebalance.
-
-**Send `plan_id`.** The client passes `_calculatedPlanId`. When the plan still
-verifies server-side (same email / broker / model / `model_id`, state
-`pending_acceptance`, and a cash figure the backend marked
-`continuity_estimate`) the server honours that plan's frozen
-`reducedAuthorizedAmount` instead of re-reading the balance. Without it a
-settlement or deposit landing between calculate and the tap changes the written
-amount: the button quotes one number, the account gets another. Anything that
-does not verify falls back to the live read unchanged.
-
-**Outcomes:** `reduced` (200) is the only success. `not_needed` (200, funding
-already covers the intent), `abstain` (200, broker balance unreadable),
-`not_found` (404), `write_failed` (503), `sync_pending` (503) are all surfaced
-to the customer.
 
 **The non-blocking disclosure** (`_lowFundsNoteCard`, Alphab2bapp
 `LowFundsRebalanceWarning` parity) appears when `additionalFundsRequired` /
@@ -247,11 +206,11 @@ a whole-basket recalculation. Mobile contract:
   ignores it); ordinary Top up / Full amount from Modify Investment are
   unchanged.
 
-**Parity note (2026-09-21):** the reduce-to-funded / Add-funds structure in
-§2.1 was already identical to Alphab2bapp `RebalanceReviewScreen` (same copy,
-`plan_id`-anchored write, `outcome: "reduced"` check). tidi additionally
-withholds *Update total investment* below the model minimum (`015e232`);
-Alphab2bapp does not yet have that guard.
+**Parity note (updated 2026-09-28):** the 2026-09-21 reduce-to-funded parity
+was superseded after the ₹0 path cleared the usable subscription state. Tidi
+now matches AlphaB2B's calculation-only continuation contract for both
+positive and zero available cash; neither app changes the saved target from
+the rebalance funding decision.
 
 ---
 
@@ -521,7 +480,9 @@ pre-flight checks. It does not call /rebalance/calculate again.
 
     calculate
       → capture uniqueId / plan_id / plan_version and exact integer legs
-      → holdings validation + EDIS/DDPI
+      → holdings validation + broker-class sell authorization
+         → live-check brokers authorize before dispatch
+         → portal brokers submit SELLs first and recover after all-zero-fill refusal
       → executeAdvice(kind=mpRebalance)
       → prepare protected Publisher intent (no dispatch authority)
       → fresh customer tap + exact atomic grant for each SELL batch
@@ -617,7 +578,7 @@ Current Value and P&L when row prices are otherwise available.
 | File | Purpose |
 |------|---------|
 | `lib/service/RebalanceStatusService.dart` | Per-broker execution status lookup, card state mapping |
-| `lib/service/AqApiService.dart` | All API calls (rebalanceCalculate, `reduceToFunded` (§2.1), updateSubscriberExecution, etc.) |
+| `lib/service/AqApiService.dart` | All API calls (`rebalanceCalculate` including funding-continuation flags, updateSubscriberExecution, etc.) |
 | `lib/components/home/portfolio/ModelPortfolioDetailPage.dart` | Portfolio detail + rebalance entry point + paywall enforcement |
 | `lib/components/home/portfolio/ManageBrokersPage.dart` | Broker management, disconnect with aq/ cache invalidation |
 | `lib/components/home/portfolio/CurrentHoldingsPreviewPage.dart` | Step 2: current holdings with broker cross-reference |

@@ -19,8 +19,10 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-28 | **Investment-preserving funding continuation (`3.0.32+135`).** Tidi removed the client-side reduce-to-funded action. Positive cash requests an affordable fresh calculation; zero cash requests a target-basket attempt. The saved target is unchanged and placement still waits for a separate Accept. | §11, §19, §20 |
+| 2026-09-28 | **Portal sell-auth recovery and explicit deferred BUYs (`3.0.32+135`).** Upstox, ICICI Direct, Kotak, HDFC Securities, IIFL Securities, Motilal Oswal, Groww, Axis Securities and AliceBlue now follow AlphaB2B's optimistic pattern: submit SELLs first; when every expected SELL has zero fill and no stronger failure classification, open broker-specific manual eDIS/DDPI recovery. BUY legs withheld behind that phase render as `NOT_ATTEMPTED`, not broker failures. Manual confirmation persists today's flag and opens a fresh protected review; it never replays a consumed frozen plan. | §11, §16, §18 |
 | 2026-09-28 | **Cross-broker funds and status parity (`3.0.31+134`).** Every supported broker now uses its real `/{broker}/funds` request shape, and shared status hydration accepts broker fill synonyms while keeping quantity-contradictory ICICI rows pending. Dhan protected-cash ownership is surfaced as portfolio recovery, not a calculation retry. | §11, §19, §20 |
-| 2026-09-28 | **Quantity-safe partial-fill and sell-auth recovery (`3.0.30+133`).** Order rows retain requested, filled and unfilled quantities; polling can update a submitted row only by exact broker order id or Publisher tag and cannot replace it with cumulative holdings. Only the backend's explicit sell-authorization classification opens DDPI/TPIN recovery, and a retry submits the remaining quantity rather than the original amount. | §11, §16 |
+| 2026-09-28 | **Quantity-safe partial-fill and sell-auth recovery (`3.0.30+133`, subsequently narrowed by the portal row above).** Order rows retain requested, filled and unfilled quantities; polling can update a submitted row only by exact broker order id or Publisher tag and cannot replace it with cumulative holdings. Explicit classification remains the default; the later portal-only all-zero-fill compatibility rule is the sole generic-failure exception. | §11, §16 |
 | 2026-09-22 | **Server-authoritative sell-auth preflight (`3.0.27+130`).** Flutter `executeAdvice` checks `/sdk/v1/connections/:broker/sell-auth` for equity-delivery sells before placement. A positive Groww/DDPI verdict proceeds; negative or unreadable status retains the visible local gate. | §10, §16 |
 | 2026-09-21 | **The SDK OAuth WebView no longer fails silently (Flutter SDK `develop`, `webview_auth_flow.dart`).** Two blank-screen classes from the 2026-09-19 tidi report: (1) Upstox answered the authorization dialog with a raw JSON document (`UDAPI100016 Invalid Credentials`) that the WebView rendered verbatim, Chrome "Pretty print" checkbox included — `_checkForJsonErrorPage` (port of legacy `BrokerAuthPage._checkForJsonErrorPage`) reads `document.body.innerText` on `onPageFinished`, `parseBrokerJsonErrorPage` turns `{status:"error", errors:[…]}` / `{status, message}` into a sentence, and the flow raises `SdkRequestError('broker_page_error', 0, detail)` so `Phase3SdkConnectScreen._onError` drops back to the form with the reason + a broker hint (Upstox: check client_id / Redirect URL; a just-created app can take minutes to propagate — the same key worked 22 min later). (2) ICICI Direct's login is a 370-byte trampoline that JS-POSTs to `tradelogin`; a slow or failed load showed a white page with no message — the WebView phase now draws a `LinearProgressIndicator` + "Loading … login…" from `onProgress`, and a main-frame `onWebResourceError` raises `broker_page_load_failed` with the host + description (sub-resource errors ignored; an error on a callback URL still exchanges). Pinned by SDK `test/broker_page_error_test.dart` (SDK commit `7d151df`; tidi `4fcd8b2`). Server-side findings from the same report are in `prod-alphaquark-github/docs/server_issues/2026-09-21-tidi-sdk-connect-502-icici-checksum-upstox-udapi100016.md`. | §4 Mobile Flow |
 | 2026-09-19 | **Upstox token exchange preserves the exact tenant Redirect URL (SDK `develop`).** The Tidi authorize request used `https://tidi.alphaquark.in/stock-recommendation`, but the Flutter SDK omitted `redirectUrl` from `/exchange-token`; the backend therefore redeemed the valid code with its legacy `prod.alphaquark.in` fallback. Upstox requires an exact redirect match and returned HTTP 401, surfaced to the app as `non_json_response (HTTP 502)`. The Flutter and RN WebView flows now carry the original redirect through token exchange; aq_backend `9b3ab6c` also derives the tenant URL when older APKs omit it, so installed builds recover without waiting for an APK update. Release bumped to `3.0.21+124`. | Connect lane; `WebViewBrokerAuthFlow` |
@@ -523,10 +525,11 @@ Response:
 The real response also carries the canonical decision contract
 (`rebalanceContract`) and a funding block (`additionalFundsRequired`,
 `fundingGapToday`, `fundingAdjusted`, `marginProjection`). **A funding
-shortfall never hides the basket**: the backend has already fitted the plan to
-available money, so the legs render and the customer is shown how much more is
-needed. The full signal→behaviour table, the `fundingConsent` two-choice panel
-and the model-admitted buying-power fallback chain are in
+shortfall never hides the basket**: the legs render and the customer is shown
+how much more is needed. The continuation choice asks Calculate for a fresh
+server-approved frozen plan while preserving investment intent; it never
+writes today's cash as the subscription. The full signal→behaviour table and
+the model-admitted buying-power fallback chain are in
 `MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md` §2.1.
 
 ### Execution Phase
@@ -583,10 +586,12 @@ inflate or replace it. A terminal-looking broker status with a non-zero pending
 quantity remains open. The waiting symbol and overall completion state are derived
 from these rows rather than stale counters.
 
-Sell-authorization recovery is similarly classification-driven: only an explicit
-backend sell-auth classification opens the DDPI/TPIN flow, and a successful recovery
-retries `unfilledShares` only. Network failures and unrelated broker rejections do not
-trigger authorization UI or duplicate an already filled quantity.
+Sell-authorization recovery is normally classification-driven. The named portal
+brokers also use the narrow all-SELL-zero-fill fallback described in §16 because
+their APIs may return only a generic failure enum. A successful recovery opens
+a fresh protected review, whose server calculation accounts for current
+holdings and prior fills. Network failures and unrelated broker rejections do
+not trigger authorization UI or duplicate an already filled quantity.
 
 ---
 
@@ -810,18 +815,23 @@ User places SELL order for delivery holdings
 
 > **Corrected 2026-07-24** — this section previously claimed EDIS/DDPI was "not
 > implemented" on mobile ("Web Only"). That was stale: `DdpiAuthPage.dart`
-> (905 lines) is a unified EDIS/DDPI/TPIN authorization page, invoked from
-> `RebalanceReviewPage._executeRebalance()` whenever a broker requires sell
-> authorization (`canSell == false`) before proceeding with SELL legs.
+> `DdpiAuthPage.dart` is the unified EDIS/DDPI/TPIN authorization page. It is
+> invoked before dispatch for live-check/in-app brokers and immediately after
+> an all-zero-fill SELL refusal for portal-authorized brokers.
 
 Per-broker flows implemented in `lib/components/home/portfolio/DdpiAuthPage.dart`:
 
 ```
 User attempts SELL orders for delivery holdings
-    → RebalanceReviewPage._executeRebalance() checks canSell
+    → RebalanceReviewPage checks the broker class
     │
-    ├── canSell == true → Proceed with sell
-    └── canSell == false → push DdpiAuthPage(broker, sellOrders, email)
+    ├── Zerodha / Angel One / Dhan: live check; authorize in-app if negative
+    ├── Fyers: use today's flag; otherwise authorize in its WebView
+    └── Portal brokers: do not pre-block; submit SELL phase first
+        │
+        ├── any SELL succeeds or a stronger rejection exists → normal result UI
+        └── every expected SELL has zero fill and only generic/auth failures
+            → push DdpiAuthPage(postFailure: true)
         │
         ├── Zerodha:   POST zerodha/auth-sell → returns auth_url
         │              → open in WebViewController → detect OAuth callback
@@ -831,15 +841,23 @@ User attempts SELL orders for delivery holdings
         │              → renders the returned HTML form in a WebView
         ├── Angel One: POST angelone/verify-dis → CDSL HTML form (DPId/ReqId/
         │              TransDtls) → rendered in a WebView
-        └── Others:    Manual instructions + confirmation checkbox (user
-                       authorizes directly in their broker's app/website, then
-                       confirms back in this app)
+        └── Portal:    Broker-specific manual instructions + DDPI standing-
+                       authorization banner + confirmation checkbox
 ```
 
-EDIS status is persisted back via `PUT /api/update-edis-status` (matching web's
-`DdpiModal.js`), decrypting stored broker credentials via `BrokerCryptoService` before
-calling the broker-auth endpoints above. See `docs/ARCHITECTURE.md` §14 Mobile vs Web
-Differences (also corrected) for the fleet-level comparison table.
+The portal set is Upstox, ICICI Direct, Kotak, HDFC Securities, IIFL
+Securities, Motilal Oswal, Groww, Axis Securities and AliceBlue. ccxt stamps
+generic all-SELL failures as `SELL_AUTH_REQUIRED` only when all expected SELLs
+are present, every one has zero fill, and no row is already classified as token
+expiry, low funds, rate limit, restricted scrip or ambiguous broker outcome.
+Dependent BUYs are returned as terminal `NOT_ATTEMPTED` rows with
+`DEPENDENT_LEG_NOT_ATTEMPTED`; the execution screen shows them in grey and does
+not imply the broker rejected them.
+
+EDIS status is persisted via `PUT /api/update-edis-status` only after the user
+ticks the confirmation. The app then opens a fresh protected rebalance review,
+matching AlphaB2B. The prior plan is consumed even when all sells were rejected,
+so directly resubmitting it would correctly fail with `PLAN_ALREADY_CONSUMED`.
 
 ---
 
@@ -881,7 +899,7 @@ separate connection-UI rollout control.
 | OAuth flow | In-app WebView | New browser window/popup |
 | Credential entry | In-app form | In-page form (connectBroker.js) |
 | Publisher SDK | Guarded Zerodha Kite Publisher; other brokers retain API/native flow | Zerodha Kite, Fyers |
-| EDIS/DDPI for sells | Implemented in DdpiAuthPage; still runs before SDK execution | Full flow (DdpiModal.js) |
+| EDIS/DDPI for sells | Live-check/in-app brokers authorize before placement; portal brokers submit SELLs first and recover on an all-zero-fill refusal | Same optimistic portal recovery in DdpiModal.js |
 | Multi-broker view | Single broker at a time | Aggregated holdings across brokers |
 | Token expiry handling | Re-prompt on BrokerAuthPage | TokenExpireBrokarModal |
 | Broker change impact | New model_portfolio_user created | Same behavior |
@@ -906,7 +924,7 @@ separate connection-UI rollout control.
 | Canonical record unreadable during connect verification | Fail OPEN: proceed + log; rebalance-entry gate backstops |
 | Canonical record unreadable at rebalance broker discovery (`_checkBrokerConnection` / `_prefetchBroker`) | Snackbar "Unable to verify broker connection. Please retry. Your broker selection was not changed." — the all-broker picker is NOT opened; `AqApiService.readUserDetails` (`UserDetailsRead.failed`) keeps "could not read" apart from "read and empty" |
 | Funds probe says token expired right after a same-broker reconnect | Re-read canonical credentials once; retry probe if the token rotated (§15) |
-| Broker cash is below the full plan (contract `NEEDS_TOP_UP` / `fundingConsent.required`) | **Not a dead end.** The fitted legs render; the funding panel offers "Update total investment to ₹R" (`/rebalance/reduce-to-funded`) or "Add funds instead". Execute routes to the same decision (MP doc §2.1) |
+| Broker cash is below the full plan (contract `NEEDS_TOP_UP` / `fundingConsent.required`) | **Not a dead end.** Existing legs render. Positive cash offers **Continue with available funds**; zero cash offers **Review stocks and attempt buy**. Either requests a fresh calculation, preserves the target, and requires a separate Accept (MP doc §2.1) |
 | Calculate returns "Stocks not bought due to low allowed balance: …" with `status: 0` | Informational — the remaining legs render and stay executable. `status` is the discriminator, never the message text |
 | Same message with `status: 1` | Legs (if any) render read-only; execution stays closed. No legs → dead-end card with the amount still needed |
 | Portfolio market value below the locked subscription ("less than required minimum") | Informational only — share counts still match the model; never blocks |
@@ -983,7 +1001,7 @@ separate connection-UI rollout control.
 | `/rebalance/change_broker_model_pf` | POST | ccxt-india | Change broker for model PF |
 | `/rebalance/insert-user-doc` | POST | ccxt-india | Create/update subscription |
 | `/rebalance/update/subscriber-execution` | PUT | ccxt-india | Update execution status |
-| `/rebalance/reduce-to-funded` | POST | ccxt-india | Collapse subscription intent to the funded amount (the `fundingConsent` "Update total investment" choice — server re-reads live cash; success is `outcome: "reduced"`). See MP doc §2.1 |
+| `/rebalance/reduce-to-funded` | POST | ccxt-india | Legacy backend capability. Tidi does not call it from the funding-shortfall flow because transient broker cash must not overwrite saved investment intent. |
 
 ---
 
@@ -998,7 +1016,7 @@ separate connection-UI rollout control.
 | `lib/components/home/portfolio/BrokerCredentialPage.dart` | Legacy credential-broker page (verifies persistence before success) |
 | `lib/components/home/portfolio/Phase3SdkConnectScreen.dart` | SDK lane connect screen (`_verifyPersisted` → `AqSdkClient.verifyPersistedBrokerConnection`; `_reasonFrom` → the broker's own rejection reason, see §"A broker rejection must name the cause") |
 | `lib/utils/broker_persistence_check.dart` | Legacy-lane persistence policy on the `getUser` doc (`verifyLegacyPersistedBrokerConnection`, `legacyUserNamesBroker`) |
-| `lib/service/AqApiService.dart` | All AQ/ccxt API calls; `readUserDetails` → `UserDetailsRead` (failed vs empty); `reduceToFunded` (funding consent) |
+| `lib/service/AqApiService.dart` | All AQ/ccxt API calls; `readUserDetails` → `UserDetailsRead` (failed vs empty); calculate funding-continuation flags |
 | `lib/components/home/portfolio/RebalanceReviewPage.dart` | Step 3 review/execute; funding-consent panel + low-funds disclosure (MP doc §2.1) |
 | `lib/service/RebalanceStatusService.dart` | Per-broker status lookup |
 | `lib/service/OrderExecutionService.dart` | Trade execution (real + DummyBroker) |
