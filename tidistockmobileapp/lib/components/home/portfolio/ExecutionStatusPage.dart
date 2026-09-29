@@ -21,6 +21,7 @@ import 'BrokerSelectionPage.dart';
 import 'DdpiAuthPage.dart';
 import 'MPStatusModal.dart';
 import 'PendingOrdersPage.dart';
+import 'order_status_payload.dart';
 import 'PortfolioHoldingsPage.dart';
 import 'RebalanceReviewPage.dart';
 
@@ -167,7 +168,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           .toString()
           .trim()
           .toUpperCase();
-      row['orderStatus'] = switch (sdkStatus) {
+      // Keep the broker's raw orderStatus (for example OPEN) intact. `status`
+      // is the SDK/UI classification; overwriting orderStatus here erased the
+      // evidence that Upstox had already accepted a working order.
+      row['status'] = switch (sdkStatus) {
         'FILLED' ||
         'COMPLETE' ||
         'COMPLETED' ||
@@ -332,45 +336,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   }
 
   void _updateResultsFromPoll(dynamic data) {
-    List<dynamic> orderList = [];
-    if (data is Map) {
-      final innerData = data['data'];
-
-      // Direct top-level order_results
-      orderList = data['order_results'] ?? data['orderResults'] ?? [];
-
-      // Check inside data wrapper: data.data.order_results
-      if (orderList.isEmpty && innerData is Map) {
-        orderList =
-            innerData['order_results'] ?? innerData['orderResults'] ?? [];
-
-        // Check data.data.user_net_pf_model.order_results (Map form — actual API shape)
-        if (orderList.isEmpty) {
-          final userNetPf = innerData['user_net_pf_model'];
-          if (userNetPf is Map) {
-            orderList = userNetPf['order_results'] ?? userNetPf['stocks'] ?? [];
-          } else if (userNetPf is List && userNetPf.isNotEmpty) {
-            final latest = userNetPf.last;
-            if (latest is List) orderList = latest;
-            if (latest is Map)
-              orderList = latest['order_results'] ?? latest['stocks'] ?? [];
-          }
-        }
-      }
-
-      // Fallback: top-level user_net_pf_model
-      if (orderList.isEmpty) {
-        final userNetPf = data['user_net_pf_model'];
-        if (userNetPf is Map) {
-          orderList = userNetPf['order_results'] ?? userNetPf['stocks'] ?? [];
-        } else if (userNetPf is List && userNetPf.isNotEmpty) {
-          final latest = userNetPf.last;
-          if (latest is List) orderList = latest;
-          if (latest is Map)
-            orderList = latest['order_results'] ?? latest['stocks'] ?? [];
-        }
-      }
-    }
+    final orderList = extractOrderStatusRows(data);
 
     debugPrint(
       '[ExecutionStatus] _updateResultsFromPoll: found ${orderList.length} orders',
@@ -2154,15 +2120,21 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
 
     // Mixed full fills and working orders.
     if (_successCount > 0 && _pendingCount > 0) {
+      final acceptedPending = results
+          .where(
+            (row) => row.status == 'pending' && row.orderId?.isNotEmpty == true,
+          )
+          .length;
       return _statusRow(
         icon: Icons.hourglass_top_rounded,
         iconBgColor: const Color(0xFFFFCD28),
         iconColor: Colors.black,
         title: '$_successCount of ${results.length} orders confirmed',
-        subtitle:
-            '$_pendingCount order${_pendingCount == 1 ? '' : 's'} '
-            'still awaiting broker verification. Do not place the basket again. '
-            'Check Kite Orders and use Repair only after the missing order is resolved.',
+        subtitle: acceptedPending == _pendingCount
+            ? '$_pendingCount order${_pendingCount == 1 ? '' : 's'} accepted by '
+                  '$_effectiveBrokerName and still open. Do not place the basket again.'
+            : '$_pendingCount order${_pendingCount == 1 ? '' : 's'} '
+                  'still awaiting broker verification. Do not place the basket again.',
       );
     }
 
@@ -2179,7 +2151,50 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
       );
     }
 
-    // All pending / submitted
+    // An order id is positive acceptance evidence. OPEN is a working order,
+    // not an unknown submission, so say exactly what the broker confirmed.
+    final acceptedRows = results
+        .where(
+          (row) => row.status == 'pending' && row.orderId?.isNotEmpty == true,
+        )
+        .toList();
+    if (acceptedRows.length == results.length && acceptedRows.isNotEmpty) {
+      if (acceptedRows.length == 1) {
+        final row = acceptedRows.single;
+        final brokerStatus = (row.brokerStatus ?? 'OPEN').trim().toUpperCase();
+        final price = row.price != null && row.price! > 0
+            ? ' at ₹${row.price!.toStringAsFixed(2)}'
+            : '';
+        return _statusRow(
+          icon: Icons.hourglass_top_rounded,
+          iconBgColor: Colors.blueGrey,
+          iconColor: Colors.white,
+          title: 'Order accepted by $_effectiveBrokerName — $brokerStatus',
+          subtitle:
+              '${row.effectiveFilledQuantity} of ${row.quantity} filled$price. '
+              'This order is live at the broker; do not place it again.',
+        );
+      }
+      final filledShares = acceptedRows.fold<int>(
+        0,
+        (sum, row) => sum + row.effectiveFilledQuantity,
+      );
+      final requestedShares = acceptedRows.fold<int>(
+        0,
+        (sum, row) => sum + row.quantity,
+      );
+      return _statusRow(
+        icon: Icons.hourglass_top_rounded,
+        iconBgColor: Colors.blueGrey,
+        iconColor: Colors.white,
+        title: 'Orders accepted by $_effectiveBrokerName — OPEN',
+        subtitle:
+            '$filledShares of $requestedShares shares filled across '
+            '${acceptedRows.length} working orders. Do not place them again.',
+      );
+    }
+
+    // All pending / submitted without broker acceptance evidence.
     return _statusRow(
       icon: Icons.hourglass_top_rounded,
       iconBgColor: Colors.blueGrey,
@@ -2254,13 +2269,19 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     final dateStr = DateFormat("d MMM yyyy").format(_executionDate);
     final total = results.length;
     final sc = _successCount;
+    final allPendingAccepted =
+        total > 0 &&
+        _pendingCount == total &&
+        results.every((row) => row.orderId?.isNotEmpty == true);
     final statusText = sc == total
         ? 'Placed'
         : (_partialCount > 0
               ? 'Partly Filled'
               : (sc > 0
                     ? 'Partially Placed'
-                    : (_pendingCount == total ? 'Pending' : 'Failed')));
+                    : (_pendingCount == total
+                          ? (allPendingAccepted ? 'Open' : 'Pending')
+                          : 'Failed')));
     final successFraction = total > 0 ? sc / total : 0.0;
     final partialFraction = total > 0 ? _partialCount / total : 0.0;
     final failureFraction = total > 0 ? _failedCount / total : 0.0;
@@ -2432,7 +2453,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                         letterSpacing: 0.5,
                       ),
                     ),
-                    if (isFailed || isPartial) ...[
+                    if (isFailed ||
+                        isPartial ||
+                        (isPending && result.orderId?.isNotEmpty == true)) ...[
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -2444,6 +2467,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                               ? const Color(0xFFE5E7EB)
                               : isPartial
                               ? const Color(0xFFFFF3CD)
+                              : isPending
+                              ? const Color(0xFFE2E8F0)
                               : const Color(0xFFFEE2E2),
                           borderRadius: BorderRadius.circular(4),
                         ),
@@ -2452,6 +2477,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                               ? 'NOT ATTEMPTED'
                               : isPartial
                               ? 'PARTLY FILLED'
+                              : isPending
+                              ? (result.brokerStatus ?? 'OPEN').toUpperCase()
                               : (result.status.isNotEmpty
                                         ? result.status
                                         : 'REJECTED')
@@ -2461,6 +2488,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                                 ? const Color(0xFF4B5563)
                                 : isPartial
                                 ? const Color(0xFF8A5A00)
+                                : isPending
+                                ? const Color(0xFF334155)
                                 : const Color(0xFFDC2626),
                             fontSize: 10,
                             fontWeight: FontWeight.w500,
@@ -2541,7 +2570,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                     ),
                   ),
                   Text(
-                    " ${result.exchange ?? 'NSE'}",
+                    " ${result.exchange ?? 'NSE'}"
+                    "${result.price != null && result.price! > 0 ? ' · ₹${result.price!.toStringAsFixed(2)}' : ''}",
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,

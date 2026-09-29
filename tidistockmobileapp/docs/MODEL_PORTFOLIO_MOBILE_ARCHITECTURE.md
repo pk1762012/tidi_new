@@ -1,5 +1,21 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-09-29 — Repair funding and accepted-order truth (`3.0.36+139`)
+
+A `FUNDING_PENDING` leg records why an earlier plan omitted that quantity; it
+is not permanent evidence that the broker is still short of cash. Repair now
+reads current broker funds when the review opens. If available cash covers the
+fixed gap, the amber Add-funds panel and row chip become green **Funds verified
+— ready to execute** state; execution still performs its normal fresh safety
+checks.
+
+After placement, Flutter SDK rows preserve the broker's raw order status,
+order id, exchange, order type and limit price. Tidi uses those fields ahead of
+the original request defaults. A single accepted Upstox working order reads
+**Order accepted by Upstox — OPEN**, followed by the exact fill count and
+price; the row displays `LIMIT | BSE · ₹15.62`. “Awaiting confirmation” remains
+only for a submission without a broker order id.
+
 ## 2026-09-29 — manual Repair waits for authoritative ICICI verification (`3.0.35+138`)
 
 The explicit **Check & Resume Remaining Orders** action allows 45 seconds for
@@ -41,6 +57,7 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-29 | **Repair funding and accepted-order truth (`3.0.36+139`).** Live broker cash can clear the historical funding warning before execution. SDK/Tidi preserve and render the broker order id, raw OPEN state, LIMIT/BSE conversion, price and exact 0-of-7 fill state rather than the requested MARKET/NSE defaults. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter client, focused tests, `pubspec.yaml` |
 | 2026-09-29 | **Manual Repair timeout aligned with the server (`3.0.35+138`).** Customer-triggered Check & Resume waits 45 seconds for the backend's bounded account + broker verification; background status polling stays at 10 seconds. This fixes ICICI returning `verified_live` shortly after the client had already shown “Could not verify”. | `AqApiService.dart`, `repair_resume_plan.dart`, `repair_resume_plan_test.dart`, `pubspec.yaml` |
 | 2026-09-29 | **Zero-fill Repair display truth (`3.0.34+137`).** Repair actionability no longer implies a broker fill. Explicit zero-fill legs render as **Orders Not Placed — Retry** and `not placed` throughout the active portfolio/review surfaces; positive/unknown fill evidence preserves the conservative partial state. | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart`, portfolio card/list/detail surfaces, `rebalance_status_fill_truth_test.dart`, `pubspec.yaml` |
 | 2026-09-28 | **Funding-attempt state transition fixed (`3.0.33+136`).** The initial zero-funds response intentionally has no legs and must not set `_calculationFailed`. A successful `attempt_broker` recalculation clears stale failure/error state, displays the returned frozen rows, and restores the separate Accept action. Production evidence: the server minted a real ₹831.57 plan while the stale client flag hid it behind **Retry Calculation**. | `RebalanceReviewPage.dart`, `rebalance_funding_visibility_test.dart` |

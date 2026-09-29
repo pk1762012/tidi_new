@@ -8,6 +8,7 @@ import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'canonical_rebalance_flow.dart';
+import 'order_status_payload.dart';
 
 /// Pending orders page — shows individual order statuses after execution.
 /// Matches rgx_app's PendingOrdersModal.
@@ -99,70 +100,7 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
 
   List<_OrderStatus> _parseOrders(dynamic data) {
     final orders = <_OrderStatus>[];
-
-    // Try multiple possible shapes — actual API returns:
-    // { data: { user_net_pf_model: { order_results: [...] } } }
-    List<dynamic> orderList = [];
-    if (data is Map) {
-      final innerData = data['data'];
-
-      // Direct top-level
-      orderList =
-          data['order_results'] ?? data['orderResults'] ?? data['orders'] ?? [];
-
-      // Inside data wrapper
-      if (orderList.isEmpty && innerData is Map) {
-        orderList =
-            innerData['order_results'] ??
-            innerData['orderResults'] ??
-            innerData['orders'] ??
-            [];
-
-        // data.data.user_net_pf_model.order_results (Map form — actual API shape)
-        if (orderList.isEmpty) {
-          final userNetPf = innerData['user_net_pf_model'];
-          if (userNetPf is Map) {
-            orderList =
-                userNetPf['order_results'] ??
-                userNetPf['stocks'] ??
-                userNetPf['holdings'] ??
-                [];
-          } else if (userNetPf is List && userNetPf.isNotEmpty) {
-            final latest = userNetPf.last;
-            if (latest is List) orderList = latest;
-            if (latest is Map)
-              orderList =
-                  latest['order_results'] ??
-                  latest['stocks'] ??
-                  latest['holdings'] ??
-                  [];
-          }
-        }
-      }
-
-      // Fallback: top-level user_net_pf_model
-      if (orderList.isEmpty) {
-        final userNetPf = data['user_net_pf_model'];
-        if (userNetPf is Map) {
-          orderList =
-              userNetPf['order_results'] ??
-              userNetPf['stocks'] ??
-              userNetPf['holdings'] ??
-              [];
-        } else if (userNetPf is List && userNetPf.isNotEmpty) {
-          final latest = userNetPf.last;
-          if (latest is List) orderList = latest;
-          if (latest is Map)
-            orderList =
-                latest['order_results'] ??
-                latest['stocks'] ??
-                latest['holdings'] ??
-                [];
-        }
-      }
-    } else if (data is List) {
-      orderList = data;
-    }
+    final orderList = extractOrderStatusRows(data);
 
     debugPrint(
       '[PendingOrders] _parseOrders: found ${orderList.length} orders',
@@ -643,8 +581,11 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
-              child: ElevatedButton.icon(
+                  constraints: const BoxConstraints(
+                    minWidth: double.infinity,
+                    minHeight: 46,
+                  ),
+                  child: ElevatedButton.icon(
                     onPressed: _cancelAndRetry,
                     icon: const Icon(Icons.refresh, size: 18),
                     label: Text(
@@ -668,7 +609,10 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
                 ),
               ),
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 46,
+              ),
               child: OutlinedButton.icon(
                 onPressed: _refreshing ? null : _refreshOrderStatus,
                 icon: _refreshing
@@ -696,7 +640,10 @@ class _PendingOrdersPageState extends State<PendingOrdersPage> {
             ),
             const SizedBox(height: 8),
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 46),
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 46,
+              ),
               child: OutlinedButton(
                 onPressed: () => Navigator.of(context).pop(),
                 style: OutlinedButton.styleFrom(

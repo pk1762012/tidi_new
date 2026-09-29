@@ -18,6 +18,31 @@ void main() {
     expect(row.effectiveFilledQuantity, 24);
   });
 
+  test('preserves broker truth for an accepted open limit order', () {
+    final row = OrderResult.fromJson({
+      'symbol': 'TAPARIA',
+      'quantity': 7,
+      'status': 'PENDING',
+      'orderStatus': 'OPEN',
+      'brokerOrderId': '260929000195646',
+      'filledQuantity': 0,
+      'unfilledQuantity': 7,
+      'averagePrice': 0,
+      'price': 15.62,
+      'orderType': 'LIMIT',
+      'exchange': 'BSE',
+    });
+
+    expect(row.status, 'pending');
+    expect(row.brokerStatus, 'OPEN');
+    expect(row.orderId, '260929000195646');
+    expect(row.orderType, 'LIMIT');
+    expect(row.exchange, 'BSE');
+    expect(row.price, 15.62);
+    expect(row.effectiveFilledQuantity, 0);
+    expect(row.remainingQuantity, 7);
+  });
+
   test('exact-tag refresh preserves an unobserved seventh order', () {
     final initial = [
       OrderResult.fromJson({

@@ -11,6 +11,7 @@ class OrderResult {
   final String? exchange;
   final String? productType;
   final String? orderType;
+  final String? brokerStatus;
   final String? message;
   final String? classification;
 
@@ -27,6 +28,7 @@ class OrderResult {
     this.exchange,
     this.productType,
     this.orderType,
+    this.brokerStatus,
     this.message,
     this.classification,
   });
@@ -79,16 +81,20 @@ class OrderResult {
       quantity: quantity,
       filledQuantity: filled,
       unfilledQuantity: unfilled,
-      price: _safeDouble(
-        json['averageEntryPrice'] ??
-            json['averagePrice'] ??
-            json['average_price'] ??
-            json['avgPrice'] ??
-            json['avg_price'] ??
-            json['executedPrice'] ??
-            json['tradedPrice'] ??
-            json['price'],
-      ),
+      // Working LIMIT orders normally have averagePrice=0 until a fill, but
+      // already carry the broker's executable limit in `price`. Select the
+      // first positive value so the UI does not hide that broker truth.
+      price: _firstPositiveDouble(json, const [
+        'averageEntryPrice',
+        'averagePrice',
+        'average_price',
+        'avgPrice',
+        'avg_price',
+        'executedPrice',
+        'tradedPrice',
+        'price',
+        'limitPrice',
+      ]),
       orderId:
           (json['orderId'] ??
                   json['order_id'] ??
@@ -109,6 +115,11 @@ class OrderResult {
       exchange: json['exchange'],
       productType: json['productType'] ?? json['product_type'],
       orderType: json['orderType'] ?? json['order_type'],
+      brokerStatus: _firstPresent(json, const [
+        'orderStatus',
+        'order_status',
+        'trade_place_status',
+      ])?.toString(),
       // Prioritize orderStatusMessage (contains broker rejection reasons like
       // "insufficient funds") over message (often a generic fetch status).
       message:
@@ -127,6 +138,20 @@ class OrderResult {
     if (value is num) return value.toDouble();
     if (value is String) return double.tryParse(value);
     return null;
+  }
+
+  static double? _firstPositiveDouble(
+    Map<String, dynamic> json,
+    List<String> keys,
+  ) {
+    double? zero;
+    for (final key in keys) {
+      final parsed = _safeDouble(json[key]);
+      if (parsed == null) continue;
+      if (parsed > 0) return parsed;
+      zero ??= parsed;
+    }
+    return zero;
   }
 
   static int _safeInt(dynamic value) {
@@ -366,6 +391,7 @@ OrderResult mergeRetryOrderResult(OrderResult previous, OrderResult retry) {
     exchange: retry.exchange ?? previous.exchange,
     productType: retry.productType ?? previous.productType,
     orderType: retry.orderType ?? previous.orderType,
+    brokerStatus: retry.brokerStatus ?? previous.brokerStatus,
     message: retry.message ?? previous.message,
     classification: retry.classification,
   );
@@ -447,6 +473,7 @@ OrderResult? _exactPolledResult(
     exchange: polled.exchange ?? previous.exchange,
     productType: polled.productType ?? previous.productType,
     orderType: polled.orderType ?? previous.orderType,
+    brokerStatus: polled.brokerStatus ?? previous.brokerStatus,
     message: polled.message ?? previous.message,
     classification: polled.classification ?? previous.classification,
   );

@@ -1,5 +1,16 @@
 # Broker Setup & Trading Architecture
 
+## 2026-09-29 — accepted Upstox orders retain broker truth
+
+Flutter SDK execution rows preserve the broker order id and raw response fields
+instead of reducing them to the original request. Tidi therefore renders an
+Upstox `OPEN` order as accepted and working, displays the broker-confirmed
+`LIMIT | BSE` route and ₹ limit price, and reserves “awaiting confirmation” for
+rows that genuinely lack broker acceptance evidence. Repair also refreshes
+current broker cash when the review opens; a covered historical funding gap is
+shown as **Funds verified — ready to execute**, without the stale Add-funds
+button.
+
 ## 2026-09-29 — broker-verified Repair request budget
 
 Customer-triggered model-portfolio Repair uses a 45-second HTTP timeout because
@@ -27,6 +38,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-29 | **Broker-confirmed execution and funding presentation (`3.0.36+139`).** Preserve OPEN/order-id/LIMIT/BSE/price response fields and replace stale Repair funding guidance after a successful live cash check. | §11, §19, §20 |
 | 2026-09-29 | **Repair timeout parity (`3.0.35+138`).** Explicit Check & Resume waits through the server's live broker verification budget; background polling remains bounded at 10 seconds. | §11, §19, §20 |
 | 2026-09-28 | **Investment-preserving funding continuation (`3.0.32+135`).** Tidi removed the client-side reduce-to-funded action. Positive cash requests an affordable fresh calculation; zero cash requests a target-basket attempt. The saved target is unchanged and placement still waits for a separate Accept. | §11, §19, §20 |
 | 2026-09-28 | **Portal sell-auth recovery and explicit deferred BUYs (`3.0.32+135`).** Upstox, ICICI Direct, Kotak, HDFC Securities, IIFL Securities, Motilal Oswal, Groww, Axis Securities and AliceBlue now follow AlphaB2B's optimistic pattern: submit SELLs first; when every expected SELL has zero fill and no stronger failure classification, open broker-specific manual eDIS/DDPI recovery. BUY legs withheld behind that phase render as `NOT_ATTEMPTED`, not broker failures. Manual confirmation persists today's flag and opens a fresh protected review; it never replays a consumed frozen plan. | §11, §16, §18 |
@@ -1068,3 +1080,13 @@ separate connection-UI rollout control.
 | `rebalancing/rebalancing.py` | Rebalance calculation |
 | `rebalancing/utils/db_manager.py` | DB operations for rebalance |
 | `portfolio/portfolio_all_brokers.py` | Holdings aggregation |
+The Trade Details and Order Status screens read broker-order state from the
+latest `advice_executed.order_results` ledger returned by
+`user-portfolio/latest`. They fall back to `user_net_pf_model` only for legacy
+responses. This distinction is required because an accepted OPEN order must be
+visible to the customer but must not enter confirmed holdings before a fill.
+
+The blocking `REVIEW_OTHER_PORTFOLIO` contract is an actionable navigation
+state even though it deliberately contains no executable trade legs. The
+review CTA must therefore remain enabled and unwind the canonical holdings →
+review flow back to the portfolio surface.

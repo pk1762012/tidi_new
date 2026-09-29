@@ -204,7 +204,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       (!_partiallyExecuted &&
           !_hasExecutableActions &&
           !_canRetryCalculation &&
-          !_canModifyInvestmentForContract);
+          !_canModifyInvestmentForContract &&
+          !_canReviewOtherPortfolio);
 
   @override
   void initState() {
@@ -342,6 +343,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           loading = false;
         });
       }
+      // FUNDING_PENDING describes why the frozen leg was omitted earlier; it
+      // is not proof that cash is still missing now. Refresh broker buying
+      // power as soon as Repair opens so the banner reflects current truth.
+      await _refreshRepairFundingAvailability();
       return;
     }
 
@@ -2839,6 +2844,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // ── FUNDING_PENDING Repair legs (Phase 2, 2026-09-20) ──
   bool _fundPendingRecording = false;
   bool _fundPendingRecorded = false;
+  bool _repairFundsChecking = false;
+  bool _repairFundsVerified = false;
+  double? _repairAvailableCash;
 
   /// Total rupee gap across FUNDING_PENDING BUY legs of the Repair basket
   /// on screen. Zero outside Repair mode.
@@ -2862,6 +2870,44 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         return 0;
       },
     );
+  }
+
+  Future<void> _refreshRepairFundingAvailability() async {
+    final summary = _fundingPending;
+    final connection = _connectedBroker;
+    if (!widget.repairMode ||
+        summary.total <= 0 ||
+        connection == null ||
+        connection.broker == 'DummyBroker') {
+      return;
+    }
+
+    if (mounted) setState(() => _repairFundsChecking = true);
+    try {
+      final response = await _fetchFundsFor(connection);
+      if (response.statusCode != 200) return;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) return;
+      final status = decoded['status'];
+      if (status is num && status.toInt() != 0) return;
+      final data = decoded['data'];
+      if (data is! Map) return;
+      final rawCash = data['availablecash'] ?? data['availableCash'];
+      final available = rawCash is num
+          ? rawCash.toDouble()
+          : double.tryParse(rawCash?.toString() ?? '');
+      if (available == null || available < 0 || !mounted) return;
+      setState(() {
+        _repairAvailableCash = available;
+        _repairFundsVerified = available + 0.01 >= summary.total;
+      });
+    } catch (error) {
+      // Unreadability is not evidence of sufficient funds. Keep the original
+      // funding guidance and let the execution-time guard try again.
+      debugPrint('[RebalanceReview] repair funds refresh unavailable: $error');
+    } finally {
+      if (mounted) setState(() => _repairFundsChecking = false);
+    }
   }
 
   /// "Add ₹X to complete this allocation" — record a `fund_pending` capital
@@ -2922,6 +2968,42 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     final summary = _fundingPending;
     if (summary.count == 0) return const SizedBox.shrink();
     final legs = summary.count == 1 ? 'buy leg' : 'buy legs';
+    if (_repairFundsVerified) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.green.shade50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.green.shade200),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Funds verified — ready to execute',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: Colors.green.shade900,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${_inr(summary.total)} required for ${summary.count} fixed '
+              '$legs is covered by broker buying power'
+              '${_repairAvailableCash != null ? ' (${_inr(_repairAvailableCash)} available)' : ''}. '
+              'Accept and execute the rebalance to place the order.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: Colors.grey.shade800,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(14),
@@ -2934,7 +3016,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${_inr(summary.total)} across ${summary.count} $legs is waiting for funds',
+            _repairFundsChecking
+                ? 'Checking broker funds for ${summary.count} $legs…'
+                : '${_inr(summary.total)} across ${summary.count} $legs is waiting for funds',
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -2954,7 +3038,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
           ),
           const SizedBox(height: 10),
-          if (!_fundPendingRecorded)
+          if (!_fundPendingRecorded && !_repairFundsChecking)
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
@@ -4954,16 +5038,22 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.amber.shade100,
+                      color: _repairFundsVerified
+                          ? Colors.green.shade100
+                          : Colors.amber.shade100,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      'Waiting for funds'
-                      '${(action.fundingRequired ?? 0) > 0 ? ' \u00B7 ${_inr(action.fundingRequired)}' : ''}',
+                      _repairFundsVerified
+                          ? 'Funds verified'
+                          : 'Waiting for funds'
+                                '${(action.fundingRequired ?? 0) > 0 ? ' \u00B7 ${_inr(action.fundingRequired)}' : ''}',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
-                        color: Colors.amber.shade900,
+                        color: _repairFundsVerified
+                            ? Colors.green.shade900
+                            : Colors.amber.shade900,
                       ),
                     ),
                   ),
