@@ -260,7 +260,8 @@ model_portfolio.model.rebalanceHistory[].subscriberExecutions = [
 | subscriberExecution.status | RebalanceCardState | Card Label |
 |---|---|---|
 | `executed` | `.executed` | "Already Aligned" |
-| `partial` | `.partiallyExecuted` | "Partially Executed — Retry" |
+| `partial` + positive/unknown fill evidence | `.partiallyExecuted` | "Partially Executed — Retry" |
+| Repair required + explicit zero-fill evidence | `.partiallyExecuted` (action routing retained) | "Orders Not Placed — Retry" |
 | `pending` | `.pendingVerification` | "Verifying Order Status..." |
 | `failed` | `.failed` | "Action Required" |
 | `toExecute` / empty | `.pending` | "Rebalance Pending — Review" |
