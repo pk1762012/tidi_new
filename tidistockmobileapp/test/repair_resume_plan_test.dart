@@ -3,6 +3,11 @@ import 'package:tidistockmobileapp/components/home/portfolio/repair_resume_plan.
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 
 void main() {
+  test('manual repair lookup outlives the backend verification budget', () {
+    expect(manualRepairLookupTimeout, const Duration(seconds: 45));
+    expect(manualRepairLookupTimeout, greaterThan(const Duration(seconds: 42)));
+  });
+
   final portfolio = ModelPortfolio(
     id: 'model-1',
     advisor: 'tidi',

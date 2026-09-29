@@ -1,6 +1,6 @@
 # TidiStock System Architecture
 
-> **Last updated**: 2026-09-28
+> **Last updated**: 2026-09-29
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -9,6 +9,7 @@
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-09-29 | **Manual model-portfolio Repair timeout aligned with ccxt (`3.0.35+138`).** The customer-triggered request waits 45 seconds for bounded account + broker verification, while automatic polling keeps its 10-second budget. | `AqApiService.getRepairTrades`, `repair_resume_plan.dart` |
 | 2026-09-28 | **Zero-funds continuation rows no longer disappear (`3.0.33+136`).** The initial zero-leg `ADD_FUNDS` calculation is a valid funding decision, not `_calculationFailed`. When **Review stocks and attempt buy** returns a real frozen basket, Tidi explicitly clears any prior calculation-failure state before rendering the rows and separate Accept action. | `RebalanceReviewPage.dart`, `rebalance_funding_visibility_test.dart` |
 | 2026-09-28 | **Funding continuation parity (`3.0.32+135`).** A funding shortfall no longer offers to overwrite the saved investment with today's broker cash (including the destructive ₹0 case). Positive cash offers **Continue with available funds**; zero cash offers **Review stocks and attempt buy**. Both ask `/rebalance/calculate` for a fresh frozen plan, preserve the original target, and still require a separate Accept before any order is placed. | `RebalanceReviewPage.dart`, `rebalance_funding_review.dart`, `AqApiService.dart`, funding contract tests |
 | 2026-09-28 | **Portal sell-authorization recovery (`3.0.32+135`).** Upstox, ICICI Direct, Kotak, HDFC Securities, IIFL Securities, Motilal Oswal, Groww, Axis Securities and AliceBlue submit SELLs first. An all-zero-fill refusal opens broker-specific eDIS/DDPI recovery; withheld BUYs display as `NOT ATTEMPTED`, and authorization confirmation returns to a fresh protected review. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `DdpiAuthPage.dart`, `order_result.dart`, aq_mobile_sdk broker policy |
@@ -474,6 +475,7 @@ Zerodha, Angel One, Upstox, Dhan, Fyers, HDFC Securities, ICICI Direct, IIFL Sec
 | `POST /misc/get-funds` | Fetch account margins |
 | `POST /rebalance/calculate` | Calculate rebalance orders |
 | `POST /rebalance/process-trade` | Execute rebalance trades |
+| `POST /rebalance/get-repair` | Verify exact residual legs against the broker. Explicit customer refreshes allow 45 seconds for the bounded account + order-book pass; automatic polling keeps the API client's 10-second default. |
 | `GET /rebalance/user-portfolio/latest/{email}/{model}` | User portfolio state |
 | `POST /rebalance/change_broker_model_pf` | Change active broker for model PF |
 | `POST /rebalance/insert-user-doc` | Create/update user subscription |

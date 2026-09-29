@@ -1,5 +1,14 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-09-29 — manual Repair waits for authoritative ICICI verification (`3.0.35+138`)
+
+The explicit **Check & Resume Remaining Orders** action allows 45 seconds for
+`POST /rebalance/get-repair`. The backend can spend up to 30 seconds refreshing
+the account barrier and another 12 seconds verifying the broker order book; the
+old shared 10-second client timeout could therefore report failure immediately
+before a successful `200 verified_live` response arrived. Background card
+polling keeps the 10-second default so slow automatic reads cannot accumulate.
+
 ## 2026-09-29 — zero-fill Repair is not a partial execution (`3.0.34+137`)
 
 The canonical Repair response is both an action decision and a source of fill
@@ -32,6 +41,7 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-29 | **Manual Repair timeout aligned with the server (`3.0.35+138`).** Customer-triggered Check & Resume waits 45 seconds for the backend's bounded account + broker verification; background status polling stays at 10 seconds. This fixes ICICI returning `verified_live` shortly after the client had already shown “Could not verify”. | `AqApiService.dart`, `repair_resume_plan.dart`, `repair_resume_plan_test.dart`, `pubspec.yaml` |
 | 2026-09-29 | **Zero-fill Repair display truth (`3.0.34+137`).** Repair actionability no longer implies a broker fill. Explicit zero-fill legs render as **Orders Not Placed — Retry** and `not placed` throughout the active portfolio/review surfaces; positive/unknown fill evidence preserves the conservative partial state. | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart`, portfolio card/list/detail surfaces, `rebalance_status_fill_truth_test.dart`, `pubspec.yaml` |
 | 2026-09-28 | **Funding-attempt state transition fixed (`3.0.33+136`).** The initial zero-funds response intentionally has no legs and must not set `_calculationFailed`. A successful `attempt_broker` recalculation clears stale failure/error state, displays the returned frozen rows, and restores the separate Accept action. Production evidence: the server minted a real ₹831.57 plan while the stale client flag hid it behind **Retry Calculation**. | `RebalanceReviewPage.dart`, `rebalance_funding_visibility_test.dart` |
 | 2026-09-28 | **Funding continuation parity (`3.0.32+135`).** Tidi no longer converts the saved investment target to today's funded cash. Positive cash uses `continueWithAvailableFunds`; zero cash uses `attemptWithInsufficientFunds`. Each choice recalculates only, preserves the target, requires a non-blocking `EXECUTE` contract with real legs, and returns to review for a separate Accept. | `RebalanceReviewPage.dart`, `rebalance_funding_review.dart`, `AqApiService.dart`, funding contract tests |

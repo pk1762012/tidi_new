@@ -3,6 +3,12 @@ import 'dart:convert';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 
+/// A manual Repair refresh may perform the backend's live account recovery
+/// (up to 30 seconds) and then broker-order verification (up to 12 seconds).
+/// Background card polling keeps the API client's 10-second default; only
+/// this explicit customer action waits for the authoritative result.
+const manualRepairLookupTimeout = Duration(seconds: 45);
+
 class RepairResumePlan {
   final String uniqueId;
   final String? planId;
@@ -111,7 +117,8 @@ RepairResumeResolution resolveRepairResumePlan({
       resolvedBroker.isNotEmpty &&
       resolvedBroker.toLowerCase() != broker.toLowerCase()) {
     return const RepairResumeResolution(
-      message: 'The active broker changed. Refresh the portfolio and reconnect before repair.',
+      message:
+          'The active broker changed. Refresh the portfolio and reconnect before repair.',
     );
   }
   if (model['reconciliationPending'] == true ||
@@ -201,6 +208,7 @@ Future<RepairResumeResolution> fetchRepairResumePlan({
     modelNames: [portfolio.modelName],
     advisor: portfolio.advisor,
     userBroker: broker,
+    timeout: manualRepairLookupTimeout,
   );
   return resolveRepairResumePlan(
     statusCode: response.statusCode,

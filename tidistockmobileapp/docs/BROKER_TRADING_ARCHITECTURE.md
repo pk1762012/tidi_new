@@ -1,5 +1,13 @@
 # Broker Setup & Trading Architecture
 
+## 2026-09-29 — broker-verified Repair request budget
+
+Customer-triggered model-portfolio Repair uses a 45-second HTTP timeout because
+`/rebalance/get-repair` may run the bounded account refresh and live broker
+order-book verification in one request. Automatic home-card polling retains
+the 10-second default. A slow but successful ICICI verification therefore
+opens the exact frozen residual orders instead of becoming a client timeout.
+
 ## 2026-09-28 — funds and status parity with AlphaB2B
 
 Mobile funds verification calls the same broker-specific ccxt routes and body
@@ -9,7 +17,7 @@ polling uses the shared evidence-aware status classifier and sends each leg's
 exchange; COMPLETE/EXECUTED/TRADED fills settle, while a zero-filled/all-
 pending ICICI row remains live.
 
-> **Last updated**: 2026-09-28
+> **Last updated**: 2026-09-29
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -19,6 +27,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-29 | **Repair timeout parity (`3.0.35+138`).** Explicit Check & Resume waits through the server's live broker verification budget; background polling remains bounded at 10 seconds. | §11, §19, §20 |
 | 2026-09-28 | **Investment-preserving funding continuation (`3.0.32+135`).** Tidi removed the client-side reduce-to-funded action. Positive cash requests an affordable fresh calculation; zero cash requests a target-basket attempt. The saved target is unchanged and placement still waits for a separate Accept. | §11, §19, §20 |
 | 2026-09-28 | **Portal sell-auth recovery and explicit deferred BUYs (`3.0.32+135`).** Upstox, ICICI Direct, Kotak, HDFC Securities, IIFL Securities, Motilal Oswal, Groww, Axis Securities and AliceBlue now follow AlphaB2B's optimistic pattern: submit SELLs first; when every expected SELL has zero fill and no stronger failure classification, open broker-specific manual eDIS/DDPI recovery. BUY legs withheld behind that phase render as `NOT_ATTEMPTED`, not broker failures. Manual confirmation persists today's flag and opens a fresh protected review; it never replays a consumed frozen plan. | §11, §16, §18 |
 | 2026-09-28 | **Cross-broker funds and status parity (`3.0.31+134`).** Every supported broker now uses its real `/{broker}/funds` request shape, and shared status hydration accepts broker fill synonyms while keeping quantity-contradictory ICICI rows pending. Dhan protected-cash ownership is surfaced as portfolio recovery, not a calculation retry. | §11, §19, §20 |
@@ -997,6 +1006,7 @@ separate connection-UI rollout control.
 |----------|--------|---------|---------|
 | `/rebalance/calculate` | POST | ccxt-india | Calculate buy/sell orders |
 | `/rebalance/process-trade` | POST | ccxt-india | Execute rebalance trades |
+| `/rebalance/get-repair` | POST | ccxt-india | Broker-verify frozen residual legs. Explicit customer refresh: 45-second client budget; automatic card polling: 10-second budget. |
 | `/rebalance/user-portfolio/latest/{email}/{model}` | GET | ccxt-india | User portfolio state |
 | `/rebalance/change_broker_model_pf` | POST | ccxt-india | Change broker for model PF |
 | `/rebalance/insert-user-doc` | POST | ccxt-india | Create/update subscription |

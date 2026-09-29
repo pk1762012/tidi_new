@@ -2369,6 +2369,7 @@ class AqApiService {
     required List<String> modelNames,
     required String advisor,
     required String userBroker,
+    Duration timeout = const Duration(seconds: 10),
   }) async {
     return http
         .post(
@@ -2381,7 +2382,7 @@ class AqApiService {
             'userBroker': userBroker,
           }),
         )
-        .timeout(const Duration(seconds: 10));
+        .timeout(timeout);
   }
 
   // ---------------------------------------------------------------------------
