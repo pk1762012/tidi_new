@@ -1,5 +1,17 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-09-29 — zero-fill Repair is not a partial execution (`3.0.34+137`)
+
+The canonical Repair response is both an action decision and a source of fill
+evidence. Tidi now reads each returned leg's explicit `filledQty` (or the
+additive backend `hasConfirmedFills` field). When every leg is explicitly
+zero-filled, the portfolio cards, detail banner, review warning, CTA and latest
+history row say **Orders Not Placed — Retry** / **not placed**. A positive fill
+continues to say **Partially Executed**. Missing fill evidence stays unknown
+and keeps the conservative partial wording; the app never infers zero fills
+from an absent field. In both cases the frozen broker-verified Repair workflow
+remains the only retry route.
+
 ## 2026-09-28 — Dhan reservation-conflict recovery
 
 The review page consumes `rebalanceContract` on non-2xx Calculate responses as
@@ -10,7 +22,7 @@ transient, non-blocking failures. SDK hydration also recognizes broker fill
 synonyms, while `OrderResult` quantity evidence keeps ICICI zero-fill rows
 pending.
 
-> **Last updated**: 2026-09-28
+> **Last updated**: 2026-09-29
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -20,6 +32,7 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-29 | **Zero-fill Repair display truth (`3.0.34+137`).** Repair actionability no longer implies a broker fill. Explicit zero-fill legs render as **Orders Not Placed — Retry** and `not placed` throughout the active portfolio/review surfaces; positive/unknown fill evidence preserves the conservative partial state. | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart`, portfolio card/list/detail surfaces, `rebalance_status_fill_truth_test.dart`, `pubspec.yaml` |
 | 2026-09-28 | **Funding-attempt state transition fixed (`3.0.33+136`).** The initial zero-funds response intentionally has no legs and must not set `_calculationFailed`. A successful `attempt_broker` recalculation clears stale failure/error state, displays the returned frozen rows, and restores the separate Accept action. Production evidence: the server minted a real ₹831.57 plan while the stale client flag hid it behind **Retry Calculation**. | `RebalanceReviewPage.dart`, `rebalance_funding_visibility_test.dart` |
 | 2026-09-28 | **Funding continuation parity (`3.0.32+135`).** Tidi no longer converts the saved investment target to today's funded cash. Positive cash uses `continueWithAvailableFunds`; zero cash uses `attemptWithInsufficientFunds`. Each choice recalculates only, preserves the target, requires a non-blocking `EXECUTE` contract with real legs, and returns to review for a separate Accept. | `RebalanceReviewPage.dart`, `rebalance_funding_review.dart`, `AqApiService.dart`, funding contract tests |
 | 2026-09-28 | **Portal eDIS recovery parity (`3.0.32+135`).** The named portal brokers no longer stop before placement. SELLs run first; an all-zero-fill generic refusal becomes `SELL_AUTH_REQUIRED`, dependent BUYs remain visible as `NOT_ATTEMPTED`, and Tidi opens broker-specific instructions plus a DDPI banner immediately. After the user confirms authorization, Tidi opens a fresh protected review instead of replaying the consumed plan. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `DdpiAuthPage.dart`, `order_result.dart`, aq_mobile_sdk result normalization, ccxt sell-first dispatch |

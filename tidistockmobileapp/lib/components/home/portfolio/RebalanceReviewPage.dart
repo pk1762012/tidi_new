@@ -86,6 +86,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   // Execution status tracking
   bool _alreadyExecuted = false;
   bool _partiallyExecuted = false;
+  bool? _hasConfirmedFills;
   bool _checkingRepair = false;
   String? _repairStatusMessage;
   bool _serverCalculated =
@@ -361,6 +362,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         } else if (freshStatus.cardState ==
             RebalanceCardState.partiallyExecuted) {
           _partiallyExecuted = true;
+          _hasConfirmedFills = freshStatus.hasConfirmedFills;
         }
         debugPrint(
           '[RebalanceReview] Fresh status for ${widget.portfolio.modelName}: ${freshStatus.cardState} (broker=$currentBrokerName)',
@@ -413,8 +415,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
     if (_partiallyExecuted) {
       setState(() {
-        _serverErrorMessage =
-            'The original basket cannot be submitted again. Check the broker-verified remaining orders below.';
+        _serverErrorMessage = _noOrdersWerePlaced
+            ? 'No orders were completed. Check the broker-verified retry orders below.'
+            : 'The original basket cannot be submitted again. Check the broker-verified remaining orders below.';
         loading = false;
       });
       return;
@@ -429,6 +432,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       _initEditableData();
     }
   }
+
+  bool get _noOrdersWerePlaced =>
+      _partiallyExecuted && _hasConfirmedFills == false;
 
   /// Initialize editable data for DummyBroker mode
   /// Matching prod UpdateRebalanceModal.js: editableQty = item.qty (line 210)
@@ -3392,7 +3398,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  "Partially executed. Check the broker-verified remaining orders below.",
+                                  _noOrdersWerePlaced
+                                      ? "No orders were placed. Check the broker-verified retry orders below."
+                                      : "Partially executed. Check the broker-verified remaining orders below.",
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: Colors.amber.shade800,
@@ -3674,6 +3682,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               : _partiallyExecuted
                               ? (_checkingRepair
                                     ? 'Checking Broker Orders...'
+                                    : _noOrdersWerePlaced
+                                    ? 'Check & Retry Orders'
                                     : 'Check & Resume Remaining Orders')
                               : !_hasExecutableActions
                               ? "No Verified Trades"
@@ -5007,6 +5017,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           const SizedBox(height: 12),
           ...history.reversed.take(5).map((entry) {
             final exec = entry.getExecutionForUser(widget.email);
+            final isCurrentZeroFillRepair =
+                identical(entry, history.last) && _noOrdersWerePlaced;
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(
@@ -5038,7 +5050,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    exec?.status ?? "—",
+                    isCurrentZeroFillRepair
+                        ? "not placed"
+                        : exec?.status ?? "—",
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,

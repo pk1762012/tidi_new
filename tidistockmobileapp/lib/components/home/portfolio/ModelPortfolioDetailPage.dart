@@ -1287,8 +1287,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
           const SizedBox(height: 10),
           // "Modify Investment" button — matching prod StrategyDetailsWithPortfolioData.js
           ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 44),
-              child: OutlinedButton.icon(
+            constraints: const BoxConstraints(
+              minWidth: double.infinity,
+              minHeight: 44,
+            ),
+            child: OutlinedButton.icon(
               onPressed: () {
                 Navigator.push(
                   context,
@@ -1436,10 +1439,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         textColor = Colors.orange.shade800;
         subtitleColor = Colors.orange.shade600;
         icon = Icons.warning_rounded;
-        title = "Partially Executed";
-        subtitle =
-            _rebalanceStatus!.message ??
-            "Broker-verified remaining orders are ready for Repair.";
+        title = _rebalanceStatus!.noOrdersWerePlaced
+            ? "Orders Not Placed"
+            : "Partially Executed";
+        subtitle = _rebalanceStatus!.noOrdersWerePlaced
+            ? "Broker verification found no completed orders. Review the safe retry basket."
+            : (_rebalanceStatus!.message ??
+                  "Broker-verified remaining orders are ready for Repair.");
         break;
       case RebalanceCardState.pendingVerification:
         bgColor = Colors.amber.shade50;
@@ -4171,8 +4177,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       child: SafeArea(
         top: false,
         child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 50),
-              child: ElevatedButton.icon(
+          constraints: const BoxConstraints(
+            minWidth: double.infinity,
+            minHeight: 50,
+          ),
+          child: ElevatedButton.icon(
             onPressed: _brokerLoading ? null : onPressed,
             style: ElevatedButton.styleFrom(
               backgroundColor: bgColor,

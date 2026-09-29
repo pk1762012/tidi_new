@@ -30,6 +30,7 @@ class PortfolioRebalanceStatus {
   final String? repairStatus;
   final bool reconciliationPending;
   final bool requiresFreshRebalance;
+  final bool? hasConfirmedFills;
   final String? message;
 
   PortfolioRebalanceStatus({
@@ -45,8 +46,39 @@ class PortfolioRebalanceStatus {
     this.repairStatus,
     this.reconciliationPending = false,
     this.requiresFreshRebalance = false,
+    this.hasConfirmedFills,
     this.message,
   });
+
+  /// A Repair action and a partial fill are different facts.  The backend's
+  /// failedTrades rows carry explicit filledQty evidence, so zero-fill broker
+  /// refusals must not be presented as "Partially Executed".
+  bool get noOrdersWerePlaced {
+    const retryStates = {'repair_required', 'sell_retry_required'};
+    return hasConfirmedFills == false &&
+        (retryStates.contains((deploymentStatus ?? '').trim().toLowerCase()) ||
+            retryStates.contains((repairStatus ?? '').trim().toLowerCase()));
+  }
+
+  static bool? confirmedFillsFromDeployment(Map<String, dynamic> item) {
+    final explicit = item['hasConfirmedFills'];
+    if (explicit is bool) return explicit;
+
+    final failedTrades = item['failedTrades'];
+    if (failedTrades is! List || failedTrades.isEmpty) return null;
+    var hasExplicitQuantityEvidence = false;
+    for (final raw in failedTrades.whereType<Map>()) {
+      if (raw['isPartialFill'] == true) return true;
+      if (!raw.containsKey('filledQty')) continue;
+      hasExplicitQuantityEvidence = true;
+      final value = raw['filledQty'];
+      final filled = value is num
+          ? value.toDouble()
+          : double.tryParse(value?.toString() ?? '');
+      if (filled != null && filled > 0) return true;
+    }
+    return hasExplicitQuantityEvidence ? false : null;
+  }
 
   /// Determine card state from raw execution status string.
   static RebalanceCardState cardStateFromStatus(String status) {
@@ -270,8 +302,10 @@ class RebalanceStatusService {
 
   /// The last `accountRecovery` refusal for this account, if the server is
   /// asking the customer for something (e.g. `nextAction.code == 'reconnect'`).
-  static Map<String, dynamic>? lastAccountRecovery(String email, String broker) =>
-      _lastAccountRecovery[_accountKey(email, broker)];
+  static Map<String, dynamic>? lastAccountRecovery(
+    String email,
+    String broker,
+  ) => _lastAccountRecovery[_accountKey(email, broker)];
 
   /// True when the server's last answer asked for a broker reconnect.
   static bool brokerReconnectNeeded(String email, String broker) {
@@ -295,7 +329,8 @@ class RebalanceStatusService {
 
   static Duration _backoffFor(int statusCode, Map<String, dynamic>? recovery) {
     final reason = (recovery?['reason'] ?? '').toString();
-    if (reason == 'broker_auth_required' || reason == 'broker_snapshot_unavailable') {
+    if (reason == 'broker_auth_required' ||
+        reason == 'broker_snapshot_unavailable') {
       return const Duration(minutes: 10);
     }
     if (statusCode == 503) return const Duration(minutes: 5);
@@ -345,12 +380,15 @@ class RebalanceStatusService {
             try {
               final decoded = json.decode(response.body);
               if (decoded is Map && decoded['accountRecovery'] is Map) {
-                recovery = Map<String, dynamic>.from(decoded['accountRecovery']);
+                recovery = Map<String, dynamic>.from(
+                  decoded['accountRecovery'],
+                );
               }
             } catch (_) {}
             final key = _accountKey(email, broker);
-            _repairBackoffUntil[key] =
-                DateTime.now().add(_backoffFor(response.statusCode, recovery));
+            _repairBackoffUntil[key] = DateTime.now().add(
+              _backoffFor(response.statusCode, recovery),
+            );
             if (recovery != null) _lastAccountRecovery[key] = recovery;
             debugPrint(
               '[RebalanceStatusService] get-repair ${response.statusCode} '
@@ -646,6 +684,8 @@ class RebalanceStatusService {
           repairStatus: item['repairStatus']?.toString(),
           reconciliationPending: item['reconciliationPending'] == true,
           requiresFreshRebalance: item['requiresFreshRebalance'] == true,
+          hasConfirmedFills:
+              PortfolioRebalanceStatus.confirmedFillsFromDeployment(item),
           message: item['message']?.toString(),
         );
       }

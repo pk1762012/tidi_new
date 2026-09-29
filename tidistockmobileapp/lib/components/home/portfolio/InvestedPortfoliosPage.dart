@@ -804,8 +804,11 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
             if (summary != null) ...[
               const SizedBox(height: 10),
               ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 38),
-              child: OutlinedButton.icon(
+                constraints: const BoxConstraints(
+                  minWidth: double.infinity,
+                  minHeight: 38,
+                ),
+                child: OutlinedButton.icon(
                   onPressed: () {
                     Navigator.push(
                       context,
@@ -883,7 +886,9 @@ class _InvestedPortfoliosPageState extends State<InvestedPortfoliosPage> {
         textColor = Colors.orange.shade800;
         iconColor = Colors.orange.shade700;
         icon = Icons.warning_rounded;
-        text = "Partially Executed \u2014 Retry";
+        text = status.noOrdersWerePlaced
+            ? "Orders Not Placed \u2014 Retry"
+            : "Partially Executed \u2014 Retry";
         break;
       case RebalanceCardState.pendingVerification:
         bgColor = Colors.amber.shade50;

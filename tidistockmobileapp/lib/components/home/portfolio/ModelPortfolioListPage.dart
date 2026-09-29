@@ -1563,7 +1563,9 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
           icon = Icons.sync;
           break;
         case RebalanceCardState.partiallyExecuted:
-          label = 'Retry Rebalance';
+          label = status.noOrdersWerePlaced
+              ? 'Retry Orders'
+              : 'Retry Rebalance';
           color = Colors.orange;
           icon = Icons.refresh;
           break;

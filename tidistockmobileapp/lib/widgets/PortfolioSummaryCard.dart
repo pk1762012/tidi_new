@@ -388,7 +388,8 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
       if (mounted) {
         setState(() {
           _rebalanceStatusMap = statuses;
-          _reconnectBroker = connectedBroker != null &&
+          _reconnectBroker =
+              connectedBroker != null &&
                   RebalanceStatusService.brokerReconnectNeeded(
                     _userEmail!,
                     connectedBroker,
@@ -417,7 +418,10 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
           Expanded(
             child: Text(
               'Reconnect $broker to check your latest orders.',
-              style: const TextStyle(color: Colors.orangeAccent, fontSize: 11.5),
+              style: const TextStyle(
+                color: Colors.orangeAccent,
+                fontSize: 11.5,
+              ),
             ),
           ),
         ],
@@ -656,7 +660,9 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
           break;
         case RebalanceCardState.partiallyExecuted:
           // Web: "Retry Rebalance" in #DE8846
-          label = 'Partially Executed — Retry';
+          label = status.noOrdersWerePlaced
+              ? 'Orders Not Placed — Retry'
+              : 'Partially Executed — Retry';
           color = const Color(0xFFDE8846);
           icon = Icons.warning_rounded;
           break;
