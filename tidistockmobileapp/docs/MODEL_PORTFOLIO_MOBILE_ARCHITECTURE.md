@@ -21,10 +21,14 @@ approved BUY phase.
 
 After a portal broker rejects every SELL for missing authorization, the frozen
 Repair review retains both the exact failed SELL remainders and the BUY legs
-that were never submitted. Backend execution remains SELL-first and releases
-those BUYs only after every repaired SELL succeeds. This avoids the ICICI
-failure mode where a successful three-SELL repair ended without the three
-customer-approved BUYs.
+that were never submitted. Backend execution remains SELL-first. If no repaired
+SELL call succeeds, every BUY remains withheld. Once at least one repaired SELL
+call succeeds, the backend submits the frozen approved BUY phase and lets the
+broker's live funds/RMS decision decide each BUY; any failed SELL remainder is
+left for a later Repair. It does not wait for every repaired SELL to succeed,
+and it does not re-fit or re-price the accepted quantities. This avoids the
+ICICI failure mode where a partly successful SELL repair ended without the
+customer-approved BUY phase.
 
 Recovery navigation also carries earlier confirmed rows as display-only
 evidence. The final Trade Details screen merges those rows with the current
@@ -107,6 +111,7 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-10-01 | **Repair continuation wording corrected.** The frozen BUY phase is withheld only when zero repaired SELL calls succeed; at least one successful repaired SELL call permits the approved BUY phase to reach broker RMS, while failed SELL remainders stay Repairable. No client-side re-fit or replay was added. | Architecture contract only |
 | 2026-09-30 | **Dhan broker-confirmed retry (`3.0.39+142`).** Dhan `DH-906` is routed to sell authorization; the CDSL callback is followed by bounded, exact-quantity live verification before persistence or dispatch. Existing SELL-first and zero-success BUY withholding remain unchanged. | `DdpiAuthPage.dart`, `RebalanceReviewPage.dart`, `dhan_edis_authorization.dart`, focused tests, `pubspec.yaml`, ccxt rejection classifier |
 | 2026-09-30 | **Complete sell-authorization recovery (`3.0.38+141`).** Repair reviews retain guarded BUYs with failed SELL remainders; execution remains SELL-first; final Trade Details merges earlier confirmed legs with the current recovery batch. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml`, ccxt frozen Repair contract |
 | 2026-09-30 | **Explicit broker recovery and static-IP truth (`3.0.37+140`).** Manual Repair sends `refreshAccount: true`; Calculate recovery renders the backend's **Refresh order status** action; the execution CTA opens broker-verified Repair directly; sell-pending copy describes the safe retry path; Upstox `UDAPI1154` stays a static-IP error instead of becoming TPIN recovery. | `AqApiService.dart`, `repair_resume_plan.dart`, `ExecutionStatusPage.dart`, `RebalanceReviewPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml` |
