@@ -175,6 +175,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
 
   bool get _canRetryCalculation => _calculationFailed && !_contractBlocking;
 
+  bool get _canRefreshAccountRecovery =>
+      _contractBlocking && _contractActionCode == 'REFRESH_REPAIR';
+
   bool get _canReviewOtherPortfolio =>
       _contractBlocking && _contractActionCode == 'REVIEW_OTHER_PORTFOLIO';
 
@@ -200,12 +203,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       (_contractBlocking &&
           !_canModifyInvestmentForContract &&
           !_canReviewOtherPortfolio &&
+          !_canRefreshAccountRecovery &&
           !_fundingConsentRequired) ||
       (!_partiallyExecuted &&
           !_hasExecutableActions &&
           !_canRetryCalculation &&
           !_canModifyInvestmentForContract &&
-          !_canReviewOtherPortfolio);
+          !_canReviewOtherPortfolio &&
+          !_canRefreshAccountRecovery);
 
   @override
   void initState() {
@@ -485,6 +490,24 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       if (!mounted) return;
       final plan = resolution.plan;
       if (plan == null) {
+        if (resolution.recoveryReady) {
+          setState(() {
+            loading = true;
+            actions = [];
+            _alreadyExecuted = false;
+            _partiallyExecuted = false;
+            _hasConfirmedFills = null;
+            _calculationFailed = false;
+            _contractBlocking = false;
+            _contractActionCode = null;
+            _contractActionLabel = null;
+            _contractTitle = null;
+            _serverErrorMessage = null;
+            _repairStatusMessage = resolution.message;
+          });
+          await _initRebalance();
+          return;
+        }
         setState(() => _repairStatusMessage = resolution.message);
         return;
       }
@@ -1236,7 +1259,9 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       try {
         final refusal = jsonDecode(resp.body);
         if (refusal is Map) {
-          _applyRebalanceContract(Map<String, dynamic>.from(refusal));
+          final refusalMap = Map<String, dynamic>.from(refusal);
+          _applyRebalanceContract(refusalMap);
+          _applyAccountRecovery(refusalMap);
         }
       } catch (_) {
         // Keep the server sentence fallback for non-JSON/proxy refusals.
@@ -1429,6 +1454,20 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     } else {
       _serverErrorMessage = null;
     }
+  }
+
+  void _applyAccountRecovery(Map<String, dynamic> data) {
+    final recovery = data['accountRecovery'];
+    if (recovery is! Map || recovery['blocked'] != true) return;
+    final nextAction = recovery['nextAction'];
+    if (nextAction is! Map || nextAction['code'] != 'refresh') return;
+    _contractBlocking = true;
+    _contractActionCode = 'REFRESH_REPAIR';
+    _contractActionLabel =
+        nextAction['label']?.toString().trim().isNotEmpty == true
+        ? nextAction['label'].toString()
+        : 'Refresh order status';
+    _contractTitle = 'This rebalance needs attention.';
   }
 
   Future<void> _openContractInvestmentUpdate() async {
@@ -3716,6 +3755,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       child: ElevatedButton(
                         onPressed: _primaryActionDisabled
                             ? null
+                            : _canRefreshAccountRecovery
+                            ? _resumePartialExecution
                             : _partiallyExecuted
                             ? _resumePartialExecution
                             : _canRetryCalculation
@@ -3736,7 +3777,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: _primaryActionDisabled
                               ? Colors.grey.shade400
-                              : _canRetryCalculation
+                              : (_canRetryCalculation ||
+                                    _canRefreshAccountRecovery)
                               ? Colors.orange.shade700
                               : _canReviewOtherPortfolio
                               ? Colors.orange.shade700
@@ -3752,7 +3794,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                           elevation: 0,
                         ),
                         child: Text(
-                          _canRetryCalculation
+                          _canRefreshAccountRecovery
+                              ? (_checkingRepair
+                                    ? 'Checking Broker Orders...'
+                                    : (_contractActionLabel ??
+                                          'Refresh order status'))
+                              : _canRetryCalculation
                               ? 'Retry Calculation'
                               : _canReviewOtherPortfolio
                               ? (_contractActionLabel ??

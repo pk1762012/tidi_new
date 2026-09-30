@@ -26,8 +26,20 @@ class RepairResumePlan {
 class RepairResumeResolution {
   final RepairResumePlan? plan;
   final String message;
+  final bool recoveryReady;
 
-  const RepairResumeResolution({this.plan, required this.message});
+  const RepairResumeResolution({
+    this.plan,
+    required this.message,
+    this.recoveryReady = false,
+  });
+}
+
+bool _accountRecoveryReady(dynamic response) {
+  if (response is! Map) return false;
+  if (response['ready'] == true) return true;
+  final recovery = response['accountRecovery'];
+  return recovery is Map && recovery['blocked'] == false;
 }
 
 int _quantity(dynamic value) {
@@ -78,12 +90,20 @@ RepairResumeResolution resolveRepairResumePlan({
   required ModelPortfolio portfolio,
   required String broker,
 }) {
+  final accountReady = _accountRecoveryReady(response);
   if (statusCode != 200) {
     final message = response is Map ? response['message']?.toString() : null;
     return RepairResumeResolution(
       message: message?.isNotEmpty == true
           ? message!
           : 'Broker verification is unavailable. Please check again; no order was opened.',
+      // A no-repair 404 is returned only after the shared account barrier is
+      // clear. A fresh Calculate is then safe; the server still authorizes any
+      // replacement plan before an order can be placed.
+      recoveryReady:
+          accountReady ||
+          (statusCode == 404 &&
+              message?.toLowerCase().contains('no matching documents') == true),
     );
   }
   final rows = response is List
@@ -107,9 +127,10 @@ RepairResumeResolution resolveRepairResumePlan({
     }
   }
   if (model == null) {
-    return const RepairResumeResolution(
+    return RepairResumeResolution(
       message:
           'No broker-verified repair plan is available yet. Refresh and check again.',
+      recoveryReady: accountReady,
     );
   }
   final resolvedBroker = model['userBroker']?.toString().trim();
@@ -126,7 +147,7 @@ RepairResumeResolution resolveRepairResumePlan({
       model['planStatus'] == 'attempt_in_flight') {
     return const RepairResumeResolution(
       message:
-          'Broker orders are still being reconciled. Do not place the basket again; check shortly.',
+          'Broker orders are still being checked. Check again shortly; only broker-verified remaining orders will be offered.',
     );
   }
   if (model['verificationStatus'] == 'unknown') {
@@ -141,6 +162,7 @@ RepairResumeResolution resolveRepairResumePlan({
       message: model['message']?.toString().isNotEmpty == true
           ? model['message'].toString()
           : 'No remaining broker-verified order is available for repair.',
+      recoveryReady: accountReady,
     );
   }
   final trades = <Map<String, dynamic>>[];
@@ -208,6 +230,7 @@ Future<RepairResumeResolution> fetchRepairResumePlan({
     modelNames: [portfolio.modelName],
     advisor: portfolio.advisor,
     userBroker: broker,
+    refreshAccount: true,
     timeout: manualRepairLookupTimeout,
   );
   return resolveRepairResumePlan(

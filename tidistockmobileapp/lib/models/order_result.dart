@@ -345,8 +345,26 @@ bool shouldRecoverPortalSellAuthorization({
     (row) =>
         row.isFailed &&
         row.effectiveFilledQuantity == 0 &&
-        allowed.contains(row.classification),
+        allowed.contains(row.classification) &&
+        !_isStaticIpRejection(row),
   );
+}
+
+/// A portal broker may return a generic failed row even when the actionable
+/// cause is its developer-app IP allowlist. That can never be repaired by
+/// EDIS/TPIN, so do not let the legacy all-zero-fill fallback relabel it as
+/// sell authorization.
+bool _isStaticIpRejection(OrderResult row) {
+  final text =
+      '${row.classification ?? ''} ${row.message ?? ''} '
+              '${row.brokerStatus ?? ''}'
+          .toLowerCase();
+  return text.contains('udapi1154') ||
+      text.contains('static ip') ||
+      text.contains('ip restriction') ||
+      text.contains('ip whitelist') ||
+      text.contains('whitelisted ip') ||
+      text.contains('request origin ip');
 }
 
 /// Merge a quantity-safe retry into the original visible row. The retry is

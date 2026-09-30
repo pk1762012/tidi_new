@@ -24,6 +24,9 @@ void main() {
       expect(source, contains("result.orderType ?? 'MARKET'"));
       expect(source, contains("result.exchange ?? 'NSE'"));
       expect(source, contains(r"₹${result.price!.toStringAsFixed(2)}"));
+      expect(source, contains('_openBrokerVerifiedRepair'));
+      expect(source, contains("'Check & Retry Orders'"));
+      expect(source, isNot(contains("'View Portfolio / Repair'")));
     },
   );
 }

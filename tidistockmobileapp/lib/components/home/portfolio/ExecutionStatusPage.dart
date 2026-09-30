@@ -24,6 +24,7 @@ import 'PendingOrdersPage.dart';
 import 'order_status_payload.dart';
 import 'PortfolioHoldingsPage.dart';
 import 'RebalanceReviewPage.dart';
+import 'repair_resume_plan.dart';
 
 class ExecutionStatusPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -103,6 +104,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   bool _sdkStatusPollInFlight = false;
   bool _appResumed = true;
   bool _sellAuthRecoveryShown = false;
+  bool _checkingRepair = false;
+  String? _repairStatusMessage;
   static const _sdkStatusPollInterval = Duration(seconds: 15);
 
   // ── Order book polling fallback (matching prod UpdateRebalanceModal.js) ──
@@ -192,7 +195,12 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     completedCount = results.length;
     final recovery = sdkResult['recovery'];
     if (recovery is Map) {
-      errorMessage = recovery['message']?.toString();
+      final reason = recovery['reason']?.toString();
+      errorMessage = reason == 'sell_pending'
+          ? 'Zerodha has not confirmed the sell yet, so buys remain paused. '
+                'Use Check & Retry Orders below: we verify Kite first and, '
+                'if no sell exists, prepare a fresh Repair basket.'
+          : recovery['message']?.toString();
     }
     hasError =
         results.any((row) => row.isFailed) ||
@@ -2927,6 +2935,63 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   // Bottom actions
   // ---------------------------------------------------------------------------
 
+  Future<void> _openBrokerVerifiedRepair() async {
+    if (_checkingRepair) return;
+    setState(() {
+      _checkingRepair = true;
+      _repairStatusMessage = null;
+    });
+    try {
+      final resolution = await fetchRepairResumePlan(
+        portfolio: widget.portfolio,
+        email: widget.email,
+        broker: _effectiveBrokerName,
+      );
+      if (!mounted) return;
+      final plan = resolution.plan;
+      if (plan != null) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => RebalanceReviewPage(
+              portfolio: widget.portfolio,
+              email: widget.email,
+              repairMode: true,
+              repairTrades: plan.trades,
+              repairUniqueId: plan.uniqueId,
+              repairPlanId: plan.planId,
+              repairPlanVersion: plan.planVersion,
+            ),
+          ),
+        );
+        return;
+      }
+      if (resolution.recoveryReady) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => RebalanceReviewPage(
+              portfolio: widget.portfolio,
+              email: widget.email,
+            ),
+          ),
+        );
+        return;
+      }
+      setState(() => _repairStatusMessage = resolution.message);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _repairStatusMessage =
+              'Could not verify broker orders. Nothing was resubmitted; check again shortly.';
+        });
+      }
+      debugPrint('[ExecutionStatus] repair verification failed: $error');
+    } finally {
+      if (mounted) setState(() => _checkingRepair = false);
+    }
+  }
+
   /// Check if Indian market is currently open (9:15 AM – 3:30 PM IST, Mon–Fri).
   bool get _isMarketOpen {
     final now = DateTime.now().toUtc().add(
@@ -2958,11 +3023,11 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
         top: false,
         child: Column(
           children: [
-            if (errorMessage?.isNotEmpty == true)
+            if ((_repairStatusMessage ?? errorMessage)?.isNotEmpty == true)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(
-                  errorMessage!,
+                  (_repairStatusMessage ?? errorMessage)!,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.orange.shade900,
@@ -2977,21 +3042,25 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 minHeight: 50,
               ),
               child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PortfolioHoldingsPage(
-                        portfolio: widget.portfolio,
-                        email: widget.email,
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.visibility_rounded, size: 18),
-                label: const Text(
-                  'View Portfolio / Repair',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                onPressed: _checkingRepair ? null : _openBrokerVerifiedRepair,
+                icon: _checkingRepair
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  _checkingRepair
+                      ? 'Checking Broker Orders...'
+                      : 'Check & Retry Orders',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF2E7D32),

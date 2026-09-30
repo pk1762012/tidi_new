@@ -1,5 +1,24 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-09-30 — explicit broker recovery and truthful retry routing (`3.0.37+140`)
+
+Manual recovery is now an active verification action, not another passive
+status read. **Check & Retry Orders**, **Refresh order status**, and the
+post-Publisher status CTA call `POST /rebalance/get-repair` with
+`refreshAccount: true` and the 45-second manual budget. The backend verifies
+the broker before it returns either an immutable Repair plan or permission to
+request a fresh calculation. The app never replays the consumed basket.
+
+The Publisher result no longer says simply “do not place the basket again.” It
+explains that buys are paused and that **Check & Retry Orders** verifies Kite
+before preparing a fresh Repair basket when no sell exists. The old **View
+Portfolio / Repair** button, which only opened holdings, is removed.
+
+Portal-authorized brokers still submit SELLs first. The generic all-zero-fill
+fallback now excludes Upstox static-IP failures (`UDAPI1154` and equivalent
+allowlist wording), because TPIN cannot fix an egress mismatch. Those failures
+remain broker errors and show the broker's static-IP explanation.
+
 ## 2026-09-29 — Repair funding and accepted-order truth (`3.0.36+139`)
 
 A `FUNDING_PENDING` leg records why an earlier plan omitted that quantity; it
@@ -47,7 +66,7 @@ transient, non-blocking failures. SDK hydration also recognizes broker fill
 synonyms, while `OrderResult` quantity evidence keeps ICICI zero-fill rows
 pending.
 
-> **Last updated**: 2026-09-29
+> **Last updated**: 2026-09-30
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), backend integration with `ccxt-india` and `aq_backend_github`
 > **Consistent with**: `prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md`
 
@@ -57,6 +76,7 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-30 | **Explicit broker recovery and static-IP truth (`3.0.37+140`).** Manual Repair sends `refreshAccount: true`; Calculate recovery renders the backend's **Refresh order status** action; the execution CTA opens broker-verified Repair directly; sell-pending copy describes the safe retry path; Upstox `UDAPI1154` stays a static-IP error instead of becoming TPIN recovery. | `AqApiService.dart`, `repair_resume_plan.dart`, `ExecutionStatusPage.dart`, `RebalanceReviewPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml` |
 | 2026-09-29 | **Repair funding and accepted-order truth (`3.0.36+139`).** Live broker cash can clear the historical funding warning before execution. SDK/Tidi preserve and render the broker order id, raw OPEN state, LIMIT/BSE conversion, price and exact 0-of-7 fill state rather than the requested MARKET/NSE defaults. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter client, focused tests, `pubspec.yaml` |
 | 2026-09-29 | **Manual Repair timeout aligned with the server (`3.0.35+138`).** Customer-triggered Check & Resume waits 45 seconds for the backend's bounded account + broker verification; background status polling stays at 10 seconds. This fixes ICICI returning `verified_live` shortly after the client had already shown “Could not verify”. | `AqApiService.dart`, `repair_resume_plan.dart`, `repair_resume_plan_test.dart`, `pubspec.yaml` |
 | 2026-09-29 | **Zero-fill Repair display truth (`3.0.34+137`).** Repair actionability no longer implies a broker fill. Explicit zero-fill legs render as **Orders Not Placed — Retry** and `not placed` throughout the active portfolio/review surfaces; positive/unknown fill evidence preserves the conservative partial state. | `RebalanceStatusService.dart`, `RebalanceReviewPage.dart`, portfolio card/list/detail surfaces, `rebalance_status_fill_truth_test.dart`, `pubspec.yaml` |

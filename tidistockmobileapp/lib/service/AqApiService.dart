@@ -2369,6 +2369,7 @@ class AqApiService {
     required List<String> modelNames,
     required String advisor,
     required String userBroker,
+    bool refreshAccount = false,
     Duration timeout = const Duration(seconds: 10),
   }) async {
     return http
@@ -2380,6 +2381,7 @@ class AqApiService {
             'modelName': modelNames,
             'advisor': advisor,
             'userBroker': userBroker,
+            if (refreshAccount) 'refreshAccount': true,
           }),
         )
         .timeout(timeout);

@@ -125,5 +125,34 @@ void main() {
     );
     expect(result.plan, isNull);
     expect(result.message, 'Broker book verification is pending.');
+    expect(result.recoveryReady, isFalse);
+  });
+
+  test('ready account with no repair plan can return to fresh calculation', () {
+    final result = resolveRepairResumePlan(
+      statusCode: 200,
+      response: {
+        'ready': true,
+        'accountRecovery': {'blocked': false},
+        'models': const [],
+      },
+      portfolio: portfolio,
+      broker: 'Zerodha',
+    );
+
+    expect(result.plan, isNull);
+    expect(result.recoveryReady, isTrue);
+  });
+
+  test('no matching repair after a clear barrier can recalculate', () {
+    final result = resolveRepairResumePlan(
+      statusCode: 404,
+      response: {'message': 'No matching documents found'},
+      portfolio: portfolio,
+      broker: 'Zerodha',
+    );
+
+    expect(result.plan, isNull);
+    expect(result.recoveryReady, isTrue);
   });
 }

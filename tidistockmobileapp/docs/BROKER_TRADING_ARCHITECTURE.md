@@ -1,5 +1,19 @@
 # Broker Setup & Trading Architecture
 
+## 2026-09-30 — manual reconciliation and Upstox error routing
+
+Customer-triggered model-portfolio recovery sends `refreshAccount: true` to
+the shared Repair endpoint. That is the same explicit account reconciliation
+used by AlphaB2B: broker evidence must first prove the old attempt terminal;
+only then may Tidi open the exact residual Repair plan or return to a fresh
+calculation. Passive card polling omits the flag and remains read-only.
+
+Portal brokers continue to submit SELLs before asking for TPIN. The legacy
+all-zero-fill compatibility fallback now refuses Upstox `UDAPI1154` and other
+unambiguous static-IP/allowlist messages. An egress mismatch is shown as the
+broker error it is; the manual EDIS screen is reserved for actual or otherwise
+generic sell-authorization failures.
+
 ## 2026-09-29 — accepted Upstox orders retain broker truth
 
 Flutter SDK execution rows preserve the broker order id and raw response fields
@@ -28,7 +42,7 @@ polling uses the shared evidence-aware status classifier and sends each leg's
 exchange; COMPLETE/EXECUTED/TRADED fills settle, while a zero-filled/all-
 pending ICICI row remains live.
 
-> **Last updated**: 2026-09-29
+> **Last updated**: 2026-09-30
 > **Covers**: Broker authentication, connection, trading execution across mobile (Flutter), web (React), and backends (aq_backend_github, ccxt-india)
 > **Related**: `docs/ARCHITECTURE.md`, `docs/MODEL_PORTFOLIO_MOBILE_ARCHITECTURE.md`
 
@@ -38,6 +52,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-30 | **Explicit Repair + Upstox classification (`3.0.37+140`).** Manual recovery invokes account reconciliation, direct status CTAs open verified Repair, and static-IP mismatch responses cannot be relabelled as TPIN failures. | §11, §16, §19, §20 |
 | 2026-09-29 | **Broker-confirmed execution and funding presentation (`3.0.36+139`).** Preserve OPEN/order-id/LIMIT/BSE/price response fields and replace stale Repair funding guidance after a successful live cash check. | §11, §19, §20 |
 | 2026-09-29 | **Repair timeout parity (`3.0.35+138`).** Explicit Check & Resume waits through the server's live broker verification budget; background polling remains bounded at 10 seconds. | §11, §19, §20 |
 | 2026-09-28 | **Investment-preserving funding continuation (`3.0.32+135`).** Tidi removed the client-side reduce-to-funded action. Positive cash requests an affordable fresh calculation; zero cash requests a target-basket attempt. The saved target is unchanged and placement still waits for a separate Accept. | §11, §19, §20 |
@@ -612,7 +627,10 @@ brokers also use the narrow all-SELL-zero-fill fallback described in §16 becaus
 their APIs may return only a generic failure enum. A successful recovery opens
 a fresh protected review, whose server calculation accounts for current
 holdings and prior fills. Network failures and unrelated broker rejections do
-not trigger authorization UI or duplicate an already filled quantity.
+not trigger authorization UI or duplicate an already filled quantity. In
+particular, Upstox `UDAPI1154`, “static IP restriction,” whitelist and request-
+origin-IP mismatch messages remain egress configuration errors and never open
+the TPIN screen.
 
 ---
 
@@ -871,6 +889,9 @@ Securities, Motilal Oswal, Groww, Axis Securities and AliceBlue. ccxt stamps
 generic all-SELL failures as `SELL_AUTH_REQUIRED` only when all expected SELLs
 are present, every one has zero fill, and no row is already classified as token
 expiry, low funds, rate limit, restricted scrip or ambiguous broker outcome.
+Tidi additionally excludes explicit static-IP/whitelist wording from its
+compatibility fallback so an older backend response cannot misroute Upstox
+`UDAPI1154` to EDIS.
 Dependent BUYs are returned as terminal `NOT_ATTEMPTED` rows with
 `DEPENDENT_LEG_NOT_ATTEMPTED`; the execution screen shows them in grey and does
 not imply the broker rejected them.

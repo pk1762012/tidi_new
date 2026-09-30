@@ -276,6 +276,28 @@ void main() {
     );
   });
 
+  test('Upstox static IP mismatch never opens TPIN recovery', () {
+    final rows = [
+      OrderResult.fromJson({
+        'symbol': 'PCJEWELLER-EQ',
+        'transactionType': 'SELL',
+        'quantity': 2,
+        'orderStatus': 'FAILURE',
+        'orderStatusMessage':
+            'UDAPI1154: Access blocked due to static IP restrictions; configured static IP does not match the request origin IP.',
+      }),
+    ];
+
+    expect(
+      shouldRecoverPortalSellAuthorization(
+        brokerName: 'Upstox',
+        expectedSellCount: 1,
+        results: rows,
+      ),
+      isFalse,
+    );
+  });
+
   test('partial authorization rejection exposes only unfilled quantity', () {
     final row = OrderResult.fromJson({
       'symbol': 'IDEA',
