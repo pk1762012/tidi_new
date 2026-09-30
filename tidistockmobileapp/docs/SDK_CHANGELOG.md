@@ -1,5 +1,19 @@
 # Mobile SDK Consumer Changelog
 
+## 2026-10-01 — SDK 7dc0fda: recommendations client, live component slots (`3.0.40+143`)
+
+- Flutter SDK adds `AqSdkClient.getRecommendations()` (stable v1
+  recommendation shape, `SdkRecommendation`) and the opt-in scopes
+  `SdkScope.recommendationsRead` / `SdkScope.userWrite`. Tidi does not call
+  them yet.
+- `AqSdkComponentOverrides.brokerCredentialForm`, `brokerWebViewHeader` and
+  `kitePublisherHeader` are now consumed as presentation-only overrides
+  (`sellAuthGate` already was). Tidi registers no overrides, so broker
+  connect, sell authorization and Kite Publisher render exactly as before.
+- Known SDK gap: `SdkScope.portfoliosRead` serialises `portfolios:read`;
+  the backend scope is `portfolio:read`.
+- Built into APK `3.0.40+143` for device QA; no app code changed.
+
 ## 2026-09-28 — deferred BUY status and portal sell-auth recovery
 
 - Flutter SDK recognizes `NOT_ATTEMPTED` / `NOT_SUBMITTED` as terminal rows,
