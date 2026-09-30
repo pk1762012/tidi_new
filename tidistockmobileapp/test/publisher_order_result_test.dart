@@ -401,4 +401,68 @@ void main() {
     expect(merged.single.remainingQuantity, 1);
     expect(merged.single.isPartial, isTrue);
   });
+
+  test(
+    'recovery result retains earlier completed buys beside repaired sells',
+    () {
+      final earlier = [
+        OrderResult.fromJson({
+          'symbol': 'IDEA-EQ',
+          'transactionType': 'BUY',
+          'quantity': 11,
+          'orderStatus': 'COMPLETE',
+          'filledShares': 11,
+        }),
+        OrderResult.fromJson({
+          'symbol': 'BRIDGESE',
+          'transactionType': 'SELL',
+          'quantity': 9,
+          'orderStatus': 'FAILURE',
+        }),
+      ];
+      final repaired = [
+        OrderResult.fromJson({
+          'symbol': 'BRIDGESE',
+          'transactionType': 'SELL',
+          'quantity': 9,
+          'orderStatus': 'COMPLETE',
+          'filledShares': 9,
+        }),
+      ];
+
+      final merged = mergeRecoveryDisplayResults(earlier, repaired);
+
+      expect(merged, hasLength(2));
+      expect(
+        merged.map((row) => row.symbol),
+        containsAll(['IDEA-EQ', 'BRIDGESE']),
+      );
+      expect(merged.every((row) => row.isSuccess), isTrue);
+    },
+  );
+
+  test('current recovery row replaces the earlier state for the same leg', () {
+    final earlier = [
+      OrderResult.fromJson({
+        'symbol': 'ESSARSHPNG-EQ',
+        'transactionType': 'SELL',
+        'quantity': 2,
+        'orderStatus': 'FAILURE',
+      }),
+    ];
+    final repaired = [
+      OrderResult.fromJson({
+        'symbol': 'ESSARSHPNG',
+        'transactionType': 'SELL',
+        'quantity': 2,
+        'orderStatus': 'COMPLETE',
+        'filledShares': 2,
+      }),
+    ];
+
+    final merged = mergeRecoveryDisplayResults(earlier, repaired);
+
+    expect(merged, hasLength(1));
+    expect(merged.single.isSuccess, isTrue);
+  });
 }

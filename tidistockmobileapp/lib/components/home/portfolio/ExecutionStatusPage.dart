@@ -48,6 +48,10 @@ class ExecutionStatusPage extends StatefulWidget {
   /// When supplied, no order is placed from this screen.
   final Map<String, dynamic>? sdkResult;
 
+  /// Confirmed rows from an earlier protected phase. They are merged for
+  /// presentation only and are never resubmitted.
+  final List<Map<String, dynamic>> priorOrderResults;
+
   const ExecutionStatusPage({
     super.key,
     required this.portfolio,
@@ -62,6 +66,7 @@ class ExecutionStatusPage extends StatefulWidget {
     this.frozenPlanVersion,
     this.brokerName,
     this.sdkResult,
+    this.priorOrderResults = const [],
   });
 
   @override
@@ -165,7 +170,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
 
   void _hydrateSdkResult(Map<String, dynamic> sdkResult) {
     final rows = (sdkResult['rows'] as List?) ?? const [];
-    results = rows.whereType<Map>().map((rawRow) {
+    final currentResults = rows.whereType<Map>().map((rawRow) {
       final row = Map<String, dynamic>.from(rawRow);
       final sdkStatus = (row['status'] ?? row['orderStatus'] ?? '')
           .toString()
@@ -192,6 +197,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
       };
       return OrderResult.fromJson(row);
     }).toList();
+    final priorResults = widget.priorOrderResults
+        .map(OrderResult.fromJson)
+        .toList();
+    results = mergeRecoveryDisplayResults(priorResults, currentResults);
     completedCount = results.length;
     final recovery = sdkResult['recovery'];
     if (recovery is Map) {
@@ -663,6 +672,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               portfolio: widget.portfolio,
               email: widget.email,
               brokerConnection: broker,
+              priorOrderResults: [for (final row in results) row.toApiJson()],
             ),
           ),
         );
@@ -2961,6 +2971,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               repairUniqueId: plan.uniqueId,
               repairPlanId: plan.planId,
               repairPlanVersion: plan.planVersion,
+              priorOrderResults: [for (final row in results) row.toApiJson()],
             ),
           ),
         );
@@ -2973,6 +2984,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             builder: (_) => RebalanceReviewPage(
               portfolio: widget.portfolio,
               email: widget.email,
+              priorOrderResults: [for (final row in results) row.toApiJson()],
             ),
           ),
         );

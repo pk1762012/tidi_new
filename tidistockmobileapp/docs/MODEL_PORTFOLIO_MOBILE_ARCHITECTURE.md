@@ -1,5 +1,19 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-09-30 — complete sell-authorization recovery (`3.0.38+141`)
+
+After a portal broker rejects every SELL for missing authorization, the frozen
+Repair review retains both the exact failed SELL remainders and the BUY legs
+that were never submitted. Backend execution remains SELL-first and releases
+those BUYs only after every repaired SELL succeeds. This avoids the ICICI
+failure mode where a successful three-SELL repair ended without the three
+customer-approved BUYs.
+
+Recovery navigation also carries earlier confirmed rows as display-only
+evidence. The final Trade Details screen merges those rows with the current
+Repair result by symbol and side, so an earlier completed BUY remains visible
+beside later repaired SELLs without ever being resubmitted.
+
 ## 2026-09-30 — explicit broker recovery and truthful retry routing (`3.0.37+140`)
 
 Manual recovery is now an active verification action, not another passive
@@ -76,6 +90,7 @@ pending.
 
 | Date | Change | Files |
 |------|--------|-------|
+| 2026-09-30 | **Complete sell-authorization recovery (`3.0.38+141`).** Repair reviews retain guarded BUYs with failed SELL remainders; execution remains SELL-first; final Trade Details merges earlier confirmed legs with the current recovery batch. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml`, ccxt frozen Repair contract |
 | 2026-09-30 | **Explicit broker recovery and static-IP truth (`3.0.37+140`).** Manual Repair sends `refreshAccount: true`; Calculate recovery renders the backend's **Refresh order status** action; the execution CTA opens broker-verified Repair directly; sell-pending copy describes the safe retry path; Upstox `UDAPI1154` stays a static-IP error instead of becoming TPIN recovery. | `AqApiService.dart`, `repair_resume_plan.dart`, `ExecutionStatusPage.dart`, `RebalanceReviewPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml` |
 | 2026-09-29 | **Repair funding and accepted-order truth (`3.0.36+139`).** Live broker cash can clear the historical funding warning before execution. SDK/Tidi preserve and render the broker order id, raw OPEN state, LIMIT/BSE conversion, price and exact 0-of-7 fill state rather than the requested MARKET/NSE defaults. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter client, focused tests, `pubspec.yaml` |
 | 2026-09-29 | **Manual Repair timeout aligned with the server (`3.0.35+138`).** Customer-triggered Check & Resume waits 45 seconds for the backend's bounded account + broker verification; background status polling stays at 10 seconds. This fixes ICICI returning `verified_live` shortly after the client had already shown “Could not verify”. | `AqApiService.dart`, `repair_resume_plan.dart`, `repair_resume_plan_test.dart`, `pubspec.yaml` |

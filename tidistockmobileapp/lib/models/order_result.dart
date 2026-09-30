@@ -415,6 +415,32 @@ OrderResult mergeRetryOrderResult(OrderResult previous, OrderResult retry) {
   );
 }
 
+/// Build one cumulative customer-facing result across protected recovery
+/// batches. A broker-verified Repair contains only legs that still need work,
+/// so already completed legs from the earlier batch would otherwise disappear
+/// from the final screen. Current-batch rows always win for the same symbol and
+/// side; only previously successful, non-retried rows are carried forward.
+List<OrderResult> mergeRecoveryDisplayResults(
+  List<OrderResult> previous,
+  List<OrderResult> current,
+) {
+  String key(OrderResult row) {
+    final symbol = row.symbol
+        .trim()
+        .toUpperCase()
+        .replaceAll(RegExp(r'[-.]EQ$'), '')
+        .replaceAll(RegExp(r'\.(NS|BSE)$'), '');
+    return '$symbol:${row.transactionType.trim().toUpperCase()}';
+  }
+
+  final currentKeys = current.map(key).toSet();
+  return [
+    for (final row in previous)
+      if (row.isSuccess && !currentKeys.contains(key(row))) row,
+    ...current,
+  ];
+}
+
 /// A portfolio snapshot can omit an unobserved Publisher leg. Preserve every
 /// original leg and update only exact tagged matches from the broker-backed
 /// snapshot; never infer identity from symbol or shrink the protected basket.

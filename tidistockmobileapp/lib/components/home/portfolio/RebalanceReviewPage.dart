@@ -54,6 +54,10 @@ class RebalanceReviewPage extends StatefulWidget {
   final String? repairPlanId;
   final Object? repairPlanVersion;
 
+  /// Confirmed rows from an earlier phase of the same recovery. These are
+  /// display evidence only; they never enter the new execution request.
+  final List<Map<String, dynamic>> priorOrderResults;
+
   const RebalanceReviewPage({
     super.key,
     required this.portfolio,
@@ -66,6 +70,7 @@ class RebalanceReviewPage extends StatefulWidget {
     this.repairUniqueId,
     this.repairPlanId,
     this.repairPlanVersion,
+    this.priorOrderResults = const [],
   });
 
   @override
@@ -523,6 +528,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             repairUniqueId: plan.uniqueId,
             repairPlanId: plan.planId,
             repairPlanVersion: plan.planVersion,
+            priorOrderResults: widget.priorOrderResults,
           ),
         ),
       );
@@ -2349,6 +2355,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             frozenPlanVersion: _calculatedPlanVersion,
             brokerName: connectedBroker.broker,
             sdkResult: result,
+            priorOrderResults: widget.priorOrderResults,
           ),
         ),
       );

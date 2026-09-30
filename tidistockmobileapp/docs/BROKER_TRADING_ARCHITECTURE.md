@@ -1,5 +1,14 @@
 # Broker Setup & Trading Architecture
 
+## 2026-09-30 — complete portal-authorization Repair
+
+The immutable Repair plan now includes every still-unfilled leg from the
+customer's frozen approval: failed SELL remainders and BUYs previously marked
+`DEPENDENT_LEG_NOT_ATTEMPTED`. The shared broker orchestrator still dispatches
+SELLs first and submits BUYs only after all repaired SELLs succeed. Tidi carries
+earlier completed rows as display-only context and merges them into the final
+Trade Details screen; no completed row is sent again.
+
 ## 2026-09-30 — manual reconciliation and Upstox error routing
 
 Customer-triggered model-portfolio recovery sends `refreshAccount: true` to
@@ -52,6 +61,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-30 | **Complete portal-authorization Repair (`3.0.38+141`).** Frozen Repair retains guarded BUYs with the failed SELL remainder, executes SELL-first, and final status merges prior confirmed legs without resubmission. | §11, §16, §19, §20 |
 | 2026-09-30 | **Explicit Repair + Upstox classification (`3.0.37+140`).** Manual recovery invokes account reconciliation, direct status CTAs open verified Repair, and static-IP mismatch responses cannot be relabelled as TPIN failures. | §11, §16, §19, §20 |
 | 2026-09-29 | **Broker-confirmed execution and funding presentation (`3.0.36+139`).** Preserve OPEN/order-id/LIMIT/BSE/price response fields and replace stale Repair funding guidance after a successful live cash check. | §11, §19, §20 |
 | 2026-09-29 | **Repair timeout parity (`3.0.35+138`).** Explicit Check & Resume waits through the server's live broker verification budget; background polling remains bounded at 10 seconds. | §11, §19, §20 |
@@ -894,12 +904,17 @@ compatibility fallback so an older backend response cannot misroute Upstox
 `UDAPI1154` to EDIS.
 Dependent BUYs are returned as terminal `NOT_ATTEMPTED` rows with
 `DEPENDENT_LEG_NOT_ATTEMPTED`; the execution screen shows them in grey and does
-not imply the broker rejected them.
+not imply the broker rejected them. After authorization, broker verification
+builds one immutable remaining Repair basket containing those guarded BUYs and
+the exact failed SELL remainders. Execution sorts SELLs first; another SELL
+failure withholds every BUY again.
 
 EDIS status is persisted via `PUT /api/update-edis-status` only after the user
 ticks the confirmation. The app then opens a fresh protected rebalance review,
 matching AlphaB2B. The prior plan is consumed even when all sells were rejected,
 so directly resubmitting it would correctly fail with `PLAN_ALREADY_CONSUMED`.
+If an earlier phase already completed a leg, Tidi carries that row only for the
+final cumulative display and never adds it to the new execution request.
 
 ---
 
