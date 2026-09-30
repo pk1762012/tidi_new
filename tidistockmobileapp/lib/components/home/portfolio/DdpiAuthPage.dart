@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
+import 'package:tidistockmobileapp/models/dhan_edis_authorization.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/BrokerCryptoService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
@@ -541,19 +542,76 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     return false;
   }
 
-  void _handleAuthComplete() {
+  Future<void> _handleAuthComplete() async {
     if (_callbackHandled) return;
     _callbackHandled = true;
+
+    if (_isDhan) {
+      setState(() {
+        _state = 'loading';
+        _errorMessage = null;
+      });
+      final confirmed = await _waitForDhanAuthorization();
+      if (!mounted) return;
+      if (!confirmed) {
+        _callbackHandled = false;
+        setState(() {
+          _state = 'error';
+          _errorMessage =
+              'Dhan has not confirmed every required sell quantity yet. '
+              'Complete TPIN/eDIS for all listed sells, then retry. No order was sent.';
+        });
+        return;
+      }
+    }
 
     debugPrint('[EdisAuth:$_brokerName] Authorization complete');
     setState(() => _state = 'success');
 
-    // Persist is_authorized_for_sell in DB (matching prod DdpiModal.js handleProceed)
-    _persistEdisStatus();
+    // Persist only after Dhan broker truth confirms the exact quantities.
+    // Other supported in-app brokers retain their existing callback contract.
+    await _persistEdisStatus();
 
     Future.delayed(const Duration(milliseconds: 500), () {
       if (mounted) Navigator.pop(context, true);
     });
+  }
+
+  List<Map<String, dynamic>> get _dhanRequiredSellOrders {
+    final source = widget.postFailure && widget.failedSellOrders.isNotEmpty
+        ? widget.failedSellOrders
+        : widget.sellOrders;
+    return [
+      for (final order in source) {...order, 'transactionType': 'SELL'},
+    ];
+  }
+
+  Future<bool> _waitForDhanAuthorization() async {
+    final clientId = widget.broker.clientCode ?? '';
+    final accessToken = widget.broker.jwtToken ?? '';
+    final required = _dhanRequiredSellOrders;
+    if (clientId.isEmpty || accessToken.isEmpty || required.isEmpty) {
+      return false;
+    }
+
+    for (var attempt = 0; attempt < 4; attempt++) {
+      try {
+        final response = await AqApiService.instance.getDhanEdisStatus(
+          clientId: clientId,
+          accessToken: accessToken,
+        );
+        if (response.statusCode == 200 &&
+            dhanEdisCoversSellOrders(jsonDecode(response.body), required)) {
+          return true;
+        }
+      } catch (error) {
+        debugPrint('[EdisAuth:Dhan] verification attempt failed: $error');
+      }
+      if (attempt < 3) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+    return false;
   }
 
   /// Persist EDIS authorization status to DB matching prod DdpiModal.js:

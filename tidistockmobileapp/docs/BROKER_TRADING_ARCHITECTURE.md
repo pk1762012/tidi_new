@@ -1,11 +1,25 @@
 # Broker Setup & Trading Architecture
 
+## 2026-09-30 — Dhan DH-906 recovery and broker-confirmed retry
+
+Dhan's `DH-906 Validate Qty from CDSL` is an explicit sell-authorization
+rejection, not a terminal generic failure. ccxt now returns
+`SELL_AUTH_REVOKED`, so Tidi opens its in-app Dhan TPIN/eDIS flow with the
+failed quantities. A CDSL return URL or user tap is not enough: Tidi polls
+`/dhan/edis-status` and requires `edis=true` plus sufficient `aprvdQty` for
+every requested SELL before persisting authorization or dispatching again.
+
+The shared order rule is unchanged: all SELL legs are submitted before any
+BUY. Zero successful SELLs withhold every BUY as
+`DEPENDENT_LEG_NOT_ATTEMPTED`; at least one successful SELL permits the frozen
+BUY phase to proceed.
+
 ## 2026-09-30 — complete portal-authorization Repair
 
 The immutable Repair plan now includes every still-unfilled leg from the
 customer's frozen approval: failed SELL remainders and BUYs previously marked
 `DEPENDENT_LEG_NOT_ATTEMPTED`. The shared broker orchestrator still dispatches
-SELLs first and submits BUYs only after all repaired SELLs succeed. Tidi carries
+SELLs first; zero successful SELLs withhold the BUY phase. Tidi carries
 earlier completed rows as display-only context and merges them into the final
 Trade Details screen; no completed row is sent again.
 
@@ -61,6 +75,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-09-30 | **Dhan broker-confirmed authorization (`3.0.39+142`).** `DH-906 Validate Qty from CDSL` reopens Dhan TPIN/eDIS recovery; callback completion is verified against every SELL's broker-approved quantity before a new dispatch. SELL-first/zero-success BUY withholding is unchanged. | §11, §16, §19, §20 |
 | 2026-09-30 | **Complete portal-authorization Repair (`3.0.38+141`).** Frozen Repair retains guarded BUYs with the failed SELL remainder, executes SELL-first, and final status merges prior confirmed legs without resubmission. | §11, §16, §19, §20 |
 | 2026-09-30 | **Explicit Repair + Upstox classification (`3.0.37+140`).** Manual recovery invokes account reconciliation, direct status CTAs open verified Repair, and static-IP mismatch responses cannot be relabelled as TPIN failures. | §11, §16, §19, §20 |
 | 2026-09-29 | **Broker-confirmed execution and funding presentation (`3.0.36+139`).** Preserve OPEN/order-id/LIMIT/BSE/price response fields and replace stale Repair funding guidance after a successful live cash check. | §11, §19, §20 |

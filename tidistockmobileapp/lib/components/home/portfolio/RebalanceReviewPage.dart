@@ -6,6 +6,7 @@ import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
+import 'package:tidistockmobileapp/models/dhan_edis_authorization.dart';
 import 'package:tidistockmobileapp/utils/market_hours.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/portfolio_stock.dart';
@@ -2211,6 +2212,30 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           return;
         }
         if (!mounted) return;
+
+        // Dhan's CDSL callback only proves that its form closed. Broker-side
+        // approval can propagate a few seconds later and is quantity-specific.
+        // Never submit the basket from a checkbox/callback alone: wait for
+        // Dhan to confirm every requested SELL quantity first.
+        if (brokerLower == 'dhan') {
+          final confirmed = await _waitForDhanEdisAuthorization(
+            effectiveBroker,
+            orders,
+          );
+          if (!confirmed) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Dhan has not confirmed all sell quantities yet. '
+                  'Complete TPIN/eDIS for every sell and try again; no order was sent.',
+                ),
+                duration: Duration(seconds: 7),
+              ),
+            );
+            return;
+          }
+        }
       }
     }
 
@@ -2676,43 +2701,23 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       );
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
-        final holdings = data['data'];
-        if (holdings == null || holdings is! List || holdings.isEmpty) {
-          return false;
-        }
-        final sellOrders = orders.where(
-          (order) =>
-              (order['transactionType'] ?? '').toString().toUpperCase() ==
-              'SELL',
-        );
-        for (final order in sellOrders) {
-          final symbol = _normalizeSymbol(
-            (order['symbol'] ?? order['tradingSymbol'] ?? '').toString(),
-          ).toUpperCase();
-          final required = _asInt(order['quantity'] ?? order['qty']);
-          final holding = holdings.whereType<Map>().cast<Map>().firstWhere((
-            row,
-          ) {
-            final rowSymbol = _normalizeSymbol(
-              (row['symbol'] ?? row['tradingSymbol'] ?? '').toString(),
-            ).toUpperCase();
-            return rowSymbol == symbol;
-          }, orElse: () => <String, dynamic>{});
-          final edis =
-              holding['edis'] == true ||
-              holding['edis']?.toString().toUpperCase() == 'TRUE';
-          final approved = _asInt(
-            holding['aprvdQty'] ??
-                holding['approvedQty'] ??
-                holding['authorizedQuantity'] ??
-                holding['authQty'],
-          );
-          if (holding.isEmpty || !edis || approved < required) return false;
-        }
-        return true;
+        return dhanEdisCoversSellOrders(data, orders);
       }
     } catch (e) {
       debugPrint('[RebalanceReview] Dhan EDIS status check error: $e');
+    }
+    return false;
+  }
+
+  Future<bool> _waitForDhanEdisAuthorization(
+    BrokerConnection broker,
+    List<Map<String, dynamic>> orders,
+  ) async {
+    for (var attempt = 0; attempt < 4; attempt++) {
+      if (await _checkDhanEdisStatus(broker, orders)) return true;
+      if (attempt < 3) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
     }
     return false;
   }
@@ -2733,11 +2738,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       debugPrint('[RebalanceReview] Angel One EDIS check unavailable: $error');
       return null;
     }
-  }
-
-  int _asInt(dynamic value) {
-    if (value is num) return value.toInt();
-    return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
   /// Parse broker holdings response into a symbol → quantity map.

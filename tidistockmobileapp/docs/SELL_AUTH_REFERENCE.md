@@ -12,6 +12,21 @@ ownership and must be updated with it.
 | In-app authorization, no reliable live check | Fyers | Trust today's valid authorization flag; otherwise open the Fyers TPIN/holdings WebView before dispatch. |
 | External portal authorization | Upstox, ICICI Direct, Kotak, HDFC Securities, IIFL Securities, Motilal Oswal, Groww, Axis Securities, AliceBlue | Do not pre-block from a stale/false local flag. Dispatch SELLs first. An explicit sell-auth classification or guarded all-SELL-zero-fill generic failure opens manual recovery immediately. |
 
+### Dhan quantity confirmation
+
+Dhan's CDSL form callback is not authorization evidence by itself. After the
+form returns, Tidi polls `/dhan/edis-status` across the short propagation
+window and requires every requested SELL symbol to have `edis=true` and
+`aprvdQty >= requested quantity`. Only then does it persist today's
+`is_authorized_for_sell` flag and allow dispatch. A missing, false, short or
+unreadable row leaves the flow blocked and confirms that no order was sent.
+
+If Dhan nevertheless rejects placement with `DH-906 Validate Qty from CDSL`,
+ccxt classifies the SELL as `SELL_AUTH_REVOKED`. Tidi immediately reopens the
+same in-app Dhan TPIN/eDIS flow with the exact unfilled quantities. The frozen
+plan is consumed; completion returns through a fresh protected review rather
+than replaying it.
+
 ## Portal recovery contract
 
 1. ccxt dispatches every SELL before any dependent BUY.
@@ -29,6 +44,11 @@ ownership and must be updated with it.
 6. Confirmation persists today's flag through `PUT /api/update-edis-status`
    and opens a fresh protected rebalance review. It never directly retries the
    consumed frozen plan.
+
+Across every broker, ccxt submits the complete SELL phase before the BUY phase.
+If zero SELLs succeed, every BUY is withheld as
+`DEPENDENT_LEG_NOT_ATTEMPTED`; if at least one SELL succeeds, the approved BUY
+phase may proceed. The Dhan recovery change does not alter that orchestration.
 
 ## Code ownership
 
