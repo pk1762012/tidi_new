@@ -1,5 +1,15 @@
 # Mobile SDK Consumer Changelog
 
+## 2026-10-01 — SDK 94a3895: Flutter ModifyInvestmentSheet, recommendation statuses, scope fix (`3.0.41+144`)
+
+- Flutter SDK adds a `ModifyInvestmentSheet` widget (with the
+  `modifyInvestmentSheet` / `rebalancePnlChoice` overrides). Tidi does not
+  mount it; its own investment flow is unchanged.
+- `SdkRecommendation.statusRaw` reads the backend `status_raw`; `unknown`
+  means an unrecognised source status (never a working order).
+- Includes SDK `d05d541` (`portfolio:read` wire value) and the mint-scope
+  cleanup `f02b0ec`. No user-visible change expected; QA APK `3.0.41+144`.
+
 ## 2026-10-01 — SDK 7dc0fda: recommendations client, live component slots (`3.0.40+143`)
 
 - Flutter SDK adds `AqSdkClient.getRecommendations()` (stable v1
