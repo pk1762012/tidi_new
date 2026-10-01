@@ -673,6 +673,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               email: widget.email,
               brokerConnection: broker,
               priorOrderResults: [for (final row in results) row.toApiJson()],
+              afterSellAuthorization: true,
             ),
           ),
         );

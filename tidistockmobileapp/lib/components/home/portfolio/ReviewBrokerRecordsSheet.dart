@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:tidistockmobileapp/widgets/sheet_notice.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 
 /// Bottom sheet matching prod ReviewBrokerRecordsModal.js.
@@ -112,23 +113,20 @@ class _ReviewBrokerRecordsSheetState extends State<ReviewBrokerRecordsSheet> {
           );
           Navigator.pop(context, true);
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content:
-                  Text('Migration failed (${resp.statusCode}). Please retry.'),
-              backgroundColor: Colors.red.shade700,
-            ),
+          showSheetNotice(
+            context,
+            'Migration failed (${resp.statusCode}). Please retry.',
+            backgroundColor: Colors.red.shade700,
           );
         }
       }
     } catch (e) {
       debugPrint('[ReviewBrokerRecords] migrate error: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Migration failed. Please try again.'),
-            backgroundColor: Colors.red.shade700,
-          ),
+        showSheetNotice(
+          context,
+          'Migration failed. Please try again.',
+          backgroundColor: Colors.red.shade700,
         );
       }
     } finally {

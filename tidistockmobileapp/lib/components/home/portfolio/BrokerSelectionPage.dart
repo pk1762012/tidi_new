@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:tidistockmobileapp/widgets/sheet_notice.dart';
 import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
@@ -203,15 +204,13 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
       // still named the old one, then block at "Login to <broker>". Stay
       // in the modal so the customer can retry; the rebalance-entry gate
       // re-reads canonical state before any order path.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${brokerConfig.name} login completed, but the saved connection '
-            'could not be confirmed yet. Please tap ${brokerConfig.name} '
-            'again to retry.',
-          ),
-          backgroundColor: Colors.orange.shade800,
-        ),
+      showSheetNotice(
+        context,
+        '${brokerConfig.name} login completed, but the saved connection '
+        'could not be confirmed yet. Please tap ${brokerConfig.name} '
+        'again to retry.',
+        backgroundColor: Colors.orange.shade800,
+        duration: const Duration(seconds: 7),
       );
     }
     // If result != true (user cancelled auth), stay in modal so they can pick another broker
@@ -277,8 +276,10 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Unable to continue without broker. Please try again.'), backgroundColor: Colors.red.shade700),
+        showSheetNotice(
+          context,
+          'Unable to continue without broker. Please try again.',
+          backgroundColor: Colors.red.shade700,
         );
       }
     } finally {

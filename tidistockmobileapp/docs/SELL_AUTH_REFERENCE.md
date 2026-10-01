@@ -44,6 +44,10 @@ than replaying it.
 6. Confirmation persists today's flag through `PUT /api/update-edis-status`
    and opens a fresh protected rebalance review. It never directly retries the
    consumed frozen plan.
+7. The page stays open while it saves ("Saving authorization...", Skip
+   disabled). The fresh review (`afterSellAuthorization: true`) shows
+   "Recalculating your orders…" and then a note that nothing new has been
+   placed until the customer taps Execute.
 
 Across every broker, ccxt submits the complete SELL phase before the BUY phase.
 If zero SELLs succeed, every BUY is withheld as

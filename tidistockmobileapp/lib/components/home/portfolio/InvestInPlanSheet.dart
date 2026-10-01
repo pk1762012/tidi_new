@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
+import 'package:tidistockmobileapp/widgets/sheet_notice.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 
 import '../../../service/ApiService.dart';
@@ -556,12 +557,10 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
     } catch (e) {
       debugPrint('[InvestInPlanSheet] submitLeadUser error: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Could not submit your details. Please try again.'),
-            backgroundColor: Colors.red.shade700,
-            behavior: SnackBarBehavior.floating,
-          ),
+        showSheetNotice(
+          context,
+          'Could not submit your details. Please try again.',
+          backgroundColor: Colors.red.shade700,
         );
       }
     }
@@ -667,12 +666,10 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
 
     if (!opened && mounted) {
       setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Unable to start payment. Please try again.'),
-          backgroundColor: Colors.red.shade700,
-          behavior: SnackBarBehavior.floating,
-        ),
+      showSheetNotice(
+        context,
+        'Unable to start payment. Please try again.',
+        backgroundColor: Colors.red.shade700,
       );
     }
   }

@@ -59,6 +59,12 @@ class RebalanceReviewPage extends StatefulWidget {
   /// display evidence only; they never enter the new execution request.
   final List<Map<String, dynamic>> priorOrderResults;
 
+  /// True when this review was reopened right after the customer completed
+  /// sell authorization. The page then says that nothing was placed yet, so
+  /// a recalculated review never looks like a surprise (AlphaPro parity,
+  /// 2026-10-01).
+  final bool afterSellAuthorization;
+
   const RebalanceReviewPage({
     super.key,
     required this.portfolio,
@@ -72,6 +78,7 @@ class RebalanceReviewPage extends StatefulWidget {
     this.repairPlanId,
     this.repairPlanVersion,
     this.priorOrderResults = const [],
+    this.afterSellAuthorization = false,
   });
 
   @override
@@ -3466,7 +3473,22 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       imageUrl: null,
       menu: "Rebalance",
       child: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: widget.afterSellAuthorization
+                  ? const Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(),
+                        SizedBox(height: 16),
+                        Text(
+                          'Recalculating your orders…',
+                          key: Key('sell-auth-recalculating'),
+                          style: TextStyle(fontSize: 14),
+                        ),
+                      ],
+                    )
+                  : const CircularProgressIndicator(),
+            )
           : Column(
               children: [
                 Expanded(
@@ -3476,6 +3498,40 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                     children: [
                       // Rebalance header
                       _rebalanceHeader(),
+
+                      if (widget.afterSellAuthorization)
+                        Container(
+                          key: const Key('sell-auth-retry-note'),
+                          margin: const EdgeInsets.only(top: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.blue.shade200),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.info_outline,
+                                color: Colors.blue.shade700,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Sell authorization saved. We recalculated '
+                                  'your orders — nothing new has been placed '
+                                  'yet. Review them and tap Execute.',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.blue.shade800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
 
                       // Execution status badges
                       if (_alreadyExecuted)

@@ -1,5 +1,32 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-01 — visible feedback after sell authorization and inside sheets
+
+Ported from the AlphaPro 3.9.166 field report. Three checks against Tidi:
+
+- **Sell-authorization feedback.** `DdpiAuthPage` already stays open while it
+  saves (unlike AlphaPro, which closed first). The confirm button now reads
+  "Saving authorization..." on the pre-trade path too, and "Skip for now" is
+  disabled while saving. The fresh review opened after a post-failure
+  authorization (`RebalanceReviewPage(afterSellAuthorization: true)`) shows
+  "Recalculating your orders…" while loading and then a blue note
+  (`Key('sell-auth-retry-note')`): nothing new has been placed, review and tap
+  Execute.
+- **Errors hidden behind sheets.** A page `SnackBar` is painted underneath an
+  open modal bottom sheet. Error paths that leave a sheet open now use
+  `showSheetNotice` (`lib/widgets/sheet_notice.dart`, a root-overlay card):
+  `ReviewBrokerRecordsSheet` migration failures, `BrokerSelectionPage`
+  "saved connection could not be confirmed" and "continue without broker"
+  failures, and `InvestInPlanSheet` lead-submit and payment-start failures.
+  Messages shown after a sheet pops keep using the page SnackBar. The SDK
+  execute path was already correct: the Flutter SDK dismisses its overlay on
+  every refusal before the page shows its SnackBar, and Tidi mounts no
+  `SellAuthGate`, so `sell_auth_declined` cannot occur there.
+- **Quick reconnect.** Not applicable — Tidi has no device-unlock reconnect
+  screen.
+
+Pinned by `test/sheet_notice_test.dart`.
+
 ## 2026-09-30 — Dhan DH-906 recovery and broker-confirmed retry
 
 Dhan's `DH-906 Validate Qty from CDSL` is an explicit sell-authorization
@@ -928,6 +955,9 @@ EDIS status is persisted via `PUT /api/update-edis-status` only after the user
 ticks the confirmation. The app then opens a fresh protected rebalance review,
 matching AlphaB2B. The prior plan is consumed even when all sells were rejected,
 so directly resubmitting it would correctly fail with `PLAN_ALREADY_CONSUMED`.
+The fresh review is opened with `afterSellAuthorization: true`, so it says
+"Recalculating your orders…" while loading and then states that nothing new
+has been placed until the customer taps Execute.
 If an earlier phase already completed a leg, Tidi carries that row only for the
 final cumulative display and never adds it to the new execution request.
 

@@ -1,5 +1,17 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-10-01 — sell-authorization feedback and sheet errors (`3.0.42+145`)
+
+After a post-failure sell authorization, the fresh review
+(`RebalanceReviewPage(afterSellAuthorization: true)`) says "Recalculating your
+orders…" while loading and then shows `Key('sell-auth-retry-note')`: nothing
+new has been placed until the customer taps Execute. `DdpiAuthPage` shows
+"Saving authorization..." on both paths and disables Skip while saving. Errors
+raised while a bottom sheet stays open (broker selection, broker-record
+migration, plan purchase) use `showSheetNotice` so they render above the sheet
+instead of behind it. No order, plan or authorization semantics changed.
+Details: `BROKER_TRADING_ARCHITECTURE.md` § 2026-10-01.
+
 ## 2026-09-30 — Dhan authorization is broker-confirmed (`3.0.39+142`)
 
 Dhan rejected all three SELLs for `prikc1333@gmail.com` with
@@ -112,6 +124,7 @@ pending.
 | Date | Change | Files |
 |------|--------|-------|
 | 2026-10-01 | **Repair continuation wording corrected.** The frozen BUY phase is withheld only when zero repaired SELL calls succeed; at least one successful repaired SELL call permits the approved BUY phase to reach broker RMS, while failed SELL remainders stay Repairable. No client-side re-fit or replay was added. | Architecture contract only |
+| 2026-10-01 | **Visible feedback (`3.0.42+145`).** Post-authorization review explains that nothing was placed; saving state on `DdpiAuthPage`; sheet-open errors render above the sheet via `showSheetNotice`. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `DdpiAuthPage.dart`, `BrokerSelectionPage.dart`, `ReviewBrokerRecordsSheet.dart`, `InvestInPlanSheet.dart`, `widgets/sheet_notice.dart`, `test/sheet_notice_test.dart`, `pubspec.yaml` |
 | 2026-09-30 | **Dhan broker-confirmed retry (`3.0.39+142`).** Dhan `DH-906` is routed to sell authorization; the CDSL callback is followed by bounded, exact-quantity live verification before persistence or dispatch. Existing SELL-first and zero-success BUY withholding remain unchanged. | `DdpiAuthPage.dart`, `RebalanceReviewPage.dart`, `dhan_edis_authorization.dart`, focused tests, `pubspec.yaml`, ccxt rejection classifier |
 | 2026-09-30 | **Complete sell-authorization recovery (`3.0.38+141`).** Repair reviews retain guarded BUYs with failed SELL remainders; execution remains SELL-first; final Trade Details merges earlier confirmed legs with the current recovery batch. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml`, ccxt frozen Repair contract |
 | 2026-09-30 | **Explicit broker recovery and static-IP truth (`3.0.37+140`).** Manual Repair sends `refreshAccount: true`; Calculate recovery renders the backend's **Refresh order status** action; the execution CTA opens broker-verified Repair directly; sell-pending copy describes the safe retry path; Upstox `UDAPI1154` stays a static-IP error instead of becoming TPIN recovery. | `AqApiService.dart`, `repair_resume_plan.dart`, `ExecutionStatusPage.dart`, `RebalanceReviewPage.dart`, `order_result.dart`, focused tests, `pubspec.yaml` |

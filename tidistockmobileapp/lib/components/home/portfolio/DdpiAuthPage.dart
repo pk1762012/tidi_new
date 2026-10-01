@@ -1249,10 +1249,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     elevation: 0,
                   ),
                   child: Text(
-                    widget.postFailure
-                        ? (_manualSubmitting
-                              ? "Saving authorization..."
-                              : "Review & retry failed sells")
+                    _manualSubmitting
+                        ? "Saving authorization..."
+                        : widget.postFailure
+                        ? "Review & retry failed sells"
                         : "I've Authorized — Continue",
                     style: const TextStyle(
                       fontSize: 16,
@@ -1268,7 +1268,9 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   minHeight: 46,
                 ),
                 child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context, false),
+                  onPressed: _manualSubmitting
+                      ? null
+                      : () => Navigator.pop(context, false),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.grey.shade400),
                     shape: RoundedRectangleBorder(
