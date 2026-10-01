@@ -393,6 +393,17 @@ class AqApiService {
     );
   }
 
+  /// GET /api/sell-auth/guides/:broker — the single source of
+  /// sell-authorization instructions (aq_backend_github
+  /// utilities/sellAuthGuides.js). Callers fall back to built-in copy on any
+  /// failure; this is display content, never a gate.
+  Future<http.Response> getSellAuthGuide(String broker) {
+    final uri = Uri.parse(
+      '${baseUrl}api/sell-auth/guides/${Uri.encodeComponent(broker)}',
+    );
+    return http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+  }
+
   /// GET /api/app-advisor/get?appSubdomain=<subdomain> — per-advisor app
   /// config, including the backend-driven update-gate fields
   /// (latestAppVersion*/minAppVersion*/forceUpdate/iosAppStoreId).

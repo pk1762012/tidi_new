@@ -54,6 +54,21 @@ If zero SELLs succeed, every BUY is withheld as
 `DEPENDENT_LEG_NOT_ATTEMPTED`; if at least one SELL succeeds, the approved BUY
 phase may proceed. The Dhan recovery change does not alter that orchestration.
 
+## Instruction source (2026-10-01, `3.0.43+146`)
+
+`DdpiAuthPage` fetches `GET /api/sell-auth/guides/:broker`
+(`AqApiService.getSellAuthGuide`), the single instruction source shared with
+web and AlphaPro (aq_backend_github `utilities/sellAuthGuides.js`).
+
+The manual-authorization screen uses the guide's:
+- title ("Approve today's sell with your CDSL TPIN");
+- summary;
+- ordered steps;
+- broker link.
+
+The built-in `_manualAuthorizationSteps` / `_brokerPortalUrl` are the offline
+fallback only. Pinned by `test/sell_auth_guide_test.dart`.
+
 ## Code ownership
 
 - Pre-dispatch broker class: `RebalanceReviewPage.dart`

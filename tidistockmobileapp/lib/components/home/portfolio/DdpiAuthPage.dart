@@ -57,6 +57,64 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
   bool _manualConfirmed = false;
   bool _manualSubmitting = false;
 
+  // Server guide (GET /api/sell-auth/guides/:broker, 2026-10-01): the single
+  // instruction source shared with web and AlphaPro. Built-in steps/URL below
+  // are the offline fallback only.
+  Map<String, dynamic>? _sellAuthGuide;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSellAuthGuide();
+  }
+
+  Future<void> _loadSellAuthGuide() async {
+    try {
+      final res = await AqApiService.instance.getSellAuthGuide(
+        widget.broker.broker,
+      );
+      if (res.statusCode != 200) return;
+      final body = jsonDecode(res.body);
+      final guide = body is Map ? body['guide'] : null;
+      if (guide is Map && guide['steps'] is List && mounted) {
+        setState(() => _sellAuthGuide = Map<String, dynamic>.from(body as Map));
+      }
+    } catch (_) {
+      // Keep the built-in copy.
+    }
+  }
+
+  Map<String, dynamic>? get _guide =>
+      _sellAuthGuide?['guide'] is Map
+          ? Map<String, dynamic>.from(_sellAuthGuide!['guide'] as Map)
+          : null;
+
+  List<String> get _guideSteps {
+    final steps = _guide?['steps'];
+    if (steps is List && steps.isNotEmpty) {
+      return [for (final s in steps) s.toString()];
+    }
+    return _manualAuthorizationSteps;
+  }
+
+  String? get _guideOpenUrl =>
+      (_guide?['openUrl'] as String?)?.isNotEmpty == true
+          ? _guide!['openUrl'] as String
+          : _brokerPortalUrl;
+
+  String get _guideTitle {
+    final rule = _sellAuthGuide?['rule'];
+    final title = rule is Map ? rule['title']?.toString() : null;
+    return (title?.isNotEmpty ?? false)
+        ? title!
+        : "Approve today's sell with your CDSL TPIN";
+  }
+
+  String? get _guideSummary {
+    final rule = _sellAuthGuide?['rule'];
+    return rule is Map ? rule['summary']?.toString() : null;
+  }
+
   String get _brokerLower => widget.broker.broker.toLowerCase();
   String get _brokerName => widget.broker.broker;
 
@@ -1077,7 +1135,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                     child: Text(
                       widget.postFailure
                           ? "$_brokerName needs sell authorization"
-                          : "Manual Authorization Required",
+                          : _guideTitle,
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -1094,10 +1152,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                           "For $_brokerName this is the recovery signal for missing "
                           "or expired sell authorization. "
                           "Completed quantities will not be submitted again."
-                    : "To sell shares via $_brokerName, you need to authorize "
-                          "them through your broker's EDIS/TPIN process.\n\n"
-                          "Please open the $_brokerName app or website and complete "
-                          "the CDSL TPIN authorization for your holdings before proceeding.",
+                    : (_guideSummary ??
+                          "CDSL needs your approval for each stock and quantity "
+                          "before it can be sold. The approval lasts until the end "
+                          "of today and does not sell anything."),
                 style: TextStyle(
                   fontSize: 14,
                   color: Colors.grey.shade700,
@@ -1171,10 +1229,10 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
               const SizedBox(height: 10),
               for (
                 var index = 0;
-                index < _manualAuthorizationSteps.length;
+                index < _guideSteps.length;
                 index++
               )
-                _stepRow('${index + 1}', _manualAuthorizationSteps[index]),
+                _stepRow('${index + 1}', _guideSteps[index]),
             ],
           ),
         ),
@@ -1212,7 +1270,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
           top: false,
           child: Column(
             children: [
-              if (_brokerPortalUrl != null) ...[
+              if (_guideOpenUrl != null) ...[
                 ConstrainedBox(
                   constraints: const BoxConstraints(
                     minWidth: double.infinity,
@@ -1221,7 +1279,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
                   child: OutlinedButton.icon(
                     onPressed: () async {
                       await launchUrl(
-                        Uri.parse(_brokerPortalUrl!),
+                        Uri.parse(_guideOpenUrl!),
                         mode: LaunchMode.externalApplication,
                       );
                     },
