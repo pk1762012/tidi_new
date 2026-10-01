@@ -101,13 +101,13 @@ class AqSdkService {
           },
           body: jsonEncode({
             'user_ref': userRef,
-            // Include the complete broker + execution contract. Both
-            // portfolio spellings remain during the backend scope migration.
+            // Include the complete broker + execution contract. The backend
+            // scope is `portfolio:read`; the old `portfolios:read` spelling
+            // was never granted (dropped 2026-10-01 with SDK d05d541).
             'scopes': const [
               'connections:read',
               'connections:write',
               'portfolio:read',
-              'portfolios:read',
               'orders:read',
               'orders:write',
               'gtt:read',

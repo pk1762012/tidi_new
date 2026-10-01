@@ -10,8 +10,11 @@
   `kitePublisherHeader` are now consumed as presentation-only overrides
   (`sellAuthGate` already was). Tidi registers no overrides, so broker
   connect, sell authorization and Kite Publisher render exactly as before.
-- Known SDK gap: `SdkScope.portfoliosRead` serialises `portfolios:read`;
-  the backend scope is `portfolio:read`.
+- SDK `d05d541`: `SdkScope.portfoliosRead` now serialises `portfolio:read`
+  (the backend scope); previously the scope was dropped when the SDK parsed a
+  session. Tidi's mint request no longer sends the unused `portfolios:read`
+  spelling (it always also sent `portfolio:read`, so granted scopes are
+  unchanged). Not in APK `3.0.40+143`; ships with the next tidi build.
 - Built into APK `3.0.40+143` for device QA; no app code changed.
 
 ## 2026-09-28 — deferred BUY status and portal sell-auth recovery
