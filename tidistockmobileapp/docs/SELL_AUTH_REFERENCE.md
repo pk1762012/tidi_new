@@ -69,6 +69,19 @@ The manual-authorization screen uses the guide's:
 The built-in `_manualAuthorizationSteps` / `_brokerPortalUrl` are the offline
 fallback only. Pinned by `test/sell_auth_guide_test.dart`.
 
+## DDPI question after connecting (2026-10-01, `3.0.44+147`)
+
+`BrokerSelectionPage` calls `maybeAskDdpiDeclaration`
+(`lib/widgets/ddpi_declaration_sheet.dart`) right after a successful connect,
+before returning the connection. It asks "Do you have DDPI?" (Yes / No / Not
+sure / Ask me later) unless the broker is Zerodha or DummyBroker or the
+account already has `connected_brokers[].ddpi_self_declared`.
+
+The answer is saved via `AqApiService.saveDdpiDeclaration`
+(`PUT /api/sell-auth/ddpi-declaration`). It is a display hint only: never
+blocking, never an authorization flag. Pinned by
+`test/ddpi_declaration_test.dart`.
+
 ## Code ownership
 
 - Pre-dispatch broker class: `RebalanceReviewPage.dart`

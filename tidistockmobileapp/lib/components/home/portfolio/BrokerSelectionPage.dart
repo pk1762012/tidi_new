@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:tidistockmobileapp/widgets/ddpi_declaration_sheet.dart';
 import 'package:tidistockmobileapp/widgets/sheet_notice.dart';
 import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
@@ -194,6 +195,14 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
       final newConnection = await _readConnectionAfterConnect(brokerConfig);
       if (!mounted) return;
       if (newConnection != null) {
+        // Plan item 4: ask once about DDPI right after connecting. Never
+        // blocks; dismissing or a failed save continues normally.
+        await maybeAskDdpiDeclaration(
+          context,
+          email: widget.email,
+          broker: newConnection.broker,
+        );
+        if (!mounted) return;
         Navigator.pop(context, newConnection);
         return;
       }

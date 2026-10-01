@@ -393,6 +393,23 @@ class AqApiService {
     );
   }
 
+  /// PUT /api/sell-auth/ddpi-declaration — the customer's own answer to
+  /// "Do you have DDPI with this broker?" (plan item 4, 2026-10-01). Display
+  /// hint only; never an authorization flag.
+  Future<http.Response> saveDdpiDeclaration({
+    required String uid,
+    required String broker,
+    required String answer,
+  }) {
+    return http
+        .put(
+          Uri.parse('${baseUrl}api/sell-auth/ddpi-declaration'),
+          headers: _headers(),
+          body: jsonEncode({'uid': uid, 'broker': broker, 'answer': answer}),
+        )
+        .timeout(const Duration(seconds: 10));
+  }
+
   /// GET /api/sell-auth/guides/:broker — the single source of
   /// sell-authorization instructions (aq_backend_github
   /// utilities/sellAuthGuides.js). Callers fall back to built-in copy on any
