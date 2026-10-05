@@ -30,7 +30,7 @@ No customer-data migration or order-placement change is part of this correction.
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
-| 2026-10-05 | Tidi aligns Angel One authentication with the September 29 personal-key rollout; signed 3.0.45+148 APK. | §10 Broker Authentication; `(this change)` |
+| 2026-10-05 | Tidi aligns Angel One authentication with the September 29 personal-key rollout; signed 3.0.45+148 APK. | §10 Broker Authentication; `aca4b98` |
 | 2026-09-29 | **Broker-confirmed Repair truth (`3.0.36+139`).** Repair refreshes live broker cash before showing a funding gap; sufficient cash changes the panel and leg to **Funds verified — ready to execute**. Execution results retain Upstox's broker order id, raw OPEN state, LIMIT/BSE conversion and limit price, so an accepted working order is never described as an unconfirmed MARKET/NSE submission. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter result normalization |
 | 2026-09-29 | **Manual model-portfolio Repair timeout aligned with ccxt (`3.0.35+138`).** The customer-triggered request waits 45 seconds for bounded account + broker verification, while automatic polling keeps its 10-second budget. | `AqApiService.getRepairTrades`, `repair_resume_plan.dart` |
 | 2026-09-28 | **Zero-funds continuation rows no longer disappear (`3.0.33+136`).** The initial zero-leg `ADD_FUNDS` calculation is a valid funding decision, not `_calculationFailed`. When **Review stocks and attempt buy** returns a real frozen basket, Tidi explicitly clears any prior calculation-failure state before rendering the rows and separate Accept action. | `RebalanceReviewPage.dart`, `rebalance_funding_visibility_test.dart` |

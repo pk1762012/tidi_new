@@ -142,7 +142,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
-| 2026-10-05 | Angel One personal-key form, static-IP setup, fixed callback capture and signed 3.0.45+148 release. | Selection/Manage/Phase3; BrokerRegistry; EgressIpCallout; SDK WebView; `(this change)` |
+| 2026-10-05 | Angel One personal-key form, static-IP setup, fixed callback capture and signed 3.0.45+148 release. | Selection/Manage/Phase3; BrokerRegistry; EgressIpCallout; SDK WebView; `aca4b98` |
 | 2026-09-30 | **Dhan broker-confirmed authorization (`3.0.39+142`).** `DH-906 Validate Qty from CDSL` reopens Dhan TPIN/eDIS recovery; callback completion is verified against every SELL's broker-approved quantity before a new dispatch. SELL-first/zero-success BUY withholding is unchanged. | §11, §16, §19, §20 |
 | 2026-09-30 | **Complete portal-authorization Repair (`3.0.38+141`).** Frozen Repair retains guarded BUYs with the failed SELL remainder, executes SELL-first, and final status merges prior confirmed legs without resubmission. | §11, §16, §19, §20 |
 | 2026-09-30 | **Explicit Repair + Upstox classification (`3.0.37+140`).** Manual recovery invokes account reconciliation, direct status CTAs open verified Repair, and static-IP mismatch responses cannot be relabelled as TPIN failures. | §11, §16, §19, §20 |

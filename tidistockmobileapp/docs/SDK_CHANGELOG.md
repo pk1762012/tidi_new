@@ -2,6 +2,8 @@
 
 ## 2026-10-05 — Angel One callback capture (`3.0.45+148`)
 
+Source commits: SDK `856499d`; backend `54609585`; Tidi `aca4b98`.
+
 RN and Flutter `WebViewBrokerAuthFlow` capture Angel One `auth_token` callbacks
 on three exact HTTPS host/path pairs: `ccxtprod.alphaquark.in/angelone/callback`,
 `alphaquark.in/api/deploy/broker/callback`, and
