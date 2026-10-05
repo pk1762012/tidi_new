@@ -1,5 +1,18 @@
 # TidiStock System Architecture
 
+## 2026-10-05 — Tab 4 follow-up (`3.0.46+149`)
+
+The email sign-in/register password field now has an accessible Show/Hide
+password button; its default remains obscured. Broker connection includes the
+Flutter SDK's bounded ICICI hidden-form handoff recovery. A canonical NONE
+rebalance stays on the review page with the server's explanation and never
+writes a synthetic DummyBroker execution or returns Home automatically.
+Angel One personal-key/callback corrections from 3.0.45 remain included.
+
+| Date | Change | Release |
+|---|---|---|
+| 2026-10-05 | QA Tab 4 items 12–14 plus Souvik's additional Fyers report audited; password visibility and no-action review presentation corrected; ICICI handoff recovery added. Customer broker retests remain pending. | 3.0.46+149 |
+
 ## 2026-10-05 — Angel One mobile authentication
 
 Tidi `3.0.45+148` follows the owner-approved September 29 personal-key rollout.

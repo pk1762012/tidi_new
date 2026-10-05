@@ -764,9 +764,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
               : '[RebalanceReview] Server returned 0 actions — portfolio already aligned',
         );
         if (_noActionRequired) {
-          await _markAsAlreadyAligned();
           if (!mounted) return;
-          Navigator.of(context).pop(true);
+          setState(() {
+            _serverCalculated = true;
+            _alreadyExecuted = true;
+            _calculationFailed = false;
+            actions = [];
+            loading = false;
+          });
           return;
         }
 
@@ -932,92 +937,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
     } catch (e) {
       debugPrint('[RebalanceReview] _fillMissingPrices error: $e');
-    }
-  }
-
-  /// Matching prod UpdateRebalanceModal.js markAsExecuted():
-  /// When rebalance/calculate returns 0 trades (portfolio already aligned),
-  /// auto-mark as executed so the card greys out.
-  ///
-  /// 3-step flow (matching web):
-  /// 1. POST /rebalance/process-trade with empty trades
-  /// 2. PUT /rebalance/update/subscriber-execution as "executed"
-  /// 3. POST /rebalance/add-user/status-check-queue (real brokers only)
-  Future<void> _markAsAlreadyAligned() async {
-    // Always use DummyBroker — matching prod UpdateRebalanceModal.js markAsExecuted()
-    // (lines 242, 261). The web always writes the "already aligned" record to
-    // DummyBroker regardless of connected broker. The 3-tier execution matcher
-    // falls back to DummyBroker record when no broker-specific record is found.
-    const broker = 'DummyBroker';
-    final advisor = widget.portfolio.advisor.isNotEmpty
-        ? widget.portfolio.advisor
-        : AqApiService.instance.advisorName;
-
-    final modelId = _activeModelId;
-
-    try {
-      // Step 1: Process-trade with empty trades (matching web markAsExecuted)
-      await AqApiService.instance.processTrade(
-        email: widget.email,
-        broker: broker,
-        modelName: widget.portfolio.modelName,
-        modelId: modelId,
-        advisor: advisor,
-        uniqueId: _calculatedUniqueId ?? '',
-        trades: [],
-      );
-
-      // Step 2: Mark subscriber execution as "executed"
-      await AqApiService.instance.updateSubscriberExecution(
-        email: widget.email,
-        modelName: widget.portfolio.modelName,
-        advisor: advisor,
-        broker: broker,
-        executionStatus: 'executed',
-      );
-
-      // Step 3: Skip status-check-queue — DummyBroker has no real orders
-      // to check and the queue's background poller could reset status back
-      // to toExecute (matching prod: markAsExecuted skips queue).
-
-      debugPrint(
-        '[RebalanceReview] markAsAlreadyAligned: 2-step flow complete (broker=$broker)',
-      );
-
-      // Matching prod UpdateRebalanceModal.js: delayed refreshes at 1.5s, 4s, 8s
-      // to allow cross-server DB sync before the user navigates back.
-      // Invalidate cache so the next status fetch gets fresh data.
-      CacheService.instance.invalidateByPrefix('aq/model-portfolio/subscribed');
-      _scheduleDelayedStatusRefresh();
-    } catch (e) {
-      debugPrint('[RebalanceReview] markAsAlreadyAligned error: $e');
-    }
-  }
-
-  /// Schedule delayed status refreshes matching web's setTimeout pattern
-  /// (1.5s, 4s, 8s) to warm the cache for when the user navigates back.
-  void _scheduleDelayedStatusRefresh() {
-    for (final delay in [1500, 4000, 8000]) {
-      Future.delayed(Duration(milliseconds: delay), () {
-        if (!mounted) return;
-        CacheService.instance.invalidateByPrefix(
-          'aq/model-portfolio/subscribed',
-        );
-        RebalanceStatusService.fetchAllRebalanceStatuses(
-              widget.email,
-              connectedBroker: _connectedBroker?.broker,
-            )
-            .then((_) {
-              debugPrint(
-                '[RebalanceReview] delayed refresh ($delay ms) complete',
-              );
-            })
-            .catchError((e) {
-              debugPrint(
-                '[RebalanceReview] delayed refresh ($delay ms) error: $e',
-              );
-            });
-      });
     }
   }
 
@@ -3553,7 +3472,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  "This rebalance has already been executed.",
+                                  _noActionRequired
+                                      ? (_contractTitle ??
+                                          'No trades are required for this rebalance. Nothing new was placed.')
+                                      : "This rebalance has already been executed.",
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: Colors.green.shade700,

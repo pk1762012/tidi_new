@@ -1,5 +1,22 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-05 — ICICI hidden login handoff (`3.0.46+149`)
+
+Before reporting `broker_page_blank`, the Flutter SDK allows one recovery of
+ICICI's stalled all-hidden `frmLog` form. It runs only on HTTPS
+`api.icicidirect.com/apiuser/login`, requires the broker-owned POST target
+`/apiuser/tradelogin` and hidden AppKey/time_stamp/checksum fields, and submits
+that same form inside the existing WebView. It neither exchanges credentials
+nor marks the broker connected. Navigation generation guards cancel stale
+probes; concurrent finish callbacks cannot submit twice. A failed handoff still
+reports a visible error, with normal persistence validation preserved.
+The source of the device's original script stall is unproven; actual customer
+login, whitelist and API-secret pairing must still be retested.
+
+| Date | Change | Release |
+|---|---|---|
+| 2026-10-05 | One bounded ICICI hidden-form recovery before the positive blank-page error; no connection persistence bypass. | Flutter SDK; Tidi 3.0.46+149 |
+
 ## 2026-10-05 — Angel One personal-key connect and callback recovery
 
 Tidi `3.0.45+148` follows the owner-approved September 29 personal-key rollout.

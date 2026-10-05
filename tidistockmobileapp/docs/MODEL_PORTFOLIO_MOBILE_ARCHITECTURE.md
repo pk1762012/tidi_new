@@ -1,5 +1,19 @@
 # Model Portfolio — Mobile App Architecture
 
+## 2026-10-05 — visible no-action review (`3.0.46+149`)
+
+When Calculate positively returns schema-v1 `customerAction.code=NONE` with
+no executable legs, review remains visible and explains the server's result.
+The app does not invoke empty `process-trade`, manufacture a DummyBroker
+subscriber execution, or pop Current Holdings automatically. Unexpected empty
+responses still show a retryable failure; funding decisions retain their own
+review flow. This closes the silent loading → Home exit reported with Fyers;
+the tester's underlying server reason still needs a fresh connected retest.
+
+| Date | Change | Files |
+|---|---|---|
+| 2026-10-05 | Preserve no-action review and server explanation without client-owned completion writes. | RebalanceReviewPage.dart; 3.0.46+149 |
+
 ## 2026-10-01 — sell-authorization feedback and sheet errors (`3.0.42+145`)
 
 After a post-failure sell authorization, the fresh review

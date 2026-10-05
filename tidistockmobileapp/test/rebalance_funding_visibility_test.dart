@@ -247,7 +247,8 @@ void main() {
         final computeIdx = page.indexOf(
           'if (executableServerActions.isEmpty) {',
         );
-        final computeBlock = page.substring(computeIdx, computeIdx + 1900);
+        final computeBlock = page.substring(computeIdx,
+            page.indexOf('[RebalanceReview] Using server-side calculation:', computeIdx));
         expect(computeBlock, contains('if (_fundingConsentRequired) {'));
         expect(computeBlock, contains('_calculationFailed = false;'));
         expect(

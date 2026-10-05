@@ -1,5 +1,11 @@
 # Mobile SDK Consumer Changelog
 
+## 2026-10-05 — ICICI hidden handoff recovery (`3.0.46+149`)
+
+SDK source: `0e569fb`. Validation: Flutter SDK 209/209, ICICI script 14/14, Tidi 147/147.
+
+The Flutter SDK re-submits ICICI's exact broker-owned all-hidden frmLog login form once before the positive blank-page error. It preserves the existing WebView, POST body and cookies; no form values leave the page. Exact HTTPS host/path, same-origin POST target, required hidden fields, a document sentinel and navigation guards prevent other forms or duplicate recovery from being submitted. Exchange/persistence and whitelist gates remain authoritative. The phone's original stall and successful customer login still need live retesting. RN has no matching Flutter blank-page detector and is unchanged in this follow-up.
+
 ## 2026-10-05 — Angel One callback capture (`3.0.45+148`)
 
 Source commits: SDK `856499d`; backend `54609585`; Tidi `aca4b98`.

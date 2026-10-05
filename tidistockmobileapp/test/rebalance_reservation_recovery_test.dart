@@ -13,7 +13,7 @@ void main() {
     expect(source, contains('_reviewOtherPortfolio'));
     expect(
       source,
-      contains('_applyRebalanceContract(Map<String, dynamic>.from(refusal))'),
+      contains('_applyRebalanceContract(refusalMap)'),
     );
   });
 

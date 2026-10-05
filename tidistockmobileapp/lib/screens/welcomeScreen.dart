@@ -388,6 +388,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     String? passError;
     bool isRegisterMode = startInRegisterMode;
     bool submitting = false;
+    bool passwordObscured = true;
 
     showDialog(
       context: context,
@@ -423,9 +424,14 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                       SizedBox(height: 12),
                       TextField(
                         controller: passCtrl,
-                        obscureText: true,
+                        obscureText: passwordObscured,
                         decoration: InputDecoration(
                           labelText: "Password",
+                          suffixIcon: IconButton(
+                            tooltip: passwordObscured ? 'Show password' : 'Hide password',
+                            onPressed: () => setStatePopup(() => passwordObscured = !passwordObscured),
+                            icon: Icon(passwordObscured ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                          ),
                           errorText: passError,
                           prefixIcon: Icon(Icons.lock_outline),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
