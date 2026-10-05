@@ -70,10 +70,20 @@ class BrokerRegistry {
       name: 'Angel One',
       key: 'angelone',
       logoAsset: 'assets/images/brokers/angelone.png',
-      authType: BrokerAuthType.oauth,
-      // Pure OAuth — no credential form. Handled by BrokerAuthPage.
-      fields: [],
-      instructionSteps: [],
+      authType: BrokerAuthType.hybrid,
+      redirectUrl: 'https://ccxtprod.alphaquark.in/angelone/callback',
+      fields: [
+        BrokerFieldConfig(label: 'API Key', key: 'apiKey', isSecret: true),
+        BrokerFieldConfig(label: 'Client Code', key: 'clientCode'),
+      ],
+      instructionSteps: [
+        'Open https://smartapi.angelone.in/ and sign in. Under My Apps, create or edit a Trading APIs app for your own Angel One account.',
+        'Whitelist the static IP shown above in your SmartAPI app.',
+        'Set the app Redirect URL to the exact URL in the box below, then save.',
+        'Paste the app API Key and your Angel One Client Code here. Continue and sign in on the Angel One page to finish connecting.',
+      ],
+      instructionNote:
+          'Use your own SmartAPI app. An API Secret is not required. Your Angel One PIN and OTP are entered only on the broker login page.',
     ),
 
     // ── Groww ───────────────────────────────────────────────────────────

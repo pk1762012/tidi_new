@@ -221,7 +221,8 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
   /// Shared navigation to broker auth/credential page
   Future<void> _navigateToBrokerAuth(BrokerConfig config) async {
     bool? result;
-    if (_useSdkBrokerFlow) {
+    // Personal SmartAPI setup is owned by the SDK flow, including reconnects.
+    if (_useSdkBrokerFlow || config.key == 'angelone') {
       result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(

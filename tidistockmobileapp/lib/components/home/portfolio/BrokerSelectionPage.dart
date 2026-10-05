@@ -152,7 +152,8 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     // Do NOT pop the modal first: the caller awaits BrokerSelectionPage.show()
     // and needs a BrokerConnection result to continue the rebalance flow.
     bool? result;
-    if (_useSdkBrokerFlow) {
+    // Angel One's retired shared-key legacy page cannot register personal keys.
+    if (_useSdkBrokerFlow || brokerConfig.key == 'angelone') {
       result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(

@@ -1,5 +1,26 @@
 # TidiStock System Architecture
 
+## 2026-10-05 — Angel One mobile authentication
+
+Tidi `3.0.45+148` follows the owner-approved September 29 personal-key rollout.
+Angel One always opens `Phase3SdkConnectScreen` from broker selection and
+Manage Brokers, including when the general SDK flag is disabled. The retired
+shared-key schema and Angel One reauth autojump are removed: reconnect opens an
+editable API Key / Client Code form so an old platform key cannot be replayed.
+`BrokerRegistry` owns setup instructions and the copyable exact callback
+`https://ccxtprod.alphaquark.in/angelone/callback`; `EgressIpCallout` includes
+`angelone` and requires acknowledgement when the server returns an assignment.
+The SDK encrypts and stages the personal key before OAuth. Existing canonical
+persistence reread and post-connect model-portfolio housekeeping remain in place.
+
+Validation: Tidi's form/persistence tests (19), trusted callback tests on
+both platforms (2 each), backend personal-key/staging/persistence tests (13),
+and RN typecheck pass. Signed APK uses the existing Tidi release certificate.
+Real customer login, funds/holdings and controlled-order certification are
+pending; mocked checks and an APK build do not establish broker certification.
+No customer-data migration or order-placement change is part of this correction.
+
+
 > **Last updated**: 2026-09-29
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
@@ -9,6 +30,7 @@
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-10-05 | Tidi aligns Angel One authentication with the September 29 personal-key rollout; signed 3.0.45+148 APK. | §10 Broker Authentication; `(this change)` |
 | 2026-09-29 | **Broker-confirmed Repair truth (`3.0.36+139`).** Repair refreshes live broker cash before showing a funding gap; sufficient cash changes the panel and leg to **Funds verified — ready to execute**. Execution results retain Upstox's broker order id, raw OPEN state, LIMIT/BSE conversion and limit price, so an accepted working order is never described as an unconfirmed MARKET/NSE submission. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter result normalization |
 | 2026-09-29 | **Manual model-portfolio Repair timeout aligned with ccxt (`3.0.35+138`).** The customer-triggered request waits 45 seconds for bounded account + broker verification, while automatic polling keeps its 10-second budget. | `AqApiService.getRepairTrades`, `repair_resume_plan.dart` |
 | 2026-09-28 | **Zero-funds continuation rows no longer disappear (`3.0.33+136`).** The initial zero-leg `ADD_FUNDS` calculation is a valid funding decision, not `_calculationFailed`. When **Review stocks and attempt buy** returns a real frozen basket, Tidi explicitly clears any prior calculation-failure state before rendering the rows and separate Accept action. | `RebalanceReviewPage.dart`, `rebalance_funding_visibility_test.dart` |

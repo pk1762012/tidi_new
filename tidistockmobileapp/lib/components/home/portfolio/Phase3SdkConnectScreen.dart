@@ -182,10 +182,8 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
   ///
   /// Mirror of the RN `OAUTH_REAUTH_AUTOJUMP_BROKERS` set in
   /// `Alphab2bapp/src/components/BrokerConnectionModal/Phase3SdkBrokerModal.js`
-  /// (commit 004b406). Angel One is intentionally excluded for now —
-  /// the shared-mode schema renders empty fields and the legacy reauth
-  /// path on tidi_new still owns shared-key OAuth; promoting Angel One
-  /// here is a separate audit.
+  /// (commit 004b406). Angel One stays on the editable personal-key form:
+  /// legacy saved slots may still contain the retired platform key.
   static const Set<BrokerName> _kOauthReauthAutojumpBrokers = {
     BrokerName.zerodha,
     BrokerName.upstox,
@@ -196,7 +194,6 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
     BrokerName.dhan,
     BrokerName.aliceBlue,
     BrokerName.axisSecurities,
-    BrokerName.angelOne,
   };
 
   /// Once on mount: if [broker] is OAuth + the user already has stored
@@ -226,27 +223,16 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
       // For per-broker-OAuth brokers (Upstox / ICICI / HDFC / Motilal
       // / Fyers) we MUST have stored creds — without apiKey + secretKey
       // the backend can't mint a login-url.
-      // Brokers where backend resolves all creds server-side and the
-      // mobile sends an empty extras object. For Angel One this is
-      // mode-dependent: shared mode = empty (server resolves platform
-      // shared apiKey), per-customer mode = needs stored apiKey +
-      // secretKey + clientCode (the user's own SmartAPI app).
-      final useSharedAngelOne = _useSharedAngelOneKeyEnv();
       final isEmptyFieldsBroker =
           broker == BrokerName.dhan ||
           broker == BrokerName.aliceBlue ||
           broker == BrokerName.axisSecurities ||
-          broker == BrokerName.zerodha ||
-          (broker == BrokerName.angelOne && useSharedAngelOne);
+          broker == BrokerName.zerodha;
       if (!isEmptyFieldsBroker && stored == null) return;
       if (!mounted) return;
       _reauthJumpFired = true;
       setState(() {
-        _oauthExtraBody = _buildOauthReauthExtras(
-          broker,
-          stored,
-          useSharedAngelOne,
-        );
+        _oauthExtraBody = _buildOauthReauthExtras(broker, stored);
         _lastError = null;
         _lastErrorCode = null;
       });
@@ -281,8 +267,7 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
   ///   - Zerodha:   {apiKey: ZERODHA_API_KEY from dotenv} — plaintext
   ///                (Zerodha's apiKey is platform-shared, env-supplied)
   ///   - Dhan / AliceBlue / Axis: {} — partner OAuth, server-side config
-  ///   - Angel One: {} for shared mode (most common); per-customer mode
-  ///                pre-fills via schema override and uses form path.
+  ///   - Angel One: always uses the editable personal-key form.
   ///   - Fyers: {secretKey: enc(OAuth secret), clientCode: App ID} —
   ///                DB-side field naming. Backend reads data.secretKey
   ///                (decrypted via checkValidApiAnSecret) + data.clientCode
@@ -292,7 +277,6 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
   static Map<String, dynamic> _buildOauthReauthExtras(
     BrokerName broker,
     StoredBrokerCreds? stored,
-    bool useSharedAngelOne,
   ) {
     final crypto = BrokerCryptoService.instance;
     String enc(String raw) => raw.isEmpty ? '' : crypto.encryptCredential(raw);
@@ -308,29 +292,6 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
         broker == BrokerName.axisSecurities) {
       // Partner OAuth — backend uses platform partner ID/appcode.
       return {};
-    }
-    if (broker == BrokerName.angelOne) {
-      // Two modes:
-      //   shared (default): backend resolves per-tenant `angel_one_api_key`
-      //     from AllAdvisorDetails and calls ccxt /angelone/login-url/link
-      //     with the shared key. Mobile sends {}.
-      //   per-customer: user has their own SmartAPI app on smartapi.
-      //     angelone.in. Stored apiKey + secretKey + clientCode in
-      //     connected_brokers[Angel One]. Backend SDK route's per-
-      //     customer dispatch (connections.js:1010+) calls
-      //     /api/angel-one/update-key with these to mint the publisher-
-      //     login URL via the user's own SmartAPI App.
-      if (useSharedAngelOne) return {};
-      if (stored == null) return {};
-      final extras = <String, dynamic>{};
-      if (stored.apiKey.isNotEmpty) extras['apiKey'] = enc(stored.apiKey);
-      if (stored.secretKey.isNotEmpty) {
-        extras['secretKey'] = enc(stored.secretKey);
-      }
-      if (stored.clientCode.isNotEmpty) {
-        extras['clientCode'] = stored.clientCode;
-      }
-      return extras;
     }
     if (stored == null) return {};
     if (broker == BrokerName.fyers) {
@@ -369,13 +330,6 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
     switch (broker) {
       case BrokerName.kotak:
         return true;
-      case BrokerName.angelOne:
-        // Shared-mode advisors (the platform default) need the
-        // Angel One form to render empty (like Zerodha) instead of
-        // asking for per-customer apiKey + secretKey + clientCode.
-        // Per-customer-mode advisors keep the SDK default 3-field
-        // shape. Branch on the dotenv flag.
-        return _useSharedAngelOneKeyEnv();
       default:
         return false;
     }
@@ -387,8 +341,6 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
     BrokerFormSchema? override;
     if (broker == BrokerName.kotak) {
       override = await _buildKotakSchemaOverride();
-    } else if (broker == BrokerName.angelOne && _useSharedAngelOneKeyEnv()) {
-      override = _buildAngelOneSharedSchemaOverride();
     }
     // Add other broker-specific builders here as they're audited.
 
@@ -397,44 +349,6 @@ class _Phase3SdkConnectScreenState extends State<Phase3SdkConnectScreen> {
       _schemaOverride = override;
       _schemaOverridePending = false;
     });
-  }
-
-  /// Mirror of `BrokerSelectionPage._useSharedAngelOneKey` getter.
-  /// Reads `USE_SHARED_ANGEL_ONE_KEY` from dotenv (defaults true to
-  /// match the platform-wide shared-key default — that's the safer
-  /// direction since shared-mode is what every legacy advisor was on).
-  static bool _useSharedAngelOneKeyEnv() {
-    final v = (dotenv.env['USE_SHARED_ANGEL_ONE_KEY'] ?? '')
-        .trim()
-        .toLowerCase();
-    if (v == 'false' || v == '0' || v == 'no') return false;
-    return true;
-  }
-
-  /// Angel One shared-mode override: render an empty form (like
-  /// Zerodha). The platform's shared apiKey is supplied server-side by
-  /// `_resolveAdvisorAngelOneKey`; the user just taps Connect, the
-  /// WebView opens at SmartAPI publisher-login, and the captured
-  /// `auth_token` is exchanged via the `/exchange-token` shared-mode
-  /// dispatch added in AQ backend commit `177ce21`.
-  BrokerFormSchema _buildAngelOneSharedSchemaOverride() {
-    final defaultSchema = brokerFormSchemas[BrokerName.angelOne]!;
-    return BrokerFormSchema(
-      broker: defaultSchema.broker,
-      flow: BrokerFlowKind.oauth,
-      // Reduced intro for shared mode — no per-customer SmartAPI app
-      // required, the platform handles it. Avoids confusing the user
-      // with prerequisites that don't apply.
-      intro:
-          "Sign in to your Angel One account. The advisor's SmartAPI key "
-          "is used server-side; you only provide your Angel One trading "
-          "credentials in the WebView.",
-      prerequisites: const [],
-      submitEndpoint: defaultSchema.submitEndpoint,
-      submitLabel: defaultSchema.submitLabel,
-      defaultRedirectUrl: defaultSchema.defaultRedirectUrl,
-      fields: const [],
-    );
   }
 
   /// Kotak: smart-prefill on reconnect. Pre-fills the 3 stable fields

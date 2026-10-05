@@ -53,19 +53,10 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
   // the difference between "broker uses an explicit IP allowlist on its
   // dev-portal" (these brokers) and "broker is partner-OAuth / public
   // OAuth / shared-mode that accepts requests from any IP" (Zerodha,
-  // Angel One in shared mode, Axis, Dhan, AliceBlue — all auto-skip).
+  // Axis, Dhan, AliceBlue — all auto-skip).
   //
-  // **Angel One — intentionally OMITTED in tidi (vs Alphab2bapp which
-  // includes it).** tidi defaults to shared-mode Angel One
-  // (`useSharedAngelOneKey == true` — the default-safe direction per
-  // Phase3SdkConnectScreen comments and BrokerSelectionPage docstring).
-  // In shared mode the platform's SmartAPI vendor app is used, so there
-  // is no per-customer dev-portal app and no IP allowlist applies. If
-  // tidi ever supports per-customer Angel One we'll need a mode-aware
-  // gate (read `useSharedAngelOneKey` and add 'angelone' back to the
-  // set when false). Today: blanket skip.
-  // 2026-05-01 user-reported: skip IP callout for Angel One because
-  // tidi is shared-mode-only.
+  // Tidi moved to customer-owned SmartAPI apps on 2026-09-29. Angel One
+  // therefore requires the same static-IP setup as the other personal apps.
   //
   // 2026-05-01 user-reported (separate): Connect Zerodha showed the
   // "Dedicated IP required" yellow callout despite Zerodha not requiring
@@ -75,6 +66,7 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
   // gating. Alphab2bapp avoids this by hard-coding the set client-side.
   // Now tidi matches.
   static const Set<String> _whitelistBrokers = <String>{
+    'angelone',
     'upstox',
     'fyers',
     'motilaloswal',

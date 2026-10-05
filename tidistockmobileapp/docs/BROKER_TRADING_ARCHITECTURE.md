@@ -1,5 +1,45 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-05 — Angel One personal-key connect and callback recovery
+
+Tidi `3.0.45+148` follows the owner-approved September 29 personal-key rollout.
+Angel One always opens `Phase3SdkConnectScreen` from broker selection and
+Manage Brokers, including when the general SDK flag is disabled. The retired
+shared-key schema and Angel One reauth autojump are removed: reconnect opens an
+editable API Key / Client Code form so an old platform key cannot be replayed.
+`BrokerRegistry` owns setup instructions and the copyable exact callback
+`https://ccxtprod.alphaquark.in/angelone/callback`; `EgressIpCallout` includes
+`angelone` and requires acknowledgement when the server returns an assignment.
+The SDK encrypts and stages the personal key before OAuth. Existing canonical
+persistence reread and post-connect model-portfolio housekeeping remain in place.
+
+Personal SmartAPI publisher login collects only encrypted `apiKey` and plain
+`clientCode`; no API Secret is required. `PUT /update-credentials` stages the
+registration without primary promotion. `POST /login-url` selects personal
+mode when `apiKey` is present and proxies `/api/angel-one/update-key`.
+`POST /exchange-token` persists the returned final `auth_token` directly through
+`/api/user/connect-broker`, then promotes primary only after persistence succeeds.
+It never calls `/angelone/generate-session` for a publisher callback. The legacy
+connect handler resolves personal credentials from the staged user record under
+the tenant mode, mirrors `connected_brokers[]`, and preserves same-day sell auth.
+Empty-body shared-key clients retain the compatibility lane.
+
+RN and Flutter `WebViewBrokerAuthFlow` capture Angel One `auth_token` callbacks
+on three exact HTTPS host/path pairs: `ccxtprod.alphaquark.in/angelone/callback`,
+`alphaquark.in/api/deploy/broker/callback`, and
+`prod.alphaquark.in/stock-recommendation`. Both personal and legacy shared modes
+use this rule independently of the tenant landing URL. A non-empty query or
+fragment token is required; userinfo, nonstandard ports, lookalike hosts and
+other paths do not match. Exchange request/result bodies are not logged.
+
+Validation: Tidi's form/persistence tests (19), trusted callback tests on
+both platforms (2 each), backend personal-key/staging/persistence tests (13),
+and RN typecheck pass. Signed APK uses the existing Tidi release certificate.
+Real customer login, funds/holdings and controlled-order certification are
+pending; mocked checks and an APK build do not establish broker certification.
+No customer-data migration or order-placement change is part of this correction.
+
+
 ## 2026-10-01 — visible feedback after sell authorization and inside sheets
 
 Ported from the AlphaPro 3.9.166 field report. Three checks against Tidi:
@@ -102,6 +142,7 @@ pending ICICI row remains live.
 
 | Date | Change | Section(s) |
 |------|--------|------------|
+| 2026-10-05 | Angel One personal-key form, static-IP setup, fixed callback capture and signed 3.0.45+148 release. | Selection/Manage/Phase3; BrokerRegistry; EgressIpCallout; SDK WebView; `(this change)` |
 | 2026-09-30 | **Dhan broker-confirmed authorization (`3.0.39+142`).** `DH-906 Validate Qty from CDSL` reopens Dhan TPIN/eDIS recovery; callback completion is verified against every SELL's broker-approved quantity before a new dispatch. SELL-first/zero-success BUY withholding is unchanged. | §11, §16, §19, §20 |
 | 2026-09-30 | **Complete portal-authorization Repair (`3.0.38+141`).** Frozen Repair retains guarded BUYs with the failed SELL remainder, executes SELL-first, and final status merges prior confirmed legs without resubmission. | §11, §16, §19, §20 |
 | 2026-09-30 | **Explicit Repair + Upstox classification (`3.0.37+140`).** Manual recovery invokes account reconciliation, direct status CTAs open verified Repair, and static-IP mismatch responses cannot be relabelled as TPIN failures. | §11, §16, §19, §20 |
