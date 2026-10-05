@@ -188,9 +188,7 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
         email: widget.email,
       );
       if (!mounted) return;
-      debugPrint(
-        '[EgressIpCallout] _claim resp ${resp.statusCode}: ${resp.body}',
-      );
+      debugPrint('[EgressIpCallout] claim HTTP ${resp.statusCode}');
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         // Surface the server's actual error string so we can debug
         // problems like "unknown broker", "could not assign IPv6",
@@ -286,12 +284,12 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            children: const [
-              Icon(Icons.shield_outlined, size: 18, color: Color(0xFF8A6D3B)),
-              SizedBox(width: 6),
+            children: [
+              const Icon(Icons.shield_outlined, size: 18, color: Color(0xFF8A6D3B)),
+              const SizedBox(width: 6),
               Text(
-                'Dedicated IP required',
-                style: TextStyle(
+                _status == 'shared_ip' ? 'Static IP required' : 'Dedicated IP required',
+                style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: Color(0xFF8A6D3B),
@@ -300,11 +298,15 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
-            'This broker rejects API calls from non-whitelisted IPs. '
+          Text(
+            _status == 'shared_ip'
+                ? 'Whitelist this shared static IP in your broker developer '
+                  'portal before continuing. No dedicated-IP subscription is '
+                  'required for this app.'
+                : 'This broker rejects API calls from non-whitelisted IPs. '
             'Claim your dedicated static IP and whitelist it in the broker '
             'developer portal before continuing.',
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 12,
               color: Color(0xFF6B5A2B),
               height: 1.35,

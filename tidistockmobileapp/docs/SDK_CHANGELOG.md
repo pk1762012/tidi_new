@@ -80,3 +80,16 @@ No customer-data migration or order-placement change is part of this correction.
   zero fill and no stronger classification exists.
 - Manual authorization returns to a fresh frozen-plan review; the app never
   directly resubmits the consumed plan.
+
+## 5 October 2026 — 3.0.47 (150): Angel One static-IP mode
+
+Includes all 3.0.46 (149) Tab4 fixes. The server now respects a disabled/missing
+advisor IPv4 add-on mode even when the global pool is available: shared static
+IP, no subscription required. Explicit payer/sponsor modes and existing grants
+keep precedence. Tidi shows shared-IP wording with the same copy/whitelist
+acknowledgement gate. Claim responses no longer print full bodies in logs.
+Real SmartAPI login and whitelist acceptance remain pending device verification.
+
+| Date | Change | Source |
+|---|---|---|
+| 2026-10-05 | 3.0.47+150 shared static-IP copy; includes prior ICICI/Fyers/password fixes; server removes unintended disabled-mode 402. | this commit; ccxt disabled-mode fix |

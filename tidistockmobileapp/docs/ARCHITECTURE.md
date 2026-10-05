@@ -891,3 +891,16 @@ Recorded here rather than silently left undocumented, per the doc-maintenance ru
 | Deep links | Mobile does not yet consume the web's deep-link tap-to-execute rebalance / broker-reauth surfaces (`prod-alphaquark-github/docs/MODEL_PORTFOLIO_ARCHITECTURE.md` "Deep-Link Execute"). Parked deliberately — mobile has its own native push/FCM deep-linking (§10) for a different purpose (app-open routing, not trade execution). | Would land in `lib/main.dart` (route handling) + a new API client method if built |
 
 *Parked 2026-07-24 — revisit if/when a follow-up session has capacity or a customer-visible need arises.*
+
+## 5 October 2026 — 3.0.47 (150): Angel One static-IP mode
+
+Includes all 3.0.46 (149) Tab4 fixes. The server now respects a disabled/missing
+advisor IPv4 add-on mode even when the global pool is available: shared static
+IP, no subscription required. Explicit payer/sponsor modes and existing grants
+keep precedence. Tidi shows shared-IP wording with the same copy/whitelist
+acknowledgement gate. Claim responses no longer print full bodies in logs.
+Real SmartAPI login and whitelist acceptance remain pending device verification.
+
+| Date | Change | Source |
+|---|---|---|
+| 2026-10-05 | 3.0.47+150 shared static-IP copy; includes prior ICICI/Fyers/password fixes; server removes unintended disabled-mode 402. | this commit; ccxt disabled-mode fix |
