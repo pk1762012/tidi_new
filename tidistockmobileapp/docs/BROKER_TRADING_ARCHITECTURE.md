@@ -1,5 +1,24 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-07 — Zerodha reconnect account isolation (`3.0.48+151`)
+
+The Flutter SDK clears the Zerodha WebView cookie jar, cache and local storage
+before loading the Kite login URL. This is deliberately broker-scoped: Zerodha
+must allow an explicit account switch after Disconnect/Delete, while other
+broker OAuth pages may rely on their existing browser session. The cleanup
+completes before `loadRequest`, so no prior Kite page can race the reset.
+
+Root cause: Flutter's OAuth WebView (`d872bf9`, 2026-04-26) used the platform's
+shared session without the Zerodha isolation already present in React Native
+(`b009aeb`, 2026-09-03). Prince's report exposed the parity gap. SDK source
+`94b76f28`; regression coverage pins the cleanup ordering. Device QA must
+disconnect Zerodha, reconnect, and confirm that Kite asks for credentials and
+accepts a different account.
+
+The release also carries a FYERS credential-entry widget test (App ID, secret,
+user ID) and the existing release Crashlytics capture for any device-only
+failure.
+
 ## 2026-10-05 — ICICI hidden login handoff (`3.0.46+149`)
 
 Before reporting `broker_page_blank`, the Flutter SDK allows one recovery of

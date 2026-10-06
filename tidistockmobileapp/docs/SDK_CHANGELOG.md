@@ -1,5 +1,32 @@
 # Mobile SDK Consumer Changelog
 
+## 2026-10-07 — Prince broker-tab closure (`3.0.48+151`)
+
+SDK source: `94b76f28`. The shared Flutter broker WebView now clears cookies,
+cache and local storage before a Zerodha login. Disconnecting/deleting Zerodha
+therefore cannot silently reuse the previous Kite account; the next Connect
+starts at Kite login and permits a different account. This closes a Flutter
+parity gap present since the OAuth WebView was introduced on 2026-04-26
+(`d872bf9`); React Native already isolated Zerodha from 2026-09-03
+(`b009aeb`). Other brokers keep their shared sessions.
+
+The same SDK train adds a widget regression that fills FYERS App ID, secret
+and user ID without a Flutter exception. The original FYERS crash report had no
+stack trace; release Crashlytics/lifecycle capture has been active since Tidi
+3.0.25+128, so any recurrence is now diagnosable instead of speculative.
+
+Validation: Flutter SDK 211/211 and Tidi 149/149. The SDK analyzer has 15 pre-existing
+warnings in untouched files and no new diagnostics from this change. Real Kite
+account-switch and FYERS keyboard/OAuth tests remain mandatory before tester
+sign-off. Full nine-item history and retest matrix:
+`alphaquark-mobile-sdk/docs/PRINCE_BROKER_BUGS_2026-09-21.md`.
+
+Signed Android QA artifact:
+`Tidi-Wealth-3.0.48-151-Prince-Broker-QA.apk`, package
+`com.tidi.tidistockmobileapp`, version `3.0.48` / code `151`, APK Signature
+Scheme v2 verified, SHA-256
+`9c25e6f93368e58838a2f54073bbe9ae1680900cfd8899b70a8a87f9615f4c66`.
+
 ## 2026-10-05 — ICICI hidden handoff recovery (`3.0.46+149`)
 
 SDK source: `0e569fb`. Validation: Flutter SDK 209/209, ICICI script 14/14, Tidi 147/147.
