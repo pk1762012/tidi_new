@@ -23,6 +23,7 @@ import 'DdpiAuthPage.dart';
 import 'ExecutionStatusPage.dart';
 import 'InvestmentModal.dart';
 import 'fund_pending_gap.dart';
+import 'manual_placement_sheet.dart';
 import 'repair_resume_plan.dart';
 
 class RebalanceReviewPage extends StatefulWidget {
@@ -343,6 +344,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             isFundingPending: trade['isFundingPending'] == true,
             fundingRequired: _asDouble(trade['fundingRequired']),
             frozenPrice: _asDouble(trade['frozenPrice']),
+            // ccxt db_manager.repair carries the last rejection through so a
+            // leg the broker will refuse again (cautionary listing) can be
+            // told apart from a recoverable retry.
+            lastRejection:
+                (trade['orderStatusMessage'] ?? trade['message_aq'] ?? '')
+                    .toString(),
           ),
         );
       }
@@ -5014,6 +5021,57 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     );
   }
 
+  bool _markingRepairLeg = false;
+
+  String get _repairBrokerLabel {
+    final name = _connectedBroker?.broker ?? '';
+    return name.isEmpty || name == 'DummyBroker' ? 'your broker' : name;
+  }
+
+  bool get _canRecordRepairPlacement =>
+      widget.repairMode &&
+      _connectedBroker != null &&
+      _connectedBroker!.broker != 'DummyBroker' &&
+      _activeModelId.isNotEmpty;
+
+  /// Records a cautionary-listing Repair leg the customer placed in the broker
+  /// app, then re-fetches the broker-verified Repair plan. The server drops
+  /// the recorded leg and supersedes the frozen plan (version+1), so Execute
+  /// never sends it to the broker again. Removing the leg locally instead
+  /// would not match the frozen plan, and a qty-0 "decline" would tell ccxt
+  /// the customer does not want the stock at all.
+  Future<void> _markRepairLegAsPlaced(_RebalanceAction action) async {
+    final broker = _connectedBroker;
+    if (broker == null) return;
+    setState(() => _markingRepairLeg = true);
+    try {
+      final recorded = await showManualPlacementSheet(
+        context: context,
+        email: widget.email,
+        modelId: _activeModelId,
+        modelName: widget.portfolio.modelName,
+        broker: broker.broker,
+        symbol: action.symbol,
+        exchange: action.exchange,
+        side: action.type == _ActionType.sell ? 'SELL' : 'BUY',
+        plannedQty: action.quantity,
+        suggestedPrice: action.price,
+      );
+      if (!recorded || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${action.symbol} recorded as placed. Refreshing remaining orders…',
+          ),
+          backgroundColor: Colors.green.shade700,
+        ),
+      );
+      await _resumePartialExecution();
+    } finally {
+      if (mounted) setState(() => _markingRepairLeg = false);
+    }
+  }
+
   Widget _actionRow(_RebalanceAction action) {
     Color color;
     IconData icon;
@@ -5089,6 +5147,53 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
                       ),
                     ),
                   ),
+                if (widget.repairMode && action.isCautionaryListing) ...[
+                  Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade50,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      'Cautionary listing \u2014 $_repairBrokerLabel will reject this '
+                      'again. Place it in the $_repairBrokerLabel app.',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange.shade900,
+                      ),
+                    ),
+                  ),
+                  if (_canRecordRepairPlacement)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: OutlinedButton.icon(
+                        onPressed: _markingRepairLeg
+                            ? null
+                            : () => _markRepairLegAsPlaced(action),
+                        icon: const Icon(Icons.task_alt, size: 14),
+                        label: const Text('Placed it? Mark as placed'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.green.shade800,
+                          side: BorderSide(color: Colors.green.shade300),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),
@@ -5213,6 +5318,11 @@ class _RebalanceAction {
   final double? fundingRequired;
   final double? frozenPrice;
 
+  /// Repair only: the broker's message from the attempt being repaired.
+  final String? lastRejection;
+
+  bool get isCautionaryListing => isCautionaryListingText(lastRejection);
+
   _RebalanceAction({
     required this.symbol,
     required this.exchange,
@@ -5225,5 +5335,6 @@ class _RebalanceAction {
     this.isFundingPending = false,
     this.fundingRequired,
     this.frozenPrice,
+    this.lastRejection,
   });
 }

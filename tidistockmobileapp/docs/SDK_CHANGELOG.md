@@ -120,3 +120,48 @@ Real SmartAPI login and whitelist acceptance remain pending device verification.
 | Date | Change | Source |
 |---|---|---|
 | 2026-10-05 | 3.0.47+150 shared static-IP copy; includes prior ICICI/Fyers/password fixes; server removes unintended disabled-mode 402. | this commit; ccxt disabled-mode fix |
+
+## 7 October 2026 — 3.0.49 (152): Angel One cautionary-listing parity with AlphaB2B
+
+Includes 3.0.48 (151) Prince broker fixes (SDK `94b76f2`, Zerodha session isolation).
+
+Angel One refuses orders over its API for stocks on the exchange's cautionary
+listing ("token is categorised under cautionary listings by the exchange"); the
+same order is accepted in the Angel One app. Before this release Tidi showed the
+banner but left the customer stuck: no way to record the manual order, and
+Check & Retry re-sent the leg to Angel One, which rejected it again.
+
+- **Pre-connect warning.** `showAngelOneCautionaryWarning` (BrokerSelectionPage)
+  runs on a first Angel One connect from the broker picker and from
+  ManageBrokersPage "connect new". Reconnects and broker switches skip it.
+  Originally `2e4885e`, which was never merged to `main`.
+- **Trade Details (ExecutionStatusPage).** Each failed cautionary row has a
+  **Mark as placed** button. A sheet (`manual_placement_sheet.dart`) asks for the
+  shares actually filled (capped at the leg's remaining qty) and the average
+  price, then calls `PUT /api/model-portfolio-db-update/manual-placement` with the
+  REBALANCE `model_Id`. The server marks the leg executed and books the holding,
+  so the next broker-verified Repair no longer offers it. Recorded legs are also
+  excluded from the in-screen retry. The banner names the broker, adds step 4
+  (mark as placed), and no longer claims "only the above stock(s) require manual
+  placement" when other rows failed for another reason (e.g. insufficient funds).
+- **Repair review (RebalanceReviewPage).** Repair legs carry ccxt's
+  `orderStatusMessage` (db_manager.repair already sends it). A cautionary leg gets
+  a "will be rejected again, place it in the broker app" chip plus Mark as placed.
+  After recording, the page re-fetches `/rebalance/get-repair`; a leg change
+  supersedes the frozen repair plan (version+1), so Execute never sends it again.
+  The leg is deliberately NOT dropped client-side: omitting it would not match the
+  frozen plan, and a qty-0 reduction is recorded by ccxt as the customer declining
+  the stock (`plan_freeze.clamp_frozen_repair_legs`), which would stop it being
+  offered even though the customer still needs it.
+- No ccxt change was needed: repair rows already carry the rejection reason.
+
+Signed Android artifact: `Tidi-Wealth-3.0.49-152-AngelOne-Cautionary.apk`,
+package `com.tidi.tidistockmobileapp`, version `3.0.49` / code `152`, same
+signing certificate as 3.0.48 (`10aceacc…5958`), SHA-256
+`c47d22263a452aa6fe018cf51d3b80c8a9dd62641e3c0ea04863194cbe083eeb`.
+Validation: Tidi 152/152 tests. Real Angel One rejection → manual placement →
+Repair re-fetch remains to be verified on a device.
+
+| Date | Change | Source |
+|---|---|---|
+| 2026-10-07 | 3.0.49+152 Angel One cautionary listing: pre-connect warning, Mark as placed on Trade Details + Repair, plan re-fetch after recording, banner copy fixes. | this commit; ports 2e4885e + 7c73a31 (rewritten for the current manual-placement contract) |

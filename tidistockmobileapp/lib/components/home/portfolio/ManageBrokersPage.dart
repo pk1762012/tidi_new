@@ -10,6 +10,7 @@ import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'BrokerAuthPage.dart';
 import 'BrokerCredentialPage.dart';
+import 'BrokerSelectionPage.dart' show showAngelOneCautionaryWarning;
 import 'Phase3SdkConnectScreen.dart';
 
 bool get _useSdkBrokerFlow {
@@ -215,6 +216,12 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
   /// Connect a new broker from the available list
   void _connectNewBroker(BrokerConfig config) async {
     HapticFeedback.mediumImpact();
+    // Angel One rejects exchange-cautionary-listed stocks over its API. Warn
+    // on a first connect only; reconnects and broker switches already saw it.
+    if (config.key == 'angelone') {
+      final proceed = await showAngelOneCautionaryWarning(context);
+      if (!proceed || !mounted) return;
+    }
     await _navigateToBrokerAuth(config);
   }
 

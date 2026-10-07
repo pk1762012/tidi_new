@@ -2415,6 +2415,47 @@ class AqApiService {
         .timeout(timeout);
   }
 
+  /// PUT api/model-portfolio-db-update/manual-placement
+  ///
+  /// Records one rejected rebalance leg the customer placed themselves in the
+  /// broker app (Angel One cautionary listing: the API refuses the order, the
+  /// broker app accepts it). In one transaction the server marks the leg
+  /// executed on the rebalance and books [actualQty] @ [actualPrice] into the
+  /// customer's model holdings, so the next Repair no longer offers it.
+  ///
+  /// [modelId] is the REBALANCE `model_Id` (rebalanceHistory[].model_Id), not
+  /// the portfolio id; the server 404s otherwise. Quantity and price must be
+  /// what the broker actually filled: they become the holding's cost basis.
+  Future<http.Response> markRebalanceLegManuallyPlaced({
+    required String userEmail,
+    required String modelId,
+    required String modelName,
+    required String userBroker,
+    required String symbol,
+    required String exchange,
+    required String transactionType,
+    required int actualQty,
+    required double actualPrice,
+  }) {
+    return http
+        .put(
+          Uri.parse('${baseUrl}api/model-portfolio-db-update/manual-placement'),
+          headers: _headers(),
+          body: jsonEncode({
+            'userEmail': userEmail,
+            'modelId': modelId,
+            'modelName': modelName,
+            'user_broker': userBroker,
+            'symbol': symbol,
+            'exchange': exchange,
+            'transactionType': transactionType.toUpperCase(),
+            'actualQty': actualQty,
+            'actualPrice': actualPrice,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+  }
+
   // ---------------------------------------------------------------------------
   // Notification APIs
   // ---------------------------------------------------------------------------

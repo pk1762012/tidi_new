@@ -23,6 +23,204 @@ bool get _useSdkBrokerFlow {
   return value == 'true' || value == '1' || value == 'yes';
 }
 
+/// Shows the Angel One pre-connect cautionary-listing warning sheet.
+///
+/// Returns `true` if the user acknowledges and wants to proceed with
+/// the connect, `false` if they back out (Cancel button or dismiss
+/// the sheet by tapping the scrim).
+///
+/// 2026-05-01 user-reported: when an Angel One user runs a rebalance
+/// that includes a stock currently flagged as cautionary by the
+/// exchange, the broker silently rejects ONLY those stocks while
+/// placing the rest. The Trade Details screen then shows a confusing
+/// mix of green PLACED rows + a red FAILED row + a "place these
+/// manually in your broker app" cautionary banner. Telling the user
+/// up-front — at the moment they connect Angel One — that this
+/// limitation is broker-side (not an app bug) and that they'll need
+/// to place such stocks manually in the Angel One app sets the right
+/// expectation BEFORE the rebalance, instead of after.
+///
+/// Why Angel One specifically and not the other 13 brokers: the
+/// cautionary-stock policy is a published Angel One restriction
+/// (Angel One's API docs explicitly list it), and it's the broker
+/// where this issue has actually been reported. Other brokers
+/// either accept cautionary orders + flag them at the order-book
+/// level, or use a different rejection path that the rebalance
+/// flow handles transparently.
+Future<bool> showAngelOneCautionaryWarning(BuildContext context) async {
+  final ack = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    isDismissible: true,
+    enableDrag: true,
+    builder: (ctx) => Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.info_outline,
+                    color: Color(0xFF92400E),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Before connecting Angel One',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1F2937),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Cautionary-listed stocks',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1F2937),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Angel One does not allow stocks under "Exchange '
+              'Cautionary Listing" to be placed through the broker '
+              'API. If your portfolio includes such stocks during a '
+              'rebalance, they will be skipped automatically — you\'ll '
+              'need to place those orders manually inside the Angel '
+              'One app or web platform.',
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.grey.shade700,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                border: Border.all(color: const Color(0xFFBFDBFE)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.lightbulb_outline,
+                          size: 16, color: Color(0xFF1E40AF)),
+                      SizedBox(width: 6),
+                      Text(
+                        'What this means for you',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1E40AF),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    '• Most rebalance orders go through normally.\n'
+                    '• Orders for cautionary stocks (like some '
+                    'small-caps or stocks under exchange surveillance) '
+                    'will be marked as needing manual placement.\n'
+                    '• You\'ll see exactly which stocks need manual '
+                    'placement in the Trade Details screen after the '
+                    'rebalance runs.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF1D4ED8),
+                      height: 1.6,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: BorderSide(color: Colors.grey.shade400),
+                      foregroundColor: Colors.grey.shade700,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      backgroundColor: const Color(0xFF1A237E),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text(
+                      'Got it — Connect Angel One',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  return ack == true;
+}
+
 class BrokerSelectionPage extends StatefulWidget {
   final String email;
   final ModelPortfolio? portfolio;
@@ -151,6 +349,13 @@ class _BrokerSelectionPageState extends State<BrokerSelectionPage> {
     // Push auth page ON TOP of the modal — it renders above the bottom sheet.
     // Do NOT pop the modal first: the caller awaits BrokerSelectionPage.show()
     // and needs a BrokerConnection result to continue the rebalance flow.
+    // Angel One rejects exchange-cautionary-listed stocks over its API. Say so
+    // before a FIRST connect; a reconnect (existing connection) already saw it.
+    if (brokerConfig.key == 'angelone' && connection == null) {
+      final proceed = await showAngelOneCautionaryWarning(context);
+      if (!proceed || !mounted) return;
+    }
+
     bool? result;
     // Angel One's retired shared-key legacy page cannot register personal keys.
     if (_useSdkBrokerFlow || brokerConfig.key == 'angelone') {

@@ -24,6 +24,7 @@ import 'PendingOrdersPage.dart';
 import 'order_status_payload.dart';
 import 'PortfolioHoldingsPage.dart';
 import 'RebalanceReviewPage.dart';
+import 'manual_placement_sheet.dart';
 import 'repair_resume_plan.dart';
 
 class ExecutionStatusPage extends StatefulWidget {
@@ -240,12 +241,61 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   // Cautionary listing detection
   // ---------------------------------------------------------------------------
 
-  List<OrderResult> get _cautionaryStocks => results.where((r) {
-    final msg = (r.message ?? '').toLowerCase();
-    return msg.contains('cautionary') && msg.contains('listing');
-  }).toList();
+  List<OrderResult> get _cautionaryStocks => results
+      .where((r) => r.isFailed && isCautionaryListingText(r.message))
+      .toList();
 
   bool get _hasCautionaryListingFailures => _cautionaryStocks.isNotEmpty;
+
+  /// Failed rows that are NOT cautionary (e.g. insufficient funds). These are
+  /// not fixed by placing manually, so the banner must not say they are.
+  int get _nonCautionaryFailedCount => results
+      .where((r) => r.isFailed && !isCautionaryListingText(r.message))
+      .length;
+
+  // Legs the customer placed in the broker app and recorded here. They must
+  // never be re-sent to the broker by a retry from this screen.
+  final Set<String> _manuallyPlacedKeys = {};
+
+  String _legKey(OrderResult r) =>
+      '${r.symbol.trim().toUpperCase()}|'
+      '${r.transactionType.trim().toUpperCase()}|'
+      '${(r.exchange ?? 'NSE').trim().toUpperCase()}';
+
+  bool get _canRecordManualPlacement =>
+      _modelId.isNotEmpty &&
+      _effectiveBrokerName.toLowerCase() != 'dummybroker';
+
+  String get _brokerLabel =>
+      _effectiveBrokerName.toLowerCase() == 'dummybroker'
+      ? 'your broker'
+      : _effectiveBrokerName;
+
+  Future<void> _markAsPlaced(OrderResult result) async {
+    final plannedQty = result.remainingQuantity > 0
+        ? result.remainingQuantity
+        : result.quantity;
+    final recorded = await showManualPlacementSheet(
+      context: context,
+      email: widget.email,
+      modelId: _modelId,
+      modelName: _modelName,
+      broker: _effectiveBrokerName,
+      symbol: result.symbol,
+      exchange: result.exchange ?? 'NSE',
+      side: result.transactionType,
+      plannedQty: plannedQty,
+      suggestedPrice: result.price,
+    );
+    if (!recorded || !mounted) return;
+    setState(() => _manuallyPlacedKeys.add(_legKey(result)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${result.symbol} recorded as placed in $_brokerLabel.'),
+        backgroundColor: Colors.green.shade700,
+      ),
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // Status poll
@@ -1592,7 +1642,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     final usedOrderIndexes = <int>{};
     for (final result in results) {
       if (!(result.isFailed || result.isPartial) ||
-          result.remainingQuantity <= 0) {
+          result.remainingQuantity <= 0 ||
+          _manuallyPlacedKeys.contains(_legKey(result))) {
         continue;
       }
       final resultSymbol = result.symbol.trim().toUpperCase();
@@ -2654,6 +2705,59 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             ),
             const SizedBox(height: 4),
           ],
+
+          // Cautionary listing: the broker API will never accept this leg,
+          // so offer the one way out — place it in the broker app, then
+          // record it here so Repair stops offering it.
+          if (isFailed &&
+              isCautionaryListingText(failureReason) &&
+              _canRecordManualPlacement &&
+              !executing) ...[
+            const SizedBox(height: 4),
+            if (_manuallyPlacedKeys.contains(_legKey(result)))
+              Row(
+                children: [
+                  Icon(
+                    Icons.check_circle,
+                    size: 14,
+                    color: Colors.green.shade700,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Marked as placed in $_brokerLabel',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.green.shade800,
+                    ),
+                  ),
+                ],
+              )
+            else
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: () => _markAsPlaced(result),
+                  icon: const Icon(Icons.task_alt, size: 14),
+                  label: Text('Placed it in $_brokerLabel? Mark as placed'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.green.shade800,
+                    side: BorderSide(color: Colors.green.shade300),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 4),
+          ],
         ],
       ),
     );
@@ -2706,19 +2810,22 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           ),
           const SizedBox(height: 10),
           RichText(
-            text: const TextSpan(
-              style: TextStyle(
+            text: TextSpan(
+              style: const TextStyle(
                 fontSize: 12,
                 color: Color(0xFFB45309),
                 height: 1.5,
               ),
               children: [
-                TextSpan(text: "Your broker does not allow stocks under "),
                 TextSpan(
+                  text:
+                      "${_brokerLabel == 'your broker' ? 'Your broker' : _brokerLabel} does not allow stocks under ",
+                ),
+                const TextSpan(
                   text: "Exchange Cautionary Listing",
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
-                TextSpan(
+                const TextSpan(
                   text:
                       " to be placed through the broker API. The following stocks need to be traded directly:",
                 ),
@@ -2762,8 +2869,8 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Row(
+              children: [
+                const Row(
                   children: [
                     Icon(
                       Icons.info_outline,
@@ -2781,31 +2888,22 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                     ),
                   ],
                 ),
-                SizedBox(height: 4),
-                Text(
-                  "1. Open your broker app or web platform directly",
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF1D4ED8),
-                    height: 1.6,
-                  ),
-                ),
-                Text(
+                const SizedBox(height: 4),
+                for (final step in [
+                  "1. Open the $_brokerLabel app or web platform directly",
                   "2. Place the order for the above stock(s) manually",
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF1D4ED8),
-                    height: 1.6,
+                  "3. This is a default restriction by $_brokerLabel for cautionary listed stocks",
+                  if (_canRecordManualPlacement)
+                    "4. Come back here and tap \"Mark as placed\" on the stock, so Check & Retry does not send it to $_brokerLabel again",
+                ])
+                  Text(
+                    step,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF1D4ED8),
+                      height: 1.6,
+                    ),
                   ),
-                ),
-                Text(
-                  "3. This is a default restriction by your broker for cautionary listed stocks",
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF1D4ED8),
-                    height: 1.6,
-                  ),
-                ),
               ],
             ),
           ),
@@ -2819,7 +2917,10 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                "$_successCount of ${results.length} order(s) were placed successfully. Only the above stock(s) require manual placement.",
+                _nonCautionaryFailedCount == 0
+                    ? "$_successCount of ${results.length} order(s) were placed successfully. Only the above stock(s) require manual placement."
+                    : "$_successCount of ${results.length} order(s) were placed successfully. "
+                          "$_nonCautionaryFailedCount other order(s) failed for a different reason; see each order below.",
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
