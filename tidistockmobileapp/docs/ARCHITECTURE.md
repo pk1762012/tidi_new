@@ -1,5 +1,38 @@
 # TidiStock System Architecture
 
+## 2026-10-08 — Configurable Android screenshot protection (`3.0.50+153`)
+
+Sensitive advisory and model-portfolio screens continue to opt into the
+reference-counted `ScreenProtectionMixin`, which delegates to Android
+`FLAG_SECURE` through `ScreenProtectionService` and `MainActivity`. Protection
+is enabled by default for every normal build. An explicitly authorized QA or
+support build can disable it at compile time with:
+
+```sh
+flutter build apk --release \
+  --dart-define=SCREEN_PROTECTION_ENABLED=false
+```
+
+When disabled, both `enableProtection()` and `disableProtection()` clear the
+native secure-window flag and keep the reference count at zero. This makes the
+switch deterministic across protected-screen navigation without changing the
+screen list or maintaining a source fork. Re-enable it by omitting the define
+or setting it to `true`; there is no runtime or remotely mutable privacy toggle.
+
+Signed Android artifact:
+`build/app/outputs/flutter-apk/Tidi-Wealth-3.0.50-153-No-Screenshot-Block-release.apk`,
+package `com.tidi.tidistockmobileapp`, version `3.0.50` / code `153`, APK
+Signature Scheme v2, signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK
+SHA-256 `d78f7d53bd847f1aa020e42ae31afa0a7fe2706de6a03258d8701720ae4cef76`.
+Validation: 153/153 Flutter tests pass with protection disabled; APK zip and
+ELF alignment checks pass. No Android device was attached for an on-device
+screenshot attempt.
+
+| Date | Change | Release |
+|---|---|---|
+| 2026-10-08 | Added a default-on compile-time screenshot-protection switch and produced an explicitly unprotected QA release. | 3.0.50+153 |
+
 ## 2026-10-05 — Tab 4 follow-up (`3.0.46+149`)
 
 The email sign-in/register password field now has an accessible Show/Hide
@@ -34,7 +67,7 @@ pending; mocked checks and an APK build do not establish broker certification.
 No customer-data migration or order-placement change is part of this correction.
 
 
-> **Last updated**: 2026-09-29
+> **Last updated**: 2026-10-08
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -43,6 +76,7 @@ No customer-data migration or order-placement change is part of this correction.
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-10-08 | **Configurable screenshot protection (`3.0.50+153`).** Normal builds retain `FLAG_SECURE`; explicitly authorized QA/support APKs may compile with `SCREEN_PROTECTION_ENABLED=false`, which clears the native flag on every protection call. | `lib/service/ScreenProtectionService.dart`, `test/screen_protection_config_test.dart`, `pubspec.yaml` |
 | 2026-10-05 | Tidi aligns Angel One authentication with the September 29 personal-key rollout; signed 3.0.45+148 APK. | §10 Broker Authentication; `aca4b98` |
 | 2026-09-29 | **Broker-confirmed Repair truth (`3.0.36+139`).** Repair refreshes live broker cash before showing a funding gap; sufficient cash changes the panel and leg to **Funds verified — ready to execute**. Execution results retain Upstox's broker order id, raw OPEN state, LIMIT/BSE conversion and limit price, so an accepted working order is never described as an unconfirmed MARKET/NSE submission. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter result normalization |
 | 2026-09-29 | **Manual model-portfolio Repair timeout aligned with ccxt (`3.0.35+138`).** The customer-triggered request waits 45 seconds for bounded account + broker verification, while automatic polling keeps its 10-second budget. | `AqApiService.getRepairTrades`, `repair_resume_plan.dart` |
@@ -294,6 +328,7 @@ AQ_CCXT_WS_URL=wss://websocket.alphaquark.in/ltp       # LTP WS
 | FCMHandler | `lib/widgets/FCMHandler.dart` | Push notification handling |
 | NotificationInboxService | `lib/service/NotificationInboxService.dart` | Durable inbox fetch/read state and bell refresh/open signals |
 | AdvisorConfigService | `lib/service/AdvisorConfigService.dart` | Remote feature flags + app-version gate (NEW, §Remote Config below) |
+| ScreenProtectionService | `lib/service/ScreenProtectionService.dart` | Reference-counted Android `FLAG_SECURE` bridge; default-on compile-time override via `SCREEN_PROTECTION_ENABLED` for explicitly authorized QA/support builds |
 
 ### Navigation
 
