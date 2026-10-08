@@ -44,7 +44,7 @@ Fyers cash was ₹0.90. The card now shows "Already invested in this portfolio"
 (`rebalanceContract.funding.availableCash` / `liveAvailableCash`), falling back
 to "In this calculation" for older responses. The green "Portfolio is aligned"
 over "₹832 still needed" was a server classification bug, fixed in ccxt
-`7f462d88` (`INSUFFICIENT_BROKER_BALANCE` / `ADD_FUNDS` when targets are
+`ca53369b` (`INSUFFICIENT_BROKER_BALANCE` / `ADD_FUNDS` when targets are
 unaffordable under an unmet explicit funding instruction).
 
 ## 2026-10-07 — Zerodha reconnect account isolation (`3.0.48+151`)

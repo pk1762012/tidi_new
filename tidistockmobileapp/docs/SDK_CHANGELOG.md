@@ -1,5 +1,24 @@
 # Mobile SDK Consumer Changelog
 
+## 8 October 2026 — 3.0.51 (154): Prince QA retest build (ICICI, Fyers, #16–#19)
+
+Tidi `6bee333` + `0dd5250`; SDK unchanged at `94b76f2`; ccxt `ca53369b`
+deployed 13:29 UTC. ICICI timing/IOC refusals no longer open the EDIS screen;
+funding card splits held shares from broker cash; held-back (waiting-for-funds)
+legs are named on review and Trade Details; earlier fills beside a retry are
+labelled "not ordered again"; Back to Home opens the Home tab with a freshly
+read rebalance card. Server: unaffordable targets under an unmet funding ask
+return `ADD_FUNDS` instead of "Portfolio is aligned". Details:
+`BROKER_TRADING_ARCHITECTURE.md` 2026-10-08 sections. Tests: Tidi 170/170.
+
+QA build with screenshot protection off (`--dart-define=SCREEN_PROTECTION_ENABLED=false`,
+same as 3.0.50). Signed artifact:
+`Tidi-Wealth-3.0.51-154-Prince-Retry-Visibility-QA.apk`, package
+`com.tidi.tidistockmobileapp`, version `3.0.51` / code `154`, signing-certificate
+SHA-256 `10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`
+(same as 3.0.50), APK SHA-256
+`fa4bf8dbc27b4744553216abb3221304d274a0eb377d170750779f9fba6e0e0a`.
+
 ## 2026-10-07 — Prince broker-tab closure (`3.0.48+151`)
 
 SDK source: `94b76f28`. The shared Flutter broker WebView now clears cookies,
