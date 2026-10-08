@@ -92,4 +92,23 @@ void main() {
 
     expect(review.required, isTrue);
   });
+
+  test('splits held shares from spendable cash (2026-10-08 Tidi Fyers)', () {
+    final base = response(funded: 103.99, options: ['add_funds']);
+    base['verifiedSecuritiesValue'] = 103.09;
+    base['liveAvailableCash'] = 0.9;
+    (base['rebalanceContract'] as Map)['funding'] = {'availableCash': 0.9};
+    final review = RebalanceFundingReview.fromResponse(base);
+    expect(review.fundedAmount, 103.99);
+    expect(review.investedValue, 103.09);
+    expect(review.availableCash, 0.9);
+  });
+
+  test('legacy response without the split keeps both fields null', () {
+    final review = RebalanceFundingReview.fromResponse(
+      response(funded: 500, options: ['add_funds']),
+    );
+    expect(review.investedValue, isNull);
+    expect(review.availableCash, isNull);
+  });
 }

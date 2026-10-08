@@ -8,6 +8,15 @@ class RebalanceFundingReview {
   final double? shortfall;
   final String? selectedChoice;
 
+  /// Spendable broker cash. `fundedAmount` is the calculation budget —
+  /// shares already held in this model PLUS cash — so showing it alone as
+  /// "Available today" read as ₹104 of buying power when the broker held
+  /// ₹0.90 (2026-10-08 Tidi Fyers report).
+  final double? availableCash;
+
+  /// Market value of this model's verified holdings.
+  final double? investedValue;
+
   const RebalanceFundingReview({
     required this.show,
     required this.required,
@@ -17,6 +26,8 @@ class RebalanceFundingReview {
     required this.fundedAmount,
     required this.shortfall,
     required this.selectedChoice,
+    this.availableCash,
+    this.investedValue,
   });
 
   static double? _number(dynamic value) {
@@ -51,6 +62,10 @@ class RebalanceFundingReview {
     final rawContinuation = contract['fundingContinuation'];
     final continuation = rawContinuation is Map
         ? Map<String, dynamic>.from(rawContinuation)
+        : const <String, dynamic>{};
+    final rawFunding = contract['funding'];
+    final fundingState = rawFunding is Map
+        ? Map<String, dynamic>.from(rawFunding)
         : const <String, dynamic>{};
     final rawAction = contract['customerAction'];
     final action = rawAction is Map
@@ -93,6 +108,10 @@ class RebalanceFundingReview {
       fundedAmount: funded,
       shortfall: shortfall,
       selectedChoice: choice,
+      availableCash: _number(
+        fundingState['availableCash'] ?? response['liveAvailableCash'],
+      ),
+      investedValue: _number(response['verifiedSecuritiesValue']),
     );
   }
 }

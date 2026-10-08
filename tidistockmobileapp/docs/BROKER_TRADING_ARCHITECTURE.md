@@ -1,5 +1,31 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-08 — ICICI timing refusals are not sell authorization; funding card splits cash from holdings
+
+**ICICI.** `shouldRecoverPortalSellAuthorization` (`lib/models/order_result.dart`)
+is the compatibility fallback that opens EDIS recovery when every SELL of a
+portal broker fails with zero fill. It now also requires the broker's own
+message to be empty/generic (`FAILURE`, `Order rejected`, …) or to name the
+authorization rail (`mandate`, `eDIS`, `TPIN`, `DDPI`, `POA`, `sell auth`).
+A specific reason is positive evidence of a different cause. Prince
+(`prikc1333`, model `test`) added the ICICI mandate after a genuine
+"Insufficient Mandate Qty" refusal at 15:14 IST, then got "Orders not allowed
+between 15:15 and 15:20" (×2) and "IOC Order for this stock is allowed in
+Normal Session only" (15:21, ccxt sends ICICI MARKET as IOC-limit) — and the
+app re-opened the EDIS screen each time. Those reasons now surface on the
+execution screen instead. Operational note: ICICI orders effectively cannot be
+placed after 15:15 IST.
+
+**Funding card.** "Available today" showed the calculation budget (shares
+already held in the model + cash), which read as ₹104 of buying power while
+Fyers cash was ₹0.90. The card now shows "Already invested in this portfolio"
+(`verifiedSecuritiesValue`) and "Cash available at broker"
+(`rebalanceContract.funding.availableCash` / `liveAvailableCash`), falling back
+to "In this calculation" for older responses. The green "Portfolio is aligned"
+over "₹832 still needed" was a server classification bug, fixed in ccxt
+`7f462d88` (`INSUFFICIENT_BROKER_BALANCE` / `ADD_FUNDS` when targets are
+unaffordable under an unmet explicit funding instruction).
+
 ## 2026-10-07 — Zerodha reconnect account isolation (`3.0.48+151`)
 
 The Flutter SDK clears the Zerodha WebView cookie jar, cache and local storage

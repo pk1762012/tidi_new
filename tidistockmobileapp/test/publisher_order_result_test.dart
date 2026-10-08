@@ -298,6 +298,50 @@ void main() {
     );
   });
 
+  group('portal fallback respects a specific broker reason (2026-10-08 ICICI)', () {
+    OrderResult icici(String message) => OrderResult.fromJson({
+      'symbol': 'IDEA-EQ',
+      'transactionType': 'SELL',
+      'quantity': 3,
+      'orderStatus': 'FAILURE',
+      'orderStatusMessage': message,
+    });
+
+    for (final message in [
+      'Orders not allowed between 15:15 and 15:20:',
+      'IOC Order for this stock is allowed in Normal Session only.:',
+      'Insufficient funds',
+    ]) {
+      test('"$message" does not open EDIS recovery', () {
+        expect(
+          shouldRecoverPortalSellAuthorization(
+            brokerName: 'ICICI Direct',
+            expectedSellCount: 1,
+            results: [icici(message)],
+          ),
+          isFalse,
+        );
+      });
+    }
+
+    for (final message in [
+      'Insufficient Mandate Qty: Please visit the Demat Allocation page to Add Mandate',
+      'FAILURE',
+      'Order rejected',
+    ]) {
+      test('"$message" still opens EDIS recovery', () {
+        expect(
+          shouldRecoverPortalSellAuthorization(
+            brokerName: 'ICICI Direct',
+            expectedSellCount: 1,
+            results: [icici(message)],
+          ),
+          isTrue,
+        );
+      });
+    }
+  });
+
   test('partial authorization rejection exposes only unfilled quantity', () {
     final row = OrderResult.fromJson({
       'symbol': 'IDEA',

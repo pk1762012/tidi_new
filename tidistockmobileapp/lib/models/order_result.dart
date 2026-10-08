@@ -346,9 +346,46 @@ bool shouldRecoverPortalSellAuthorization({
         row.isFailed &&
         row.effectiveFilledQuantity == 0 &&
         allowed.contains(row.classification) &&
-        !_isStaticIpRejection(row),
+        !_isStaticIpRejection(row) &&
+        _reasonPermitsSellAuthorizationFallback(row),
   );
 }
+
+/// The fallback exists because some portal brokers return only a bare
+/// FAILURE. When the broker DID say why — "Orders not allowed between 15:15
+/// and 15:20", "IOC Order … allowed in Normal Session only", insufficient
+/// funds, a circuit band — that reason is positive evidence the refusal was
+/// not about sell authorization, and sending the customer to the EDIS screen
+/// (2026-10-08 Tidi ICICI report, after the mandate had already been added)
+/// hides the real cause. Only a generic/empty message, or one that itself
+/// names the authorization rail, may fall back to EDIS recovery.
+bool _reasonPermitsSellAuthorizationFallback(OrderResult row) {
+  final message = (row.message ?? '').trim().toLowerCase();
+  if (message.isEmpty || _genericFailureMessages.contains(message)) {
+    return true;
+  }
+  return _sellAuthorizationWords.any(message.contains);
+}
+
+const _genericFailureMessages = <String>{
+  'failure',
+  'failed',
+  'rejected',
+  'error',
+  'order rejected',
+  'order failed',
+  'order failure',
+};
+
+const _sellAuthorizationWords = <String>[
+  'mandate',
+  'edis',
+  'e-dis',
+  'tpin',
+  'ddpi',
+  'poa',
+  'sell auth',
+];
 
 /// A portal broker may return a generic failed row even when the actionable
 /// cause is its developer-app IP allowlist. That can never be repaired by

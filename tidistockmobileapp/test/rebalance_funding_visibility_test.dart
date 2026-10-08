@@ -281,8 +281,12 @@ void main() {
 
     test('the consent card carries the numbers the orange card had', () {
       final idx = page.indexOf('Widget _fundingConsentCard()');
-      final block = page.substring(idx, idx + 6000);
-      expect(block, contains("_infoRow(\n                  'Available today'"));
+      final block = page.substring(idx, idx + 7000);
+      // Held shares and spendable cash are separate rows; a single
+      // "Available today" budget read as buying power (2026-10-08 Fyers).
+      expect(block, isNot(contains("'Available today'")));
+      expect(block, contains("'Already invested in this portfolio'"));
+      expect(block, contains("'Cash available at broker'"));
       expect(block, contains("'Amount still needed'"));
       expect(block, contains('Investment target:'));
     });

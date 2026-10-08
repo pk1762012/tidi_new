@@ -150,8 +150,10 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   bool _canAttemptWithInsufficientFunds = false;
   double? _fundingDesiredAmount; // what the full plan needs
   double?
-  _fundingFundedAmount; // what is available today (cash + sale proceeds)
-  double? _fundingShortfall; // desired - funded
+  _fundingFundedAmount; // calculation budget: holdings in this model + cash
+  double? _fundingShortfall; // server's remaining funding requirement
+  double? _fundingAvailableCash; // spendable broker cash
+  double? _fundingInvestedValue; // verified value already in this model
   bool _reducingFunding = false;
 
   // Non-blocking funding disclosure (Alphab2bapp LowFundsRebalanceWarning
@@ -1381,6 +1383,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     _fundingDesiredAmount = fundingReview.desiredAmount;
     _fundingFundedAmount = fundingReview.fundedAmount;
     _fundingShortfall = fundingReview.shortfall;
+    _fundingAvailableCash = fundingReview.availableCash;
+    _fundingInvestedValue = fundingReview.investedValue;
     _noActionRequired = _contractActionCode == 'NONE';
     _calculatedPlanId = plan['id']?.toString();
     _calculatedPlanVersion = plan['version'];
@@ -3177,8 +3181,8 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         title: Text(_contractTitle ?? 'Investment amount needs review'),
         content: Text(
           'Your full plan needs ${_inr(_fundingDesiredAmount)} but only '
-          '${_inr(_fundingFundedAmount)} is available today (cash + sale '
-          'proceeds). Add ${_inr(_fundingShortfall)} to include everything'
+          '${_inr(_fundingFundedAmount)} is in this calculation (shares already '
+          'held in this portfolio plus broker cash). Add ${_inr(_fundingShortfall)} to include everything'
           '${canContinue
               ? ', or continue with available funds for this calculation'
               : canAttempt
@@ -3886,12 +3890,35 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             ),
             child: Column(
               children: [
-                _infoRow(
-                  'Available today',
-                  _inr(_fundingFundedAmount),
-                  Colors.grey.shade700,
-                ),
-                const SizedBox(height: 6),
+                // Split the calculation budget so held shares are never read
+                // as buying power (2026-10-08 Tidi Fyers: "Available today
+                // ₹104" while broker cash was ₹0.90).
+                if (_fundingInvestedValue != null ||
+                    _fundingAvailableCash != null) ...[
+                  if (_fundingInvestedValue != null) ...[
+                    _infoRow(
+                      'Already invested in this portfolio',
+                      _inr(_fundingInvestedValue),
+                      Colors.grey.shade700,
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  if (_fundingAvailableCash != null) ...[
+                    _infoRow(
+                      'Cash available at broker',
+                      _inr(_fundingAvailableCash),
+                      Colors.grey.shade700,
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                ] else ...[
+                  _infoRow(
+                    'In this calculation',
+                    _inr(_fundingFundedAmount),
+                    Colors.grey.shade700,
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 _infoRow(
                   'Amount still needed',
                   _inr(_fundingShortfall),
