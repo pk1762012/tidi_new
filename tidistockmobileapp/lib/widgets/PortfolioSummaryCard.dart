@@ -57,6 +57,7 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    rebalanceStatusRefreshSignal.addListener(_refreshLiveRebalanceStatus);
     _loadData();
     _statusRefreshTimer = Timer.periodic(
       const Duration(seconds: 60),
@@ -67,6 +68,7 @@ class _PortfolioSummaryCardState extends State<PortfolioSummaryCard>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    rebalanceStatusRefreshSignal.removeListener(_refreshLiveRebalanceStatus);
     _statusRefreshTimer?.cancel();
     super.dispose();
   }

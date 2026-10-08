@@ -1,5 +1,26 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-08 — Retry visibility: held-back legs, carried fills, Back to Home (QA #16–#19)
+
+Broker truth for Prince's Dhan `test` run (7 Oct, plan `rbp_c57a65f0…` then
+repair `rbp_…` attempt 1): attempt 1 placed PCJEWELLER SELL 13, ESSARSHPNG BUY
+10, FOODSIN BUY 2; ESSEX BUY 2 failed (DH-905). IDEA-EQ BUY 7 was held back by
+the server (`needsFundsBuys`, `insufficient_funds_after_settlement`) and
+offered by Check & Retry as a FUNDING_PENDING leg, where it filled. **Nothing
+was ordered twice** — the retry plan held exactly ESSEX + IDEA.
+
+- **#18** `lib/models/held_back_legs.dart` parses `needsFundsBuys` /
+  `deferredT1Buys` (cash rows excluded). The review low-funds note names them
+  and `ExecutionStatusPage(heldBackLegs:)` shows a "Not placed yet: waiting for
+  funds" card on Trade Details.
+- **#19** `mergeRecoveryDisplayResults` keeps earlier fills beside a retry by
+  design; those rows now carry `carriedForward` (kept through `toApiJson`) and
+  render "Placed in the earlier attempt · not ordered again".
+- **#16/#17** every "Back to Home" goes through `_backToHome()`: pop to the
+  shell, then `requestRebalanceStatusRefresh()`. `HomeScreen` switches to tab 0
+  (it previously kept the portfolio tab open) and `PortfolioSummaryCard`
+  re-reads status immediately, so the card already shows Retry / Repair.
+
 ## 2026-10-08 — ICICI timing refusals are not sell authorization; funding card splits cash from holdings
 
 **ICICI.** `shouldRecoverPortalSellAuthorization` (`lib/models/order_result.dart`)

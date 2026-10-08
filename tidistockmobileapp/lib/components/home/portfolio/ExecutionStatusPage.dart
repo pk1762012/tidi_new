@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart' show AqSdkScope;
 import 'package:intl/intl.dart';
+import 'package:tidistockmobileapp/models/held_back_legs.dart';
+import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/order_result.dart';
@@ -53,6 +55,10 @@ class ExecutionStatusPage extends StatefulWidget {
   /// presentation only and are never resubmitted.
   final List<Map<String, dynamic>> priorOrderResults;
 
+  /// BUY quantity the server held back from this basket for funds or
+  /// settlement. Shown, never placed from here (Tidi QA #18).
+  final List<Map<String, dynamic>> heldBackLegs;
+
   const ExecutionStatusPage({
     super.key,
     required this.portfolio,
@@ -68,6 +74,7 @@ class ExecutionStatusPage extends StatefulWidget {
     this.brokerName,
     this.sdkResult,
     this.priorOrderResults = const [],
+    this.heldBackLegs = const [],
   });
 
   @override
@@ -2016,6 +2023,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 if (_state != 'confirm') ...[
                   const SizedBox(height: 8),
                   ...results.map((r) => _orderResultCard(r)),
+                  if (_heldBackLegs.isNotEmpty) _heldBackCard(),
                 ],
 
                 // Skeleton cards while executing
@@ -2477,6 +2485,57 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   // Order result card — matches RGX style
   // ---------------------------------------------------------------------------
 
+  /// Return to Home and make its rebalance card re-read status now, so a
+  /// failed/partial leg shows as Retry/Repair there (Tidi QA #16/#17).
+  void _backToHome() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    requestRebalanceStatusRefresh();
+  }
+
+  List<HeldBackLeg> get _heldBackLegs => [
+    for (final row in widget.heldBackLegs) HeldBackLeg.fromJson(row),
+  ];
+
+  Widget _heldBackCard() {
+    final legs = _heldBackLegs;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Not placed yet: waiting for funds',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF92400E),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${describeHeldBackLegs(legs)} '
+            '${legs.length == 1 ? 'was' : 'were'} held back because your '
+            'broker did not yet have enough buying power. Check & Retry will '
+            'offer ${legs.length == 1 ? 'it' : 'them'} once funds are '
+            'available, including proceeds from today\'s sales.',
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.45,
+              color: Color(0xFF92400E),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _orderResultCard(OrderResult result) {
     final isSuccess = result.isSuccess;
     final isPending = result.status == 'pending';
@@ -2592,6 +2651,18 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
             ],
           ),
+
+          if (result.carriedForward) ...[
+            const SizedBox(height: 3),
+            Text(
+              'Placed in the earlier attempt · not ordered again',
+              style: TextStyle(
+                fontSize: 11,
+                fontStyle: FontStyle.italic,
+                color: Colors.grey.shade700,
+              ),
+            ),
+          ],
 
           // Row 2: requested and actually filled quantity
           const SizedBox(height: 2),
@@ -3194,7 +3265,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
               child: OutlinedButton(
                 onPressed: () =>
-                    Navigator.of(context).popUntil((route) => route.isFirst),
+                    _backToHome(),
                 child: const Text('Back to Home'),
               ),
             ),
@@ -3261,7 +3332,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                 ),
                 child: OutlinedButton(
                   onPressed: () =>
-                      Navigator.of(context).popUntil((route) => route.isFirst),
+                      _backToHome(),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFF1A237E)),
                     shape: RoundedRectangleBorder(
@@ -3575,7 +3646,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
               ),
               child: OutlinedButton(
                 onPressed: () {
-                  Navigator.of(context).popUntil((route) => route.isFirst);
+                  _backToHome();
                 },
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: Color(0xFF1A237E)),

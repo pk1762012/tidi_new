@@ -186,7 +186,7 @@ void main() {
       expect(
         block,
         contains(
-          'if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;',
+          'if (addFunds <= 1 &&\n        todayGap <= 1 &&\n        !_fundingAdjusted &&\n        _heldBackLegs.isEmpty) {\n      return null;',
         ),
       );
       expect(block, contains('if (_fundingReviewVisible) return null;'));

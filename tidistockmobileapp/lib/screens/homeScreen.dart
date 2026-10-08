@@ -71,7 +71,20 @@ class HomeScreenState extends State<HomeScreen> {
     AqApiService.ensureAqRegistration();
     NotificationInboxService.refreshUnreadCount();
     NotificationInboxService.openRequested.addListener(_handleInboxOpenRequest);
+    rebalanceStatusRefreshSignal.addListener(_showHomeTab);
     WidgetsBinding.instance.addPostFrameCallback((_) => _handleInboxOpenRequest());
+  }
+
+  /// "Back to Home" from an execution screen pops to this shell, which kept
+  /// whatever tab was open (often the portfolio tab). Switch to the Home tab,
+  /// whose rebalance card offers Retry / Repair (Tidi QA #16/#17).
+  void _showHomeTab() {
+    if (!mounted) return;
+    setState(() {
+      currentIndex = 0;
+      currentMenu = _menuMap[0];
+    });
+    _loadRebalanceAlerts();
   }
 
   void _handleInboxOpenRequest() {
@@ -89,6 +102,7 @@ class HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     NotificationInboxService.openRequested.removeListener(_handleInboxOpenRequest);
+    rebalanceStatusRefreshSignal.removeListener(_showHomeTab);
     super.dispose();
   }
 

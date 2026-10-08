@@ -5,6 +5,7 @@ import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
     show AqSdkScope, OrchestrationError, SdkRequestError;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import 'package:tidistockmobileapp/models/held_back_legs.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/dhan_edis_authorization.dart';
 import 'package:tidistockmobileapp/utils/market_hours.dart';
@@ -163,6 +164,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   double? _fundingGapToday;
   double? _modelBuyingPower; // model-admitted buying power, NOT account cash
   bool _fundingAdjusted = false;
+  List<HeldBackLeg> _heldBackLegs = const [];
 
   // Connected broker (cached after initial check)
   BrokerConnection? _connectedBroker;
@@ -1329,6 +1331,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     _additionalFundsRequired = _asDouble(data['additionalFundsRequired']);
     _fundingGapToday = _asDouble(data['fundingGapToday']);
     _fundingAdjusted = data['fundingAdjusted'] == true;
+    _heldBackLegs = parseHeldBackLegs(data);
     final margin = data['marginProjection'];
     final marginMap = margin is Map
         ? Map<String, dynamic>.from(margin)
@@ -2318,6 +2321,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
             brokerName: connectedBroker.broker,
             sdkResult: result,
             priorOrderResults: widget.priorOrderResults,
+            heldBackLegs: [for (final leg in _heldBackLegs) leg.toJson()],
           ),
         ),
       );
@@ -4000,10 +4004,15 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     if (_fundingReviewVisible) return null;
     final addFunds = _additionalFundsRequired ?? 0;
     final todayGap = _fundingGapToday ?? 0;
-    if (addFunds <= 1 && todayGap <= 1 && !_fundingAdjusted) return null;
+    if (addFunds <= 1 &&
+        todayGap <= 1 &&
+        !_fundingAdjusted &&
+        _heldBackLegs.isEmpty) {
+      return null;
+    }
     if (!_hasExecutableActions) return null;
 
-    final String body;
+    String body;
     if (addFunds > 1) {
       body =
           'You can continue with the orders shown. They have already been '
@@ -4021,6 +4030,14 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
           'Basket adjusted to available funds. The quantities shown fit '
           'broker-verified buying power; review the remaining quantity when '
           'funds are available.';
+    }
+    // Name the held-back stocks so a leg that Check & Retry offers later is
+    // not mistaken for one that went missing (Tidi QA #18).
+    if (_heldBackLegs.isNotEmpty) {
+      body =
+          '$body\n\nNot in this basket yet: '
+          '${describeHeldBackLegs(_heldBackLegs)}. Check & Retry will offer '
+          'them once funds are available.';
     }
 
     return Container(

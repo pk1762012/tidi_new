@@ -15,6 +15,12 @@ class OrderResult {
   final String? message;
   final String? classification;
 
+  /// Display-only: a confirmed row from an EARLIER batch, shown beside a
+  /// retry so the customer sees the whole basket. It was not re-submitted.
+  /// Without a label these rows read as freshly generated orders (Tidi QA
+  /// #19, 2026-10-07 Dhan retry: PCJEWELLER/ESSARSHPNG/FOODSIN).
+  final bool carriedForward;
+
   OrderResult({
     required this.symbol,
     required this.transactionType,
@@ -31,6 +37,7 @@ class OrderResult {
     this.brokerStatus,
     this.message,
     this.classification,
+    this.carriedForward = false,
   });
 
   factory OrderResult.fromJson(Map<String, dynamic> json) {
@@ -130,8 +137,28 @@ class OrderResult {
           json['message'],
       classification: (json['classification'] ?? json['errorClassification'])
           ?.toString(),
+      carriedForward: json['carriedForward'] == true,
     );
   }
+
+  OrderResult asCarriedForward() => OrderResult(
+    symbol: symbol,
+    transactionType: transactionType,
+    quantity: quantity,
+    filledQuantity: filledQuantity,
+    unfilledQuantity: unfilledQuantity,
+    price: price,
+    orderId: orderId,
+    publisherTag: publisherTag,
+    status: status,
+    exchange: exchange,
+    productType: productType,
+    orderType: orderType,
+    brokerStatus: brokerStatus,
+    message: message,
+    classification: classification,
+    carriedForward: true,
+  );
 
   static double? _safeDouble(dynamic value) {
     if (value == null) return null;
@@ -273,6 +300,7 @@ class OrderResult {
               : (status == 'pending' ? 'pending' : 'failed')),
     'orderStatusMessage': message ?? '',
     if (classification != null) 'classification': classification,
+    if (carriedForward) 'carriedForward': true,
   };
 
   bool get isSuccess => status == 'success';
@@ -473,7 +501,8 @@ List<OrderResult> mergeRecoveryDisplayResults(
   final currentKeys = current.map(key).toSet();
   return [
     for (final row in previous)
-      if (row.isSuccess && !currentKeys.contains(key(row))) row,
+      if (row.isSuccess && !currentKeys.contains(key(row)))
+        row.carriedForward ? row : row.asCarriedForward(),
     ...current,
   ];
 }

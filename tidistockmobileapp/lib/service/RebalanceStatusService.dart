@@ -7,6 +7,14 @@ import 'ApiService.dart';
 import 'AqApiService.dart';
 import 'CacheService.dart';
 
+/// Bumped when an execution screen returns the customer to Home, so the Home
+/// rebalance card re-reads status immediately instead of waiting for its
+/// 60 s timer. "Back to Home" must land on a card that already says
+/// "Partially Executed — Retry" / "Repair Portfolio" (Tidi QA #16/#17).
+final ValueNotifier<int> rebalanceStatusRefreshSignal = ValueNotifier<int>(0);
+
+void requestRebalanceStatusRefresh() => rebalanceStatusRefreshSignal.value++;
+
 /// Color-coded card states matching the rgx_app rebalance flow.
 enum RebalanceCardState {
   pending, // Blue — "View and act"
