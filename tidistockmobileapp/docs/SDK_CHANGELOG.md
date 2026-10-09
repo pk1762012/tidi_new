@@ -1,5 +1,21 @@
 # Mobile SDK Consumer Changelog
 
+## 9 October 2026 — 3.0.52 (155): Dhan reconnect dead end fixed
+
+SDK `fec0929`. After backing out of Dhan's login page (or after a failed
+connect), the Connect screen's button sent `PUT /sdk/v1/connections/Dhan/
+update-credentials`, which the backend refuses (`update_credentials_not_applicable`,
+HTTP 400) — every retry failed. The Dhan/AliceBlue/Zerodha/Axis schemas
+inherited the `updateCredentials` default; they now use `connect`, so the
+button goes straight to the broker's login page (React Native already did).
+Includes everything in 3.0.51. Tests: Tidi 170/170, Flutter SDK 212/212.
+
+QA build, screenshot protection off. Signed artifact:
+`Tidi-Wealth-3.0.52-155-Dhan-Reconnect-QA.apk`, version `3.0.52` / code `155`,
+signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK SHA-256
+`5c1a68b0e946812e509bb2fde9604869ae36438d4b9cf10611d24b529e1eda26`.
+
 ## 8 October 2026 — 3.0.51 (154): Prince QA retest build (ICICI, Fyers, #16–#19)
 
 Tidi `6bee333` + `0dd5250`; SDK unchanged at `94b76f2`; ccxt `ca53369b`
