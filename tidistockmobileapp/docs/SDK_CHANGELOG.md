@@ -1,5 +1,22 @@
 # Mobile SDK Consumer Changelog
 
+## 9 October 2026 — 3.0.54 (157): client-side SELL filter removed
+
+Tidi `7781c15`. `RebalanceReviewPage` no longer reads
+`/api/user/holdings/:broker` to drop SELL legs the phone thinks are not held.
+The server caps every SELL at the live broker holding at order time; a client
+copy could only disagree and silently remove an approved exit. It never ran
+in production (the route 500'd on every call until aq_backend `a73d20a8`,
+deployed 2026-10-09 08:13 UTC, fixed it), so customer behaviour is unchanged.
+Pinned by `test/no_client_sell_holdings_filter_test.dart`. Includes 3.0.51–3.0.53.
+Tests: Tidi 174/174.
+
+QA build, screenshot protection off. Signed artifact:
+`Tidi-Wealth-3.0.54-157-No-Client-Sell-Filter-QA.apk`, version `3.0.54` / code
+`157`, signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK SHA-256
+`73db75a8bdca146233020d4900b553d86ef454502a77894f56b1fe55cd4949e5`.
+
 ## 9 October 2026 — 3.0.53 (156): Fyers and Angel One eDIS requests fixed
 
 Tidi QA: a Fyers customer with eDIS enabled got "Authorization Failed — Failed
