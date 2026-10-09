@@ -67,7 +67,7 @@ pending; mocked checks and an APK build do not establish broker certification.
 No customer-data migration or order-placement change is part of this correction.
 
 
-> **Last updated**: 2026-10-08
+> **Last updated**: 2026-10-09
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -76,6 +76,7 @@ No customer-data migration or order-placement change is part of this correction.
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-10-09 | **Stock lifecycle notifications joined the durable inbox rail.** Creating or booking a stock recommendation, and adding or removing a portfolio stock, now snapshots the payment-independent reachable-device audience before queued direct-token Firebase delivery. Each send produces recipient-level accepted/failed/stale-token evidence; the completed stock mutation remains successful if notification setup fails and reports that state separately. Backend `b389f1a`. | Tidi backend stock/admin/controller services; §10 Durable Notification Inbox |
 | 2026-10-08 | **Configurable screenshot protection (`3.0.50+153`).** Normal builds retain `FLAG_SECURE`; explicitly authorized QA/support APKs may compile with `SCREEN_PROTECTION_ENABLED=false`, which clears the native flag on every protection call. | `lib/service/ScreenProtectionService.dart`, `test/screen_protection_config_test.dart`, `pubspec.yaml` |
 | 2026-10-05 | Tidi aligns Angel One authentication with the September 29 personal-key rollout; signed 3.0.45+148 APK. | §10 Broker Authentication; `aca4b98` |
 | 2026-09-29 | **Broker-confirmed Repair truth (`3.0.36+139`).** Repair refreshes live broker cash before showing a funding gap; sufficient cash changes the panel and leg to **Funds verified — ready to execute**. Execution results retain Upstox's broker order id, raw OPEN state, LIMIT/BSE conversion and limit price, so an accepted working order is never described as an unconfirmed MARKET/NSE submission. | `RebalanceReviewPage.dart`, `ExecutionStatusPage.dart`, `order_result.dart`, aq_mobile_sdk Flutter result normalization |
@@ -339,11 +340,17 @@ AQ_CCXT_WS_URL=wss://websocket.alphaquark.in/ltp       # LTP WS
 
 ### Durable Notification Inbox
 
-The admin sender remains under the web dashboard's User Management page. On a
-single-user or segmented send, the Tidi backend first creates one
-`app_notifications` row and one `app_notification_recipients` row per reachable
-user in the audience snapshot, then calls Firebase. This ordering guarantees
-that a provider failure cannot make the message disappear from the app inbox.
+The admin sender remains under the web dashboard's User Management page. Admin
+single-user/segmented sends and stock lifecycle events (recommendation create or
+book, portfolio add or remove) first create one `app_notifications` row and one
+`app_notification_recipients` row per reachable user in the audience snapshot,
+then call Firebase. This ordering guarantees that a provider failure cannot
+make the message disappear from the app inbox. Stock lifecycle sends use queued
+direct-token multicast so they produce accepted/failed counts and stale-token
+cleanup instead of the former unobservable topic-only send. The stock mutation
+does not become a false HTTP failure if notification setup fails; its response
+reports `notification.state=queue_failed` separately.
+
 The snapshot is based on the same payment-independent reachable-device audience
 used for push delivery; "No active plan" includes never-paid and expired users.
 
@@ -361,7 +368,9 @@ refresh the badge; tapping a generic push from background or terminated state
 opens the inbox after the authenticated Home screen is ready. Rebalance pushes
 retain their specialized rebalance route. Messages sent before the persistence
 migration have delivery audits but no recipient snapshot and therefore do not
-appear retroactively.
+appear retroactively. Stock lifecycle topic sends made before backend `b389f1a`
+have neither recipient snapshots nor per-device delivery audits and cannot be
+reconstructed retroactively.
 
 ### Remote Config (AdvisorConfigService)
 
