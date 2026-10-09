@@ -1977,75 +1977,12 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
     }
 
-    // --- Holdings validation: filter sell orders with 0 broker holdings ---
-    final hasSellOrders = orders.any((o) => o['transactionType'] == 'SELL');
-    if (hasSellOrders) {
-      try {
-        final holdingsResp = await AqApiService.instance.getBrokerHoldings(
-          email: widget.email,
-          broker: connectedBroker.broker,
-        );
-        if (holdingsResp.statusCode == 200) {
-          final holdingsData = jsonDecode(holdingsResp.body);
-          final holdingsList = _parseBrokerHoldings(holdingsData);
-
-          // CRITICAL: only filter if we got a non-empty holdings map.
-          // An empty map means the API returned an unexpected format —
-          // trust server-side validation instead of filtering out all sells.
-          if (holdingsList.isNotEmpty) {
-            final removedSymbols = <String>[];
-            orders.removeWhere((order) {
-              if (order['transactionType'] != 'SELL') return false;
-              final sym = (order['symbol'] ?? '').toString();
-              final held =
-                  holdingsList[sym] ?? holdingsList[_normalizeSymbol(sym)] ?? 0;
-              if (held <= 0) {
-                removedSymbols.add(sym);
-                return true;
-              }
-              return false;
-            });
-
-            if (removedSymbols.isNotEmpty && mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    "Removed ${removedSymbols.length} sell order(s) — not held in ${connectedBroker.broker}: "
-                    "${removedSymbols.join(', ')}",
-                  ),
-                  duration: const Duration(seconds: 5),
-                  backgroundColor: Colors.orange.shade700,
-                ),
-              );
-            }
-          } else {
-            debugPrint(
-              '[RebalanceReview] Holdings API returned 200 but empty/unparseable — '
-              'skipping client-side sell filter, trusting server validation.',
-            );
-          }
-        } else {
-          // Non-200 from holdings API → log warning but don't block.
-          debugPrint(
-            '[RebalanceReview] Holdings API returned ${holdingsResp.statusCode} '
-            'for ${connectedBroker.broker} — relying on qty=0 pre-filter only.',
-          );
-        }
-      } catch (e) {
-        debugPrint('[RebalanceReview] Holdings validation error: $e');
-      }
-
-      if (!mounted) return;
-
-      if (orders.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("No valid trades remaining after holdings check."),
-          ),
-        );
-        return;
-      }
-    }
+    // No client-side SELL filter by broker holdings (removed 2026-10-09).
+    // The server is authoritative at order time: process-trade caps every
+    // SELL at the live broker holding, verifies the frozen plan and
+    // re-checks Repair. A phone-side copy can only disagree with that and
+    // silently drop a SELL the server approved. It never actually ran: the
+    // Node /api/user/holdings/:broker route it read 500'd on every call.
 
     // --- EDIS / DDPI / TPIN check for all brokers with sell orders ---
     final hasSellOrdersAfterFilter = orders.any(
@@ -2682,56 +2619,6 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
     }
   }
 
-  /// Parse broker holdings response into a symbol → quantity map.
-  Map<String, double> _parseBrokerHoldings(dynamic data) {
-    final holdings = <String, double>{};
-    List<dynamic> list = [];
-
-    if (data is List) {
-      list = data;
-    } else if (data is Map) {
-      // Try nested shapes in order of specificity:
-      //   1. { data: { holdings: [...] } }  ← real backend response
-      //   2. { data: [...] }
-      //   3. { holdings: [...] }
-      //   4. Fallback to empty
-      final d = data['data'];
-      if (d is Map && d['holdings'] is List) {
-        list = d['holdings'];
-      } else if (d is List) {
-        list = d;
-      } else if (data['holdings'] is List) {
-        list = data['holdings'];
-      }
-    }
-
-    for (final h in list) {
-      if (h is! Map) continue;
-      final symbol =
-          (h['tradingsymbol'] ?? h['tradingSymbol'] ?? h['symbol'] ?? '')
-              .toString();
-      final qty = (h['quantity'] ?? h['qty'] ?? h['t1_quantity'] ?? 0);
-      final dQty = (qty is num)
-          ? qty.toDouble()
-          : double.tryParse(qty.toString()) ?? 0;
-      if (symbol.isNotEmpty) {
-        holdings[symbol] = (holdings[symbol] ?? 0) + dQty;
-        // Also store normalized version
-        holdings[_normalizeSymbol(symbol)] =
-            (holdings[_normalizeSymbol(symbol)] ?? 0) + dQty;
-      }
-    }
-    return holdings;
-  }
-
-  /// Normalize a trading symbol: strip exchange suffixes like -EQ, .NS etc.
-  String _normalizeSymbol(String symbol) {
-    return symbol
-        .replaceAll(RegExp(r'[-.]EQ$', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\.NS$', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\.BSE$', caseSensitive: false), '')
-        .trim();
-  }
 
   /// Execute orders in DummyBroker mode (matching alphab2b DummyBrokerHoldingConfirmation.js)
   /// Uses OrderExecutionService.executeDummyBrokerOrders which calls:
