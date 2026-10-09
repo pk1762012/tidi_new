@@ -1,5 +1,30 @@
 # Mobile SDK Consumer Changelog
 
+## 9 October 2026 — 3.0.53 (156): Fyers and Angel One eDIS requests fixed
+
+Tidi QA: a Fyers customer with eDIS enabled got "Authorization Failed — Failed
+to get holdings form (401)". `fyersGenerateTpin` / `fyersSubmitHoldings`
+posted to ccxt with only `Content-Type`; ccxt guards `/fyers/tpin` and
+`/fyers/submit-holdings` with `@validate_token`, so every call was a 401 (nginx
+07:52:12/13 UTC). They now send `_headers()` (signed `aq-encrypted-key` +
+`X-Advisor-Subdomain`). Same class: `angelOneVerifyDis` called the
+non-existent `/angelone/verify-dis`, unsigned and without `userEmail`; it now
+calls `/angelone/verify-edis` (response shape unchanged: `edis`,
+`data.DPId/ReqId/TransDtls`). Pinned by `test/edis_ccxt_auth_headers_test.dart`
+(also asserts no ccxt call uses a bare Content-Type header). Tests: Tidi 173/173.
+
+Not changed (follow-up): Node `GET /api/user/holdings/:broker` has 500'd on
+every call since 2026-01-01 (`res.json` of an axios response — circular JSON).
+Its only caller is the pre-trade SELL filter in `RebalanceReviewPage`, which is
+fail-open on non-200; fixing the route would activate an untested filter that
+removes SELL legs, so it needs its own tested change.
+
+QA build, screenshot protection off. Signed artifact:
+`Tidi-Wealth-3.0.53-156-eDIS-Auth-QA.apk`, version `3.0.53` / code `156`,
+signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK SHA-256
+`5f1d4c57a3e4ae62bb00cba9a59b3505bc7101acffea46c934bdf0f554422a4b`.
+
 ## 9 October 2026 — 3.0.52 (155): Dhan reconnect dead end fixed
 
 SDK `fec0929`. After backing out of Dhan's login page (or after a failed

@@ -470,6 +470,7 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
     final verifyResp = await AqApiService.instance.angelOneVerifyDis(
       clientId: clientId,
       jwtToken: jwtToken,
+      email: widget.email,
     );
     debugPrint(
       '[EdisAuth:AngelOne] verify-dis status=${verifyResp.statusCode}',

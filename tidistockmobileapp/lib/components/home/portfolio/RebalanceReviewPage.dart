@@ -2671,6 +2671,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       final response = await AqApiService.instance.angelOneVerifyDis(
         clientId: clientId,
         jwtToken: accessToken,
+        email: widget.email,
       );
       if (response.statusCode != 200) return null;
       final data = jsonDecode(response.body);

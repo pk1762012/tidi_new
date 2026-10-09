@@ -1227,7 +1227,10 @@ class AqApiService {
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}fyers/tpin'),
-      headers: {'Content-Type': 'application/json'},
+      // ccxt guards this route with @validate_token; without the signed
+      // headers every call was a 401 (Tidi QA 2026-10-09, "Failed to get
+      // holdings form (401)" for a Fyers customer with eDIS enabled).
+      headers: _headers(),
       body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
     );
   }
@@ -1240,7 +1243,7 @@ class AqApiService {
   }) async {
     return http.post(
       Uri.parse('${ccxtUrl}fyers/submit-holdings'),
-      headers: {'Content-Type': 'application/json'},
+      headers: _headers(),
       body: jsonEncode({'clientId': clientId, 'accessToken': accessToken}),
     );
   }
@@ -1250,11 +1253,20 @@ class AqApiService {
   Future<http.Response> angelOneVerifyDis({
     required String clientId,
     required String jwtToken,
+    String? email,
   }) async {
+    // The ccxt route is /angelone/verify-edis (@validate_token +
+    // userEmail). The former /angelone/verify-dis path does not exist and
+    // was sent unsigned, so every check 404'd and fell back to "unknown".
     return http.post(
-      Uri.parse('${ccxtUrl}angelone/verify-dis'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'clientId': clientId, 'jwtToken': jwtToken}),
+      Uri.parse('${ccxtUrl}angelone/verify-edis'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': (email != null && email.isNotEmpty) ? email : userEmail,
+        'clientId': clientId,
+        'accessToken': jwtToken,
+        'jwtToken': jwtToken,
+      }),
     );
   }
 
