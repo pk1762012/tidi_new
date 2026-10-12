@@ -1,5 +1,24 @@
 # Mobile SDK Consumer Changelog
 
+## 12 October 2026 — 3.0.58 (161): Play Store release bundle
+
+Store build of the 3.0.55–3.0.57 changes:
+- Held buys show "WAITING FOR SELL", and the open-sell banner names the sell
+  and its price.
+- Fyers eDIS failures show a clear message.
+- The Fyers DDPI check runs before eDIS, so DDPI accounts are no longer forced
+  into it.
+
+Tidi `6ba0c2e` + version bump; SDK `17d0657`. **Screenshot protection ON**
+(default build, no dart-define).
+
+Signed artifact: `Tidi-Wealth-3.0.58-161-release.aab`, package
+`com.tidi.tidistockmobileapp`, version `3.0.58` / code `161`, upload-key
+certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`
+(CN=TIDI WEALTH), AAB SHA-256
+`7509fad6ad2b2698a7224840c0b068625031fc166836eb353d20a00f785c05fb`.
+
 ## 12 October 2026 — 3.0.57 (160): Fyers DDPI accounts are no longer forced into eDIS
 
 Tidi `89f94f9` + ccxt `d5cf45b3` (deployed). The real cause of "No EDIS form
