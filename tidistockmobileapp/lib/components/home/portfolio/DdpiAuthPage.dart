@@ -440,9 +440,16 @@ class _DdpiAuthPageState extends State<DdpiAuthPage> {
       if (htmlData is String && htmlData.isNotEmpty) {
         _setupWebViewHtml(htmlData);
       } else {
+        // ccxt explains a Fyers-side failure (e.g. code -99 with no broker
+        // text, tidi 2026-10-12) — show that, not a generic dead end.
+        final serverMessage = data is Map
+            ? (data['message']?.toString().trim() ?? '')
+            : '';
         setState(() {
           _state = 'error';
-          _errorMessage = 'No EDIS form received from Fyers.';
+          _errorMessage = serverMessage.isNotEmpty
+              ? serverMessage
+              : 'No EDIS form received from Fyers.';
         });
       }
     } else {
