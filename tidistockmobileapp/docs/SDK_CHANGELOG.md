@@ -1,5 +1,25 @@
 # Mobile SDK Consumer Changelog
 
+## 12 October 2026 — 3.0.56 (159): Fyers eDIS failures explain themselves
+
+Tidi `6047bb3` + ccxt `914e508a` (deployed). Fyers' eDIS host returned 502,
+then HTTP 400 `code -99` with an empty message, so the app said only "No EDIS
+form received from Fyers".
+
+- ccxt now keeps the broker code and returns retryable guidance: "Fyers'
+  eDIS service returned an error (code -99)… authorize the sell in the Fyers
+  app or try again later".
+- `DdpiAuthPage` shows that server message.
+- T1 shares are no longer sent for CDSL authorization.
+
+Includes 3.0.55. SDK `17d0657`. Tests: Tidi 180/180.
+
+QA build, screenshot protection off. Signed artifact:
+`Tidi-Wealth-3.0.56-159-Fyers-eDIS-Message-QA.apk`, version `3.0.56` / code
+`159`, signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK SHA-256
+`0e7a5d7b0c15b3a8dc0b946167be4bfdba0d064086a59a4be6580f099c38cb02`.
+
 ## 12 October 2026 — 3.0.55 (158): a slow sell no longer looks like failed buys
 
 Tidi `12c8a91` + SDK `17d0657`. Trigger: on a Zerodha rebalance, a thinly
