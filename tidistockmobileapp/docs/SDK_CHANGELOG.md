@@ -1,5 +1,24 @@
 # Mobile SDK Consumer Changelog
 
+## 12 October 2026 — 3.0.57 (160): Fyers DDPI accounts are no longer forced into eDIS
+
+Tidi `89f94f9` + ccxt `d5cf45b3` (deployed). The real cause of "No EDIS form
+received from Fyers": Fyers reported `ddpi_enabled: true` while our stored
+flag was false. The Fyers gate in `RebalanceReviewPage` forced eDIS, and
+Fyers refuses eDIS for a DDPI account (`-99`).
+
+- The gate now asks `POST /fyers/ddpi-status` before opening eDIS. A live
+  `true` places the SELL directly.
+- `false` or unknown keeps the existing eDIS flow (DDPI doc §7 rule).
+
+Includes 3.0.55–3.0.56. SDK `17d0657`. Tests: Tidi 184/184.
+
+QA build, screenshot protection off. Signed artifact:
+`Tidi-Wealth-3.0.57-160-Fyers-DDPI-QA.apk`, version `3.0.57` / code `160`,
+signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK SHA-256
+`fc53680f7da249b5d41db59cb8fe2bfc0dcc232cbd08a971ab52766d919a1637`.
+
 ## 12 October 2026 — 3.0.56 (159): Fyers eDIS failures explain themselves
 
 Tidi `6047bb3` + ccxt `914e508a` (deployed). Fyers' eDIS host returned 502,
