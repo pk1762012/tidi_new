@@ -1,5 +1,30 @@
 # Mobile SDK Consumer Changelog
 
+## 12 October 2026 — 3.0.55 (158): a slow sell no longer looks like failed buys
+
+Tidi `12c8a91` + SDK `17d0657`. Trigger: on a Zerodha rebalance, a thinly
+traded ESSARSHPNG LIMIT sell stayed OPEN for 17 minutes, and the two held
+buys read "FAILED".
+
+- **Held buys:** BUY legs held by the Publisher's sell-first gate now show
+  grey **WAITING FOR SELL** (`AWAITING_SELL_COMPLETION`), not red FAILED. A
+  repeated not-submitted snapshot can no longer repaint them red.
+- **Banner:** on `sell_pending` it names each open sell, its quantity and the
+  Kite limit (from the SDK's new `recovery.openSells`). It is rebuilt on
+  every poll, and flips to "Your sell orders are complete. Tap Check & Retry
+  Orders…" once the fill is seen.
+- **Server side** (already deployed): aq_backend `8ae22545` relabels the held
+  legs. ccxt `a443746a` plus tidi_Front_back `13c0bbc` send one push when a
+  late sell fill leaves the buys waiting.
+
+Tests: Tidi 180/180, SDK 213/213.
+
+QA build, screenshot protection off. Signed artifact:
+`Tidi-Wealth-3.0.55-158-Sell-Pending-Waiting-QA.apk`, version `3.0.55` / code
+`158`, signing-certificate SHA-256
+`10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`, APK SHA-256
+`168261c5366e8e7de409e424f6e4cd91cca9d80e71855c8dfa467f2586895b7a`.
+
 ## 9 October 2026 — 3.0.54 (157): client-side SELL filter removed
 
 Tidi `7781c15`. `RebalanceReviewPage` no longer reads
