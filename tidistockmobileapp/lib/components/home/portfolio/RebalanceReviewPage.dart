@@ -5,6 +5,7 @@ import 'package:aq_mobile_sdk/aq_mobile_sdk.dart'
     show AqSdkScope, OrchestrationError, SdkRequestError;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import 'package:tidistockmobileapp/models/fyers_ddpi.dart';
 import 'package:tidistockmobileapp/models/held_back_legs.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/dhan_edis_authorization.dart';
@@ -2053,8 +2054,18 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
         }
       } else if (brokerLower == 'fyers') {
         // Fyers exposes a standing DDPI flag as well as its session flow.
-        canSell =
+        // Our stored flag can lag the broker (2026-10-12: DDPI active at
+        // Fyers, false here → forced eDIS, which Fyers refuses with -99).
+        // Ask Fyers before opening eDIS; only a positive answer skips it.
+        final stored =
             effectiveBroker.ddpiEnabled || effectiveBroker.isAuthorizedForSell;
+        canSell = fyersCanSellWithoutEdis(
+          storedDdpiEnabled: effectiveBroker.ddpiEnabled,
+          storedAuthorizedForSell: effectiveBroker.isAuthorizedForSell,
+          liveDdpiEnabled: stored
+              ? null
+              : await _checkFyersDdpiStatus(effectiveBroker),
+        );
       } else {
         // Portal-authorized brokers (Upstox, ICICI, Kotak, HDFC, IIFL,
         // Motilal, Groww, Axis and AliceBlue) do not expose a reliable
@@ -2598,6 +2609,26 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
       }
     }
     return false;
+  }
+
+  Future<bool?> _checkFyersDdpiStatus(BrokerConnection broker) async {
+    try {
+      final clientId = broker.clientCode ?? '';
+      final accessToken = broker.jwtToken ?? '';
+      if (clientId.isEmpty || accessToken.isEmpty) return null;
+      final response = await AqApiService.instance
+          .fyersDdpiStatus(
+            clientId: clientId,
+            accessToken: accessToken,
+            email: widget.email,
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) return null;
+      return parseFyersDdpiStatus(jsonDecode(response.body));
+    } catch (error) {
+      debugPrint('[RebalanceReview] Fyers DDPI check unavailable: $error');
+      return null;
+    }
   }
 
   Future<bool?> _checkAngelOneEdisStatus(BrokerConnection broker) async {

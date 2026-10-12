@@ -1248,6 +1248,24 @@ class AqApiService {
     );
   }
 
+  /// Fyers: POST ccxt/fyers/ddpi-status — live standing-DDPI read from the
+  /// Fyers profile. Returns { status: 0, ddpi_enabled: true|false|null }.
+  Future<http.Response> fyersDdpiStatus({
+    required String clientId,
+    required String accessToken,
+    String? email,
+  }) async {
+    return http.post(
+      Uri.parse('${ccxtUrl}fyers/ddpi-status'),
+      headers: _headers(),
+      body: jsonEncode({
+        'userEmail': (email != null && email.isNotEmpty) ? email : userEmail,
+        'clientId': clientId,
+        'accessToken': accessToken,
+      }),
+    );
+  }
+
   /// Angel One: POST ccxt/angelone/verify-dis — checks EDIS status and gets CDSL form data.
   /// Returns { status: 0, edis: true/false, data: { DPId, ReqId, TransDtls } }
   Future<http.Response> angelOneVerifyDis({
