@@ -1,3 +1,6 @@
+/// Classification for a BUY held until the protected sells complete.
+const awaitingSellClassification = 'AWAITING_SELL_COMPLETION';
+
 class OrderResult {
   final String symbol;
   final String transactionType; // buy, sell
@@ -311,7 +314,15 @@ class OrderResult {
       classification == 'SELL_AUTH_REVOKED' ||
       classification == 'SELL_AUTH_REQUIRED';
 
-  bool get isNotAttempted => classification == 'DEPENDENT_LEG_NOT_ATTEMPTED';
+  /// A dependent leg that was deliberately never sent to the broker. Shown
+  /// grey with a pause icon, never as a red failure.
+  bool get isNotAttempted =>
+      classification == 'DEPENDENT_LEG_NOT_ATTEMPTED' || isAwaitingSell;
+
+  /// A BUY held by the Publisher's sell-first gate while a sell is still
+  /// working at the broker (2026-10-12: a slow ESSARSHPNG LIMIT sell made
+  /// both held buys read "FAILED"). It is waiting, not failed.
+  bool get isAwaitingSell => classification == awaitingSellClassification;
 
   /// Actual executed quantity. Legacy full-success rows did not carry a
   /// separate fill field, so only those safely fall back to requested qty.
@@ -521,12 +532,23 @@ List<OrderResult> mergePublisherOrderResults(
   };
   return [
     for (final row in current)
-      if (row.publisherTag != null && byTag.containsKey(row.publisherTag))
+      if (row.publisherTag != null &&
+          byTag.containsKey(row.publisherTag) &&
+          !_heldLegWithoutBrokerEvidence(row, byTag[row.publisherTag]!))
         byTag[row.publisherTag]!
       else
         row,
   ];
 }
+
+/// A held (never-sent) leg keeps its "waiting" presentation until the broker
+/// shows evidence of an order for it. A later snapshot that merely repeats
+/// "not submitted" must not repaint it as a red failure.
+bool _heldLegWithoutBrokerEvidence(OrderResult current, OrderResult polled) =>
+    current.isNotAttempted &&
+    polled.isFailed &&
+    (polled.orderId ?? '').isEmpty &&
+    polled.effectiveFilledQuantity == 0;
 
 /// Merge a portfolio poll into the batch currently shown on the execution
 /// screen without replacing it with a cumulative holdings snapshot.

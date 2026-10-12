@@ -10,6 +10,7 @@ import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
 import 'package:tidistockmobileapp/models/broker_connection.dart';
 import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/models/order_result.dart';
+import 'package:tidistockmobileapp/models/sell_pending_message.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/models/broker_config.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
@@ -92,6 +93,13 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   bool hasError = false;
   bool isBrokerError = false;
   String? errorMessage;
+
+  // SDK Publisher paused with `sell_pending`: a SELL is still working at the
+  // broker and every BUY is held. The banner is rebuilt from the live rows on
+  // every poll (see _refreshSellPendingMessage) so it names the open sell and
+  // flips to "sells complete" the moment the fill is seen.
+  bool _sellPending = false;
+  List<Map<String, dynamic>> _openSells = const [];
 
   // Rebalance plan freeze: true when the last attempt hit a 409 recompute
   // (dead plan_id) — drives a distinct "Review Again" UI instead of a
@@ -178,12 +186,30 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
 
   void _hydrateSdkResult(Map<String, dynamic> sdkResult) {
     final rows = (sdkResult['rows'] as List?) ?? const [];
+    final recoveryRaw = sdkResult['recovery'];
+    final recoveryReason = recoveryRaw is Map
+        ? recoveryRaw['reason']?.toString()
+        : null;
     final currentResults = rows.whereType<Map>().map((rawRow) {
       final row = Map<String, dynamic>.from(rawRow);
       final sdkStatus = (row['status'] ?? row['orderStatus'] ?? '')
           .toString()
           .trim()
           .toUpperCase();
+      // A BUY the Publisher never sent is waiting/withheld, not failed.
+      if (sdkStatus == 'NOT_SUBMITTED' &&
+          (row['transactionType'] ?? '').toString().toUpperCase() == 'BUY') {
+        if (recoveryReason == 'sell_pending') {
+          const waiting =
+              'Waiting for your sell to complete. This buy has not been '
+              'sent to Zerodha yet.';
+          row['classification'] = awaitingSellClassification;
+          row['orderStatusMessage'] = waiting;
+          row['rejectionReason'] = waiting;
+        } else {
+          row['classification'] ??= 'DEPENDENT_LEG_NOT_ATTEMPTED';
+        }
+      }
       // Keep the broker's raw orderStatus (for example OPEN) intact. `status`
       // is the SDK/UI classification; overwriting orderStatus here erased the
       // evidence that Upstox had already accepted a working order.
@@ -212,17 +238,29 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
     completedCount = results.length;
     final recovery = sdkResult['recovery'];
     if (recovery is Map) {
-      final reason = recovery['reason']?.toString();
-      errorMessage = reason == 'sell_pending'
-          ? 'Zerodha has not confirmed the sell yet, so buys remain paused. '
-                'Use Check & Retry Orders below: we verify Kite first and, '
-                'if no sell exists, prepare a fresh Repair basket.'
+      _sellPending = recoveryReason == 'sell_pending';
+      _openSells = ((recovery['openSells'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      errorMessage = _sellPending
+          ? null
           : recovery['message']?.toString();
+      _refreshSellPendingMessage();
     }
     hasError =
         results.any((row) => row.isFailed) ||
         sdkResult['executionState'] == 'paused';
     _state = 'done';
+  }
+
+  void _refreshSellPendingMessage() {
+    if (!_sellPending) return;
+    errorMessage = sellPendingBannerText(
+      results: results,
+      openSells: _openSells,
+      brokerName: _brokerLabel,
+    );
   }
 
   @override
@@ -359,6 +397,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
           setState(() {
             results = mergePublisherBrokerStatuses(results, brokerOrders);
             completedCount = results.length;
+            _refreshSellPendingMessage();
           });
         }
       }
@@ -456,6 +495,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
       }
     }
 
+    _refreshSellPendingMessage();
     if (mounted) setState(() {});
   }
 
@@ -2602,7 +2642,9 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          isNotAttempted
+                          result.isAwaitingSell
+                              ? 'WAITING FOR SELL'
+                              : isNotAttempted
                               ? 'NOT ATTEMPTED'
                               : isPartial
                               ? 'PARTLY FILLED'
