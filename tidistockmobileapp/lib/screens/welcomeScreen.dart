@@ -433,6 +433,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                             icon: Icon(passwordObscured ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                           ),
                           errorText: passError,
+                          errorMaxLines: 3,
                           prefixIcon: Icon(Icons.lock_outline),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                         ),
@@ -480,10 +481,16 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                               await _processFirebaseLogin(firebaseToken);
                             } on FirebaseAuthException catch (e) {
                               setStatePopup(() => submitting = false);
-                              if (e.code == 'user-not-found' || e.code == 'invalid-credential') {
+                              // Email-enumeration protection is ON for tidi-4af58, so a wrong
+                              // password (or an account with no password, e.g. Google-only)
+                              // comes back as 'invalid-credential', never 'user-not-found'.
+                              // Calling that "No account found" sent users into a
+                              // Sign In <-> Register loop (2026-10-13).
+                              if (e.code == 'user-not-found') {
                                 setStatePopup(() => emailError = "No account found. Register instead.");
-                              } else if (e.code == 'wrong-password') {
-                                setStatePopup(() => passError = "Wrong password.");
+                              } else if (e.code == 'invalid-credential' || e.code == 'wrong-password') {
+                                setStatePopup(() => passError =
+                                    "Incorrect email or password. Tap \"Forgot Password?\" to reset it, or use Google sign-in if you signed up with Google.");
                               } else if (e.code == 'email-already-in-use') {
                                 setStatePopup(() => emailError = "Email already registered. Sign in instead.");
                               } else if (e.code == 'weak-password') {
