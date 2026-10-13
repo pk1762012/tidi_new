@@ -14,7 +14,8 @@ name: iOS Build (TestFlight)
 # checked-out repo, i.e. $GITHUB_WORKSPACE/../alphaquark-mobile-sdk — so we clone
 # the (private) SDK repo there before `flutter pub get`.
 #
-# Required repo secrets (NONE are set yet — add them under Settings → Secrets):
+# Required repo secrets (none set as of 2026-10-13 — add them under Settings → Secrets).
+# Raw values / what is still missing: keys/TIDI/IOS/README.md (laptop-local):
 #   APP_STORE_CONNECT_API_KEY      App Store Connect API key (.p8 file CONTENTS)
 #   APP_STORE_CONNECT_ISSUER_ID    ASC API issuer id
 #   APP_STORE_CONNECT_KEY_ID       ASC API key id
@@ -31,13 +32,21 @@ name: iOS Build (TestFlight)
 
 on:
   workflow_dispatch:
+    inputs:
+      sdk_ref:
+        description: >-
+          Full alphaquark-mobile-sdk commit to build against. Use the SAME commit
+          as the matching Android release (see docs/SDK_CHANGELOG.md), so iOS and
+          Android ship identical SDK code. Leave empty only to use the pinned default.
+        required: false
+        default: ''
 
 env:
   APP_BUNDLE_ID: com.tidi.tidistock
   APP_DIR: tidistockmobileapp
   # Pin the reviewed Flutter SDK revision. Do not build money-moving code from
   # a floating branch head.
-  SDK_REF: 5bbfa77e5ac1818cbbc79e1c19bbef235770903b
+  SDK_REF: ${{ inputs.sdk_ref || '5bbfa77e5ac1818cbbc79e1c19bbef235770903b' }}
   # Force the standard Xcode toolchain (matches the RN workflows; avoids the
   # incomplete-toolchain Swift back-compat lib resolution failures under Xcode 26).
   TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
@@ -85,10 +94,15 @@ jobs:
           git clone --filter=blob:none --no-checkout \
             "https://x-access-token:${SDK_REPO_TOKEN}@github.com/alpha112233/alphaquark-mobile-sdk.git" \
             "$SDK_DIR"
+          if ! printf '%s' "$SDK_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "ERROR: sdk_ref must be a full 40-character commit SHA (got '$SDK_REF')."
+            exit 1
+          fi
           git -C "$SDK_DIR" fetch --depth 1 origin "$SDK_REF"
           git -C "$SDK_DIR" checkout --detach FETCH_HEAD
           test "$(git -C "$SDK_DIR" rev-parse HEAD)" = "$SDK_REF"
-          echo "SDK checked out at: $(cd "$SDK_DIR" && pwd)"
+          echo "SDK checked out at: $(cd "$SDK_DIR" && pwd) @ $SDK_REF"
+          echo "### SDK commit: \`$SDK_REF\`" >> "$GITHUB_STEP_SUMMARY"
           ls "$SDK_DIR/packages/flutter/pubspec.yaml"
 
       - name: Restore production environment
