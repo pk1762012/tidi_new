@@ -204,6 +204,24 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          # Manual signing goes on the Runner target ONLY. Passing
+          # PROVISIONING_PROFILE_SPECIFIER on the xcodebuild command line
+          # applies it to every Pods target too, and Xcode refuses
+          # ("AppAuth does not support provisioning profiles") — run 38778154410.
+          # setup-ruby's Ruby may not carry CocoaPods' gems.
+          ruby -rxcodeproj -e '' 2>/dev/null || gem install xcodeproj --no-document
+          ruby -rxcodeproj -e '
+            project = Xcodeproj::Project.open("ios/Runner.xcodeproj")
+            runner = project.targets.find { |t| t.name == "Runner" } or abort("Runner target not found")
+            cfg = runner.build_configurations.find { |c| c.name == "Release" } or abort("Release config not found")
+            s = cfg.build_settings
+            s["CODE_SIGN_STYLE"] = "Manual"
+            s["DEVELOPMENT_TEAM"] = ENV.fetch("APPLE_TEAM_ID")
+            s["PROVISIONING_PROFILE_SPECIFIER"] = ENV.fetch("PROVISIONING_PROFILE_UUID")
+            s["CODE_SIGN_IDENTITY"] = "Apple Distribution"
+            s["CODE_SIGN_IDENTITY[sdk=iphoneos*]"] = "Apple Distribution"
+            project.save
+          '
           xcodebuild \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
@@ -211,11 +229,7 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
-            archive \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Manual \
-            PROVISIONING_PROFILE_SPECIFIER="$PROVISIONING_PROFILE_UUID" \
-            CODE_SIGN_IDENTITY="Apple Distribution"
+            archive
 
       - name: Export IPA
         env:
