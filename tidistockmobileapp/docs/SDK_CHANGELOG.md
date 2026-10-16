@@ -6,7 +6,14 @@
   Mumbai) beside the existing one, with "I've added it"; the server confirms it
   on the next order. See `BROKER_TRADING_ARCHITECTURE.md` (2026-10-16).
 - App-only change; SDK `17d0657` (same as 3.0.58). Built and uploaded to
-  TestFlight by GitHub Actions (`ios-build.yml`, `sdk_ref=17d0657…`).
+  TestFlight by GitHub Actions (`ios-build.yml`, `sdk_ref=17d0657…`, run
+  38898158987, success).
+- Android Play Store bundle (default build, screenshot protection ON):
+  `Tidi-Wealth-3.0.59-162-release.aab`, package `com.tidi.tidistockmobileapp`,
+  version `3.0.59` / code `162`, upload-key certificate SHA-256
+  `10aceaccabdfcd710d6e7c22778bd33e0a7771e480417dd77bb08a5cbfcc5958`
+  (CN=TIDI WEALTH), AAB SHA-256
+  `588b4e8b76bdd479fb620a98432fe95b740fcc57318dc08c5e1fc5b729c8af43`.
 
 ## 12 October 2026 — 3.0.58 (161): Play Store release bundle
 
