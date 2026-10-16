@@ -51,3 +51,4 @@ firebase-service-account.json
 .env.*
 google-services.json
 GoogleService-Info.plist
+docs/CLAUDE_NAV.md
