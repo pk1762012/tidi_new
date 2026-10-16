@@ -231,6 +231,34 @@ jobs:
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
             archive
 
+      # Crashlytics needs each build's dSYMs to read native iOS crashes. They
+      # only exist in the archive on this runner, so a build that doesn't send
+      # them can never be symbolicated (3.0.59 (98), 2026-10-16). Failure here
+      # warns but never blocks the release.
+      - name: Upload dSYMs to Firebase Crashlytics
+        working-directory: tidistockmobileapp
+        run: |
+          set -uo pipefail
+          DSYMS="$RUNNER_TEMP/Runner.xcarchive/dSYMs"
+          ls -1 "$DSYMS" || { echo "::warning::no dSYMs in the archive"; exit 0; }
+          (cd "$RUNNER_TEMP/Runner.xcarchive" && zip -qr "$RUNNER_TEMP/dSYMs.zip" dSYMs)
+          TOOL=ios/Pods/FirebaseCrashlytics/upload-symbols
+          if [ -x "$TOOL" ]; then
+            "$TOOL" -gsp ios/Runner/GoogleService-Info.plist -p ios "$DSYMS" \
+              && echo "dSYMs uploaded to Crashlytics" \
+              || echo "::warning::Crashlytics dSYM upload failed — upload dSYMs.zip from the run artifacts by hand"
+          else
+            echo "::warning::$TOOL not found — upload dSYMs.zip from the run artifacts by hand"
+          fi
+
+      - name: Save dSYMs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidistock-ios-dsyms
+          path: ${{ runner.temp }}/dSYMs.zip
+          if-no-files-found: ignore
+
       - name: Export IPA
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
