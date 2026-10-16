@@ -1,5 +1,32 @@
 # Broker Setup & Trading Architecture
 
+## 2026-10-16 — Second whitelisted IP (OVH Mumbai) on connect + Manage Brokers
+
+Brokers accept a **primary + secondary** static IP. Route64's Frankfurt PoP
+stopped forwarding for ~2 h on 2026-10-16 and every whitelisted-IP broker call
+timed out, so the backend now gives each claimed IPv6 customer a second address
+(OVH Mumbai, via Docker1). With both whitelisted, either network carries their
+orders. Backend: ccxt-india `docs/EGRESS_OVH_PRIMARY_DESIGN.md`. Same behaviour
+as web (`BackupStaticIp.js`) and Alphab2bapp (`SecondStaticIp`).
+
+- `egress/me` adds `ovh_address`, `ovh_role` (`secondary` = existing customer,
+  keep the current IP as primary and add this as the backup; `primary` = newer
+  customer) and `ovh_state` (`not_added`/`requested`/`confirmed`/`rejected`).
+  `address` (Route64) is unchanged, so older builds keep working.
+- `lib/widgets/SecondStaticIp.dart` — `SecondIpEntry` (parsing + role order),
+  `SecondStaticIpPanel` (both IPs with copy, state note, "I've added it" →
+  `AqApiService.egressOvhAdded` → `POST egress/ovh/added`),
+  `BackupStaticIpCard` (Manage Brokers; renders nothing without a second IP).
+- `EgressIpCallout` (connect, informational) shows both IPs when present; the
+  checkbox reads "both IPs" and ticking it marks the second IP added (never
+  blocks the connect). `EgressIpCallout.brokerKeyFor` / `requiresWhitelist`
+  are shared with the card.
+- `ManageBrokersPage` renders `BackupStaticIpCard` under each connected broker.
+- Confirmation is server-side: the next order placement for a `requested`
+  broker goes from the OVH address; success → `confirmed`, the broker's exact
+  IP-rejection text → `rejected` and the order is resent from Route64.
+- Tests: `test/second_static_ip_test.dart`.
+
 ## 2026-10-08 — Retry visibility: held-back legs, carried fills, Back to Home (QA #16–#19)
 
 Broker truth for Prince's Dhan `test` run (7 Oct, plan `rbp_c57a65f0…` then

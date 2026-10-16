@@ -12,6 +12,7 @@ import 'BrokerAuthPage.dart';
 import 'BrokerCredentialPage.dart';
 import 'BrokerSelectionPage.dart' show showAngelOneCautionaryWarning;
 import 'Phase3SdkConnectScreen.dart';
+import 'package:tidistockmobileapp/widgets/SecondStaticIp.dart';
 
 bool get _useSdkBrokerFlow {
   final value = (dotenv.env['USE_SDK_BROKER_FLOW'] ?? '').trim().toLowerCase();
@@ -363,7 +364,11 @@ class _ManageBrokersPageState extends State<ManageBrokersPage> {
         if (connectedBrokers.isNotEmpty) ...[
           _sectionHeader("Connected Brokers", Icons.check_circle_outline, Colors.green),
           const SizedBox(height: 8),
-          ...connectedBrokers.map((broker) => _connectedBrokerCard(broker)),
+          ...connectedBrokers.expand((broker) => [
+                _connectedBrokerCard(broker),
+                // Second whitelisted IP (backup); renders nothing when not applicable.
+                BackupStaticIpCard(brokerName: broker.broker, email: widget.email),
+              ]),
           const SizedBox(height: 24),
         ],
 

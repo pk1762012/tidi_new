@@ -1,5 +1,13 @@
 # Mobile SDK Consumer Changelog
 
+## 16 October 2026 — 3.0.59 (162): second whitelisted IP (iOS TestFlight)
+
+- Connect and Manage Brokers show the customer's second whitelisted IP (OVH
+  Mumbai) beside the existing one, with "I've added it"; the server confirms it
+  on the next order. See `BROKER_TRADING_ARCHITECTURE.md` (2026-10-16).
+- App-only change; SDK `17d0657` (same as 3.0.58). Built and uploaded to
+  TestFlight by GitHub Actions (`ios-build.yml`, `sdk_ref=17d0657…`).
+
 ## 12 October 2026 — 3.0.58 (161): Play Store release bundle
 
 Store build of the 3.0.55–3.0.57 changes:

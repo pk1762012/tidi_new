@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
+import 'package:tidistockmobileapp/widgets/SecondStaticIp.dart';
 
 /// Dedicated-IP whitelist gate for brokers whose API rejects requests from
 /// non-whitelisted IPs (Angel One, Groww, Upstox, Motilal, etc.).
@@ -31,6 +32,14 @@ class EgressIpCallout extends StatefulWidget {
     required this.onAcknowledgeChange,
   });
 
+  /// Server broker_key for a display name (shared with BackupStaticIpCard).
+  static String brokerKeyFor(String brokerName) =>
+      _EgressIpCalloutState.keyFor(brokerName);
+
+  /// True for brokers that need per-customer IP whitelisting.
+  static bool requiresWhitelist(String brokerKey) =>
+      _EgressIpCalloutState._whitelistBrokers.contains(brokerKey);
+
   @override
   State<EgressIpCallout> createState() => _EgressIpCalloutState();
 }
@@ -43,6 +52,8 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
   String? _status;
   String? _address;
   bool _applicable = false;
+  // Second whitelisted IP (OVH), when the server offers one.
+  SecondIpEntry? _second;
 
   // Brokers that genuinely require per-customer dedicated-IP whitelisting.
   // Adapted from Alphab2bapp's `WHITELIST_BROKERS` set
@@ -90,13 +101,15 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
     'axissecurities': 'axis',
   };
 
-  String get _brokerKey {
-    final normalized = widget.broker.toLowerCase().replaceAll(
+  static String keyFor(String brokerName) {
+    final normalized = brokerName.toLowerCase().replaceAll(
       RegExp(r'[^a-z0-9]'),
       '',
     );
     return _brokerKeyOverrides[normalized] ?? normalized;
   }
+
+  String get _brokerKey => keyFor(widget.broker);
 
   @override
   void initState() {
@@ -144,6 +157,7 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
         _address = (entry['address'] ?? '').toString().isEmpty
             ? null
             : entry['address'].toString();
+        _second = SecondIpEntry.fromJson(entry);
         _loading = false;
       });
       _emitAck();
@@ -249,6 +263,25 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
     }
   }
 
+  /// Ticking the box with a second IP shown records it as added; the server
+  /// verifies it on the next order. Optional — never blocks the connect.
+  Future<void> _markSecondAddedIfNeeded() async {
+    final second = _second;
+    if (!_acknowledged || second == null || !second.canMarkAdded) return;
+    try {
+      final resp = await AqApiService.instance.egressOvhAdded(
+        brokerKey: _brokerKey,
+        email: widget.email,
+      );
+      if (!mounted || resp.statusCode < 200 || resp.statusCode >= 300) return;
+      final body = jsonDecode(resp.body);
+      final fresh = SecondIpEntry.fromJson(body is Map ? body['entry'] : null);
+      if (fresh != null && mounted) setState(() => _second = fresh);
+    } catch (e) {
+      debugPrint('[EgressIpCallout] mark second IP added failed: $e');
+    }
+  }
+
   void _emitAck() {
     final ready =
         !_applicable ||
@@ -313,7 +346,19 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
             ),
           ),
           const SizedBox(height: 10),
-          if (_address == null) _buildClaimButton() else _buildIpRow(),
+          if (_address == null)
+            _buildClaimButton()
+          else if (_second != null)
+            SecondStaticIpPanel(
+              brokerKey: _brokerKey,
+              brokerName: widget.broker,
+              email: widget.email,
+              entry: _second!,
+              onEntryChange: (e) => setState(() => _second = e),
+              showAddedButton: false,
+            )
+          else
+            _buildIpRow(),
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -331,10 +376,13 @@ class _EgressIpCalloutState extends State<EgressIpCallout> {
               onChanged: (v) {
                 setState(() => _acknowledged = v ?? false);
                 _emitAck();
+                _markSecondAddedIfNeeded();
               },
-              title: const Text(
-                "I have whitelisted this IP in my broker's developer portal.",
-                style: TextStyle(fontSize: 12),
+              title: Text(
+                _second != null
+                    ? "I have whitelisted both IPs in my broker's developer portal."
+                    : "I have whitelisted this IP in my broker's developer portal.",
+                style: const TextStyle(fontSize: 12),
               ),
             ),
           ],

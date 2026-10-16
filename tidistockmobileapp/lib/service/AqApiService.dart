@@ -162,6 +162,25 @@ class AqApiService {
         .timeout(const Duration(seconds: 15));
   }
 
+  /// The customer added their second whitelisted IP (OVH) for [brokerKey] in
+  /// the broker portal. The server marks it `requested` and confirms it on
+  /// the next order (ccxt-india docs/EGRESS_OVH_PRIMARY_DESIGN.md).
+  Future<http.Response> egressOvhAdded({
+    required String brokerKey,
+    required String email,
+  }) {
+    return http
+        .post(
+          Uri.parse('${ccxtUrl}egress/ovh/added'),
+          headers: _headers(),
+          body: jsonEncode({
+            'broker': brokerKey,
+            if (email.isNotEmpty) 'email': email,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+  }
+
   /// Fetch strategy details for a specific model portfolio
   Future<http.Response> getStrategyDetails(String modelName) async {
     final encoded = Uri.encodeComponent(modelName);
