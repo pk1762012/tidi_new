@@ -198,6 +198,21 @@ jobs:
             --build-name="$MARKETING_VERSION" \
             --build-number="$BUILD_NUMBER"
 
+      # GoogleSignIn throws NSInvalidArgumentException (app crash) when the
+      # tapped client's REVERSED_CLIENT_ID is not a URL scheme. The plist was
+      # swapped on 2026-09-15 without Info.plist: every iOS Google sign-in
+      # crashed in 3.0.58/3.0.59. Refuse to build that again.
+      - name: Verify Google Sign-In URL scheme
+        working-directory: tidistockmobileapp
+        run: |
+          set -euo pipefail
+          REV=$(/usr/libexec/PlistBuddy -c "Print :REVERSED_CLIENT_ID" ios/Runner/GoogleService-Info.plist)
+          if ! /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" ios/Runner/Info.plist | grep -q "$REV"; then
+            echo "::error::Info.plist CFBundleURLSchemes lacks $REV (GoogleService-Info REVERSED_CLIENT_ID) — Google sign-in would crash"
+            exit 1
+          fi
+          echo "Google Sign-In URL scheme present: $REV"
+
       - name: Archive (xcodebuild, manual signing)
         working-directory: tidistockmobileapp
         env:

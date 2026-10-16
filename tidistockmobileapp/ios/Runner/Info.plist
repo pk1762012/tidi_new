@@ -31,6 +31,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>com.googleusercontent.apps.29712834204-0knh04k3p7d6nivkb2jk9rd1oue2ed7u</string>
 				<string>com.googleusercontent.apps.29712834204-g46i4drtnnnvq22egop39so4al9ghpu2</string>
 			</array>
 		</dict>
