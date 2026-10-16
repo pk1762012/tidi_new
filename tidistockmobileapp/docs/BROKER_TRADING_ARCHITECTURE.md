@@ -7,7 +7,8 @@ stopped forwarding for ~2 h on 2026-10-16 and every whitelisted-IP broker call
 timed out, so the backend now gives each claimed IPv6 customer a second address
 (OVH Mumbai, via Docker1). With both whitelisted, either network carries their
 orders. Backend: ccxt-india `docs/EGRESS_OVH_PRIMARY_DESIGN.md`. Same behaviour
-as web (`BackupStaticIp.js`) and Alphab2bapp (`SecondStaticIp`).
+as web (`BackupStaticIp.js`) and Alphab2bapp (`SecondStaticIp`). Incident record:
+prod-alphaquark-github `docs/server_issues/2026-10-16-route64-transit-down-and-arihant-etf-tokens.md`.
 
 - `egress/me` adds `ovh_address`, `ovh_role` (`secondary` = existing customer,
   keep the current IP as primary and add this as the backup; `primary` = newer
