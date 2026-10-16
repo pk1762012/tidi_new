@@ -152,7 +152,15 @@ class _AqSdkHostState extends State<_AqSdkHost> {
   }
 
   Future<void> _resolveIdentity() async {
-    final resolved = await AqApiService.resolveUserEmail();
+    String? resolved;
+    try {
+      resolved = await AqApiService.resolveUserEmail();
+    } catch (e) {
+      // Runs every 10 s: a storage failure must not become an uncaught
+      // (Crashlytics-fatal) error on every tick.
+      debugPrint('[AqSdkHost] identity resolve failed: $e');
+      return;
+    }
     if (!mounted || resolved == _userRef) return;
     setState(() => _userRef = resolved);
   }

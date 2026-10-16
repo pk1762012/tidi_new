@@ -2636,17 +2636,42 @@ class AqApiService {
   /// neither email nor phone is stored (should not happen after login).
   static Future<String?> resolveUserEmail() async {
     const storage = FlutterSecureStorage();
-    String? email = await storage.read(key: 'user_email');
-    if (email != null && email.isNotEmpty) return email;
+    try {
+      String? email = await storage.read(key: 'user_email');
+      if (email != null && email.isNotEmpty) return email;
 
-    final phone = await storage.read(key: 'phone_number');
-    if (phone != null && phone.isNotEmpty) {
-      email = UserIdentityService.generateSyntheticEmail(phone);
-      await storage.write(key: 'user_email', value: email);
-      debugPrint('[AqApiService] resolveUserEmail: generated synthetic $email');
-      return email;
+      final phone = await storage.read(key: 'phone_number');
+      if (phone != null && phone.isNotEmpty) {
+        email = UserIdentityService.generateSyntheticEmail(phone);
+        await storage.write(key: 'user_email', value: email);
+        debugPrint('[AqApiService] resolveUserEmail: generated synthetic $email');
+        return email;
+      }
+      return null;
+    } catch (e) {
+      // Android: secure storage written under a different Keystore key (e.g.
+      // restored from a device backup) can never be decrypted again — every
+      // read throws BadPaddingException / BAD_DECRYPT. This ran every 10 s
+      // from main.dart and was Tidi's top Crashlytics issue. The data is
+      // unrecoverable, so clear it once; the user signs in again.
+      if (isUndecryptableStorageError(e)) {
+        debugPrint('[AqApiService] secure storage undecryptable — clearing: $e');
+        try {
+          await storage.deleteAll();
+        } catch (_) {}
+        return null;
+      }
+      rethrow;
     }
-    return null;
+  }
+
+  /// True for the Android Keystore mismatch errors that make every
+  /// FlutterSecureStorage read fail permanently.
+  static bool isUndecryptableStorageError(Object e) {
+    final text = e.toString();
+    return text.contains('BAD_DECRYPT') ||
+        text.contains('BadPaddingException') ||
+        text.contains('AEADBadTagException');
   }
 
   // ---------------------------------------------------------------------------
