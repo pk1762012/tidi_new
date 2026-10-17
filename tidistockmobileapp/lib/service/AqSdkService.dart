@@ -87,7 +87,16 @@ class AqSdkService {
   }
 
   Future<SessionToken> _mintSession(String userRef) async {
-    final firebaseToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+    // A revoked/expired Firebase login ("credential is no longer valid") or a
+    // dropped connection makes getIdToken throw. Mint without the token: the
+    // server answers with a handled SdkRequestError, and the user re-signs in
+    // through the normal app flow (Crashlytics 3.0.58/3.0.60, 2026-10-17).
+    String? firebaseToken;
+    try {
+      firebaseToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+    } on FirebaseAuthException catch (e) {
+      debugPrint('[AqSdk] Firebase token unavailable (${e.code}); minting without it');
+    }
 
     final response = await http
         .post(
