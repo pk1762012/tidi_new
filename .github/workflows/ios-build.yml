@@ -35,18 +35,20 @@ on:
     inputs:
       sdk_ref:
         description: >-
-          Full alphaquark-mobile-sdk commit to build against. Use the SAME commit
-          as the matching Android release (see docs/SDK_CHANGELOG.md), so iOS and
-          Android ship identical SDK code. Leave empty only to use the pinned default.
+          Full alphaquark-mobile-sdk commit to build against. Leave empty to build
+          the current head of the SDK 'develop' branch (resolved to an exact SHA at
+          build time and printed in the run summary). Pass a SHA only to rebuild an
+          older release or to match a specific Android build.
         required: false
         default: ''
 
 env:
   APP_BUNDLE_ID: com.tidi.tidistock
   APP_DIR: tidistockmobileapp
-  # Pin the reviewed Flutter SDK revision. Do not build money-moving code from
-  # a floating branch head.
-  SDK_REF: ${{ inputs.sdk_ref || '5bbfa77e5ac1818cbbc79e1c19bbef235770903b' }}
+  # Empty = latest SDK 'develop', resolved once to an exact SHA in the checkout
+  # step, so the whole build uses one fixed commit and the summary records it.
+  SDK_REF: ${{ inputs.sdk_ref }}
+  SDK_DEFAULT_BRANCH: develop
   # Force the standard Xcode toolchain (matches the RN workflows; avoids the
   # incomplete-toolchain Swift back-compat lib resolution failures under Xcode 26).
   TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
@@ -94,6 +96,10 @@ jobs:
           git clone --filter=blob:none --no-checkout \
             "https://x-access-token:${SDK_REPO_TOKEN}@github.com/alpha112233/alphaquark-mobile-sdk.git" \
             "$SDK_DIR"
+          if [ -z "$SDK_REF" ]; then
+            SDK_REF="$(git -C "$SDK_DIR" ls-remote origin "refs/heads/$SDK_DEFAULT_BRANCH" | cut -f1)"
+            echo "sdk_ref not given — using $SDK_DEFAULT_BRANCH head: $SDK_REF"
+          fi
           if ! printf '%s' "$SDK_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "ERROR: sdk_ref must be a full 40-character commit SHA (got '$SDK_REF')."
             exit 1
