@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:tidistockmobileapp/components/login/splash.dart';
 import 'package:tidistockmobileapp/service/AdvisorConfigService.dart';
@@ -18,6 +19,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:http/http.dart' as http;
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart';
 
 final RouteObserver<ModalRoute<void>> routeObserver =
@@ -34,6 +36,17 @@ class _CrashLifecycleObserver with WidgetsBindingObserver {
 }
 
 final _crashLifecycleObserver = _CrashLifecycleObserver();
+
+/// A lost connection, DNS failure or TLS drop is not a crash: the app keeps
+/// running. Recording these as fatal made Crashlytics show "SocketException"
+/// crash spikes in 3.0.60/3.0.61 that were really users on weak networks.
+/// They are still recorded, as non-fatal, so a backend outage stays visible.
+bool _isNetworkError(Object error) =>
+    error is SocketException ||
+    error is HandshakeException ||
+    error is HttpException ||
+    error is http.ClientException ||
+    error is NetworkImageLoadException;
 
 Future<void> main() async {
   // Everything below runs inside a Zone whose default `package:http` client
@@ -53,10 +66,16 @@ Future<void> main() async {
     // ("the app suddenly exited while typing the Zerodha OTP") left no trace
     // anywhere — Play Console vitals were the only signal.
     if (kReleaseMode) {
-      FlutterError.onError =
-          FirebaseCrashlytics.instance.recordFlutterFatalError;
+      FlutterError.onError = (details) {
+        if (_isNetworkError(details.exception)) {
+          FirebaseCrashlytics.instance.recordFlutterError(details);
+        } else {
+          FirebaseCrashlytics.instance.recordFlutterFatalError(details);
+        }
+      };
       PlatformDispatcher.instance.onError = (error, stack) {
-        FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+        FirebaseCrashlytics.instance
+            .recordError(error, stack, fatal: !_isNetworkError(error));
         return true;
       };
       WidgetsBinding.instance.addObserver(_crashLifecycleObserver);

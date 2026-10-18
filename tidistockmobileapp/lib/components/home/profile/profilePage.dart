@@ -826,11 +826,22 @@ class ProfilePageState extends State<ProfilePage>
                                       child: CircleAvatar(
                                         radius: 48,
                                         backgroundColor: Colors.grey.shade200,
-                                        backgroundImage:
-                                        imageUrl != null ? CachedNetworkImageProvider(imageUrl!) : null,
+                                        // Child with errorWidget, not backgroundImage —
+                                        // see customScaffold.dart.
                                         child: imageUrl == null
                                             ? Icon(Icons.person, size: 65, color: scheme.primary)
-                                            : null,
+                                            : ClipOval(
+                                                child: CachedNetworkImage(
+                                                  imageUrl: imageUrl!,
+                                                  width: 96,
+                                                  height: 96,
+                                                  fit: BoxFit.cover,
+                                                  errorWidget: (_, __, ___) => Icon(
+                                                      Icons.person,
+                                                      size: 65,
+                                                      color: scheme.primary),
+                                                ),
+                                              ),
                                       ),
                                     ),
                                   ),

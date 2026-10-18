@@ -75,15 +75,29 @@ class CustomScaffold extends StatelessWidget {
                   child: CircleAvatar(
                     radius: 20,
                     backgroundColor: lightColorScheme.secondary,
-                    backgroundImage:
-                    imageUrl != null ? CachedNetworkImageProvider(imageUrl!) : null,
+                    // The photo is a child with an errorWidget, not a
+                    // backgroundImage: a failed backgroundImage load is
+                    // reported to FlutterError.onError, which Crashlytics
+                    // counted as a fatal crash on every screen while offline.
                     child: imageUrl == null
                         ? Icon(
                       FeatherIcons.user,
                       size: 22,
                       color: lightColorScheme.surface,
                     )
-                        : null,
+                        : ClipOval(
+                      child: CachedNetworkImage(
+                        imageUrl: imageUrl!,
+                        width: 40,
+                        height: 40,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, __, ___) => Icon(
+                          FeatherIcons.user,
+                          size: 22,
+                          color: lightColorScheme.surface,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
