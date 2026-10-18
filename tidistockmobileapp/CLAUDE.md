@@ -74,6 +74,14 @@ Flutter mobile app for TidiStock — a retail stock market platform under the Al
 - **WebSocket**: systemd @ `:5500` at `~/servers/server2/websocket/`
 - **Nginx**: Reverse proxy + SSL for all domains
 
+## Release Builds — always against the latest SDK `develop`
+
+The app uses `aq_mobile_sdk` as a **path dependency** (`../../alphaquark-mobile-sdk/packages/flutter`), so a build ships whatever SDK code is on disk. Releases must use the SDK `develop` head:
+
+- **Android:** build ONLY with `scripts/build_android_release.sh` (`aab` default, or `apk`; extra args go to `flutter build`). It fast-forwards the SDK checkout to `origin/develop` first and **refuses to build** if the SDK checkout has uncommitted changes, is not on `develop`, or has commits not pushed to `origin/develop`. Do not run a bare `flutter build appbundle` for a release.
+- **iOS:** `gh workflow run ios-build.yml --repo alpha112233/tidi_new --ref main` with `sdk_ref` empty = SDK `develop` head, resolved to an exact SHA in the run summary. Pass `-f sdk_ref=<40-char SHA>` only to rebuild an older release.
+- Record the app commit, SDK commit and artifact SHA-256 (the script prints them; iOS shows the SDK SHA in the run summary) in `docs/SDK_CHANGELOG.md`. Android and iOS of the same version should show the same SDK SHA — if `develop` moved between the two builds, note it.
+
 ## Key Conventions
 
 - Backend (ccxt-india) is Python/Flask, deployed at `~/servers/server2/ccxtprod/ccxt-india/` on `ssh tidi`
