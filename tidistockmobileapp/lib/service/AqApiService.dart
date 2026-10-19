@@ -2061,6 +2061,17 @@ class AqApiService {
       return value is num && value > 0 ? value.toDouble() : null;
     }
 
+    // `ticks` carries each instrument's exact exchange tick (NSE assigns
+    // ticks per stock; YATHARTH at ~₹979 is ₹0.10, finer than its band).
+    // Additive like `bands`: a backend without it yields null and the SDK
+    // keeps its price-band rounding.
+    final ticks = data['ticks'];
+    double? tickFor(String instrument) {
+      if (ticks is! Map) return null;
+      final value = ticks[instrument];
+      return value is num && value > 0 ? value.toDouble() : null;
+    }
+
     final prices = <String, PublisherQuote>{};
     for (final entry in (data['prices'] as Map).entries) {
       if (entry.value is! num) continue;
@@ -2069,6 +2080,7 @@ class AqApiService {
         (entry.value as num).toDouble(),
         lowerCircuit: bound(instrument, 'lower'),
         upperCircuit: bound(instrument, 'upper'),
+        tickSize: tickFor(instrument),
       );
     }
     return prices;
