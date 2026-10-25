@@ -125,6 +125,8 @@ jobs:
           grep -q '^AQ_BACKEND_URL=' .env.production
           grep -q '^AQ_SDK_MINT_URL=' .env.production
           grep -q '^USE_SDK_BROKER_FLOW=' .env.production
+          # No full-access key pair may ship in the binary.
+          bash scripts/check_release_env.sh .env.production
           # .env.test is untracked (it held a real key pair); the asset list
           # still names it, so ship the blank template in its place.
           cp .env.test.example .env.test
