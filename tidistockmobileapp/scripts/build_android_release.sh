@@ -65,6 +65,25 @@ if [ -n "$(git status --porcelain -- lib pubspec.yaml android)" ]; then
   echo "WARNING: app has uncommitted changes in lib/, pubspec.yaml or android/ — the build will include them."
 fi
 
+# .env.test is declared as an asset (debug builds load it), so Flutter bundles
+# it into release builds too, even though release reads only .env.production.
+# Build with the blank template in its place so a release binary never carries
+# a developer's .env.test values; restore the local copy afterwards.
+ENV_TEST_BACKUP=""
+if [ -f .env.test ]; then
+  ENV_TEST_BACKUP="$(mktemp)"
+  cp .env.test "$ENV_TEST_BACKUP"
+fi
+restore_env_test() {
+  if [ -n "$ENV_TEST_BACKUP" ]; then
+    mv "$ENV_TEST_BACKUP" .env.test
+  else
+    rm -f .env.test
+  fi
+}
+trap restore_env_test EXIT
+cp .env.test.example .env.test
+
 flutter pub get
 flutter build "$FLUTTER_TARGET" --release "$@"
 
