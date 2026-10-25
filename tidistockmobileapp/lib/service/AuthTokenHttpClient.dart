@@ -63,6 +63,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 
+import 'AppSessionTokenService.dart';
+
 /// Refresh our cached Firebase ID token at most this often.
 const Duration _refreshInterval = Duration(minutes: 5);
 
@@ -272,12 +274,36 @@ http.Request? _cloneRequest(http.BaseRequest request) {
 /// A transparent [http.BaseClient] wrapper that adds the observe-mode
 /// `Authorization` header. Delegates everything else, unchanged, to [_inner].
 class AuthTokenHttpClient extends http.BaseClient {
-  AuthTokenHttpClient(this._inner);
+  AuthTokenHttpClient(this._inner, {AppSessionTokenService? appSession})
+      : _appSession = appSession ?? AppSessionTokenService.instance;
 
   final http.Client _inner;
+  final AppSessionTokenService _appSession;
+
+  /// Signed-in requests to Node/ccxt carry the server-issued app token instead
+  /// of the app's own static `aq-encrypted-key` (AppSessionTokenService.dart).
+  /// An [AppSessionRequiredException] is deliberately NOT swallowed: sending
+  /// the static token there would only be refused, and silently.
+  Future<void> _upgradeAqKey(http.BaseRequest request) async {
+    String? issued;
+    try {
+      issued = await _appSession.upgradeTokenFor(
+        request.method,
+        request.url,
+        request.headers['aq-encrypted-key'],
+      );
+    } on AppSessionRequiredException {
+      rethrow;
+    } catch (_) {
+      return;
+    }
+    if (issued != null) request.headers['aq-encrypted-key'] = issued;
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    await _upgradeAqKey(request);
+
     try {
       if (_isTrackedApiUrl(request.url) && !_hasExistingAuthHeader(request)) {
         // Kick off a background refresh if the cache is stale/empty. Never

@@ -57,6 +57,9 @@ echo "SDK: $SDK_BRANCH @ $SDK_SHA ($(git -C "$SDK_DIR" log -1 --format='%cs %s')
 
 # --- 2. Build -----------------------------------------------------------------
 cd "$APP_DIR"
+
+# No full-access key pair may ship in a release binary.
+bash scripts/check_release_env.sh .env.production
 VERSION_LINE="$(grep -E '^version:' pubspec.yaml | awk '{print $2}')"
 VERSION_NAME="${VERSION_LINE%+*}"
 VERSION_CODE="${VERSION_LINE#*+}"
