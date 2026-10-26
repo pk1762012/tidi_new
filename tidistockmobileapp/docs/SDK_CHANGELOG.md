@@ -1,5 +1,17 @@
 # Mobile SDK Consumer Changelog
 
+## 26 October 2026 — 3.0.64 (168): phone login drops stale Google sessions
+
+- A phone (OTP) login signs out of Google/Firebase first, and on start an
+  install whose Firebase email is not the app account's email drops that
+  session (`FirebaseSessionGuard.dart`, PR #19). A leftover Google session had
+  been speaking for phone users, so AlphaQuark refused their portfolio calls.
+- App `dbb3dcb`, SDK `580b383` (develop). Android only.
+- `Tidi-Wealth-3.0.64-168-release.aab`, upload key 99:5E:53:A9…0F:1A:D0:28,
+  AAB SHA-256
+  `f171cc47f996c0f50232ffccf012bfaa3f637625d96b867ba019c304a834b1b6`.
+  Uploaded to Play production 2026-10-26 with `play_release.py`.
+
 ## 16 October 2026 — 3.0.59 (162): second whitelisted IP (iOS TestFlight)
 
 - Connect and Manage Brokers show the customer's second whitelisted IP (OVH
