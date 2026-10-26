@@ -9,6 +9,7 @@ import '../../screens/welcomeScreen.dart';
 import '../../service/ApiService.dart';
 import '../../service/AqApiService.dart';
 import '../../service/CacheService.dart';
+import '../../service/FirebaseSessionGuard.dart';
 import '../../service/UpdateCheckService.dart';
 import '../../service/UserIdentityService.dart';
 import '../../widgets/update_prompt_sheet.dart';
@@ -140,6 +141,9 @@ class _SplashScreenState extends State<SplashScreen> {
           await storage.write(key: 'user_email', value: email.toString());
           AqApiService.instance.userEmail = email.toString();
           debugPrint('[Splash] Stored user_email: ${email.toString()}');
+          // Installs logged in by phone before 3.0.64 may still carry another
+          // account's Google session; drop it so it stops speaking for them.
+          await dropForeignFirebaseSession(email.toString());
         } else {
           // No email from TIDI API — generate synthetic locally (instant)
           final phone = data['username'] ?? await storage.read(key: 'phone_number');
@@ -148,6 +152,7 @@ class _SplashScreenState extends State<SplashScreen> {
             await storage.write(key: 'user_email', value: syntheticEmail);
             AqApiService.instance.userEmail = syntheticEmail;
             debugPrint('[Splash] Generated synthetic email: $syntheticEmail');
+            await dropForeignFirebaseSession(syntheticEmail);
           } else {
             debugPrint('[Splash] WARNING: user_email not available and no phone for fallback');
           }

@@ -18,6 +18,7 @@ import 'dart:convert';
 import '../components/login/PolicyScreen.dart';
 import '../components/login/disclaimer.dart';
 import '../components/login/splash.dart';
+import '../service/FirebaseSessionGuard.dart';
 
 class WelcomeScreen extends StatefulWidget {
   @override
@@ -44,7 +45,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   // -------------------------------------------------------
   // COMMON: store token & navigate after successful auth
   // -------------------------------------------------------
-  Future<void> _handleAuthSuccess(String token, String phone, {bool isNewUser = false}) async {
+  Future<void> _handleAuthSuccess(String token, String phone, {bool isNewUser = false, bool viaFirebase = false}) async {
+    // A phone login must not inherit a Google/Apple session left on the
+    // device: its token would speak for another account (FirebaseSessionGuard).
+    if (!viaFirebase) await signOutFirebaseSession();
     await CacheService.instance.clearAll();
     await secureStorage.deleteAll();
     await secureStorage.write(key: 'access_token', value: token);
@@ -618,7 +622,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
       if (response.statusCode == 202 && data['data']?['linked'] == true) {
         // Already linked — log in directly
-        await _handleAuthSuccess(data['data']['token'], data['data']['phone_number']);
+        await _handleAuthSuccess(data['data']['token'], data['data']['phone_number'], viaFirebase: true);
       } else if (response.statusCode == 200 && data['data']?['linked'] == false) {
         // Not linked — need phone number
         _firebaseIdToken = firebaseToken;
@@ -707,7 +711,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
                               if (response.statusCode == 202) {
                                 Navigator.pop(dialogCtx);
-                                await _handleAuthSuccess(data['data']['token'], phone, isNewUser: data['data']['is_new_user'] == true);
+                                await _handleAuthSuccess(data['data']['token'], phone, isNewUser: data['data']['is_new_user'] == true, viaFirebase: true);
                               } else if (response.statusCode == 200 && data['data']?['otp_required'] == true) {
                                 Navigator.pop(dialogCtx);
                                 _showFirebaseOtpPopup(phone);
@@ -812,7 +816,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                               final data = jsonDecode(response.body);
                               if (response.statusCode == 202) {
                                 timer?.cancel(); Navigator.pop(dialogCtx);
-                                await _handleAuthSuccess(data['data']['token'], phone, isNewUser: data['data']['is_new_user'] == true);
+                                await _handleAuthSuccess(data['data']['token'], phone, isNewUser: data['data']['is_new_user'] == true, viaFirebase: true);
                               } else {
                                 setStatePopup(() { verifying = false; otpError = data['message'] ?? "Verification failed."; });
                               }

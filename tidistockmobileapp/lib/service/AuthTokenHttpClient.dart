@@ -110,6 +110,13 @@ bool _hasExistingAuthHeader(http.BaseRequest request) {
   }
 }
 
+/// Forget the cached token at once (after a Firebase sign-out), so the next
+/// request goes without one instead of waiting for the 5-minute refresh.
+void clearCachedAuthToken() {
+  _cachedToken = null;
+  _cachedAt = null;
+}
+
 /// Fire-and-forget background refresh. Never awaited by [send] — it updates
 /// the cache for the NEXT request and never delays the current one.
 void _maybeRefreshInBackground() {
