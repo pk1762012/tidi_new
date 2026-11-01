@@ -1,5 +1,18 @@
 # Mobile SDK Consumer Changelog
 
+## 1 November 2026 — 3.0.65 (169): update gate blocks below the floor
+
+- Below the server's `minAppVersion*` the splash is replaced by a screen with
+  no way forward but the store (PR #21). Before, Android back closed the
+  "mandatory" sheet and the app went on to Home.
+- App `c8faee3`, SDK `580b383` (develop, unchanged from 3.0.64).
+- Android: `Tidi-Wealth-3.0.65-169-release.aab`, upload key
+  99:5E:53:A9…0F:1A:D0:28, AAB SHA-256
+  `c33a995a5e38da46511208e274869676019c7ed04d11332d801d6a00953493ef`.
+  Uploaded to Play production 2026-11-01 with `play_release.py`.
+- iOS: 3.0.65 (103) on TestFlight (`ios-build.yml` run 41277586285, success);
+  App Store submission pending the age-rating "social media" answer.
+
 ## 26 October 2026 — 3.0.64 (168): phone login drops stale Google sessions
 
 - A phone (OTP) login signs out of Google/Firebase first, and on start an
