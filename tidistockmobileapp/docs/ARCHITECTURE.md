@@ -423,13 +423,28 @@ fired from `SplashScreen` concurrently with its splash delay.
   `iosAppStoreId` is configured — Android uses Play Core's `InAppUpdate.checkForUpdate()`,
   iOS scrapes the iTunes lookup API, and `isMandatory` is the compile-time
   `AppConfig.forceUpdate` constant.
+- **Blocking below the floor (2026-11-01).** When the result is mandatory, `SplashScreen`
+  replaces itself with `lib/widgets/force_update_screen.dart` (`PopScope(canPop: false)`, only
+  "Update Now" → store) and never continues to Home/Welcome. Before this, the mandatory sheet
+  could be closed with Android back (a bottom sheet route still pops) and the splash then
+  navigated on regardless, so the floor never actually stopped an old build. Optional updates
+  still use the dismissible sheet. A check that fails or times out (6 s) still lets the user in:
+  only a positive "installed < `minAppVersion*`" blocks. The 18 s safety timeout and every
+  navigation go through one `_left` guard so a late path cannot navigate twice.
+- **Decision rule** (`UpdateCheckService.decide`, pinned by `test/update_gate_test.dart`): an
+  update is available when installed < `latest*` **or** installed < `min*`, so a stale
+  `latestAppVersion*` can no longer hide a floor; mandatory iff installed < `min*` (no floor →
+  `forceUpdate != false`).
+- Builds before this change keep the old, bypassable sheet; builds before 2026-07-24 have no
+  backend gate at all. Only rotating the bundled key pair stops those.
 - `UpdateCheckResult` gained an `isMandatory` field; `UpdatePromptSheet`/`_UpdateSheet`
   key `isDismissible`/`enableDrag`/the "Maybe Later" button off it (passed through from
   whichever path produced the result) instead of reading `AppConfig.forceUpdate`
   directly.
 - **Production configuration (verified against the live stores 2026-07-26):**
   Android latest/min `2.9.9`; iOS latest `3.0.1` / min `2.8.10`; generic latest/min `2.9.9`;
-  `forceUpdate:false`; `iosAppStoreId:6759147655`. Platform-specific fields prevent iOS from
+  `forceUpdate:false`; `iosAppStoreId:6759147655`. (As of 2026-11-01: Android and iOS
+  latest/min `3.0.63`, the first public-key-pair build; generic fields still `2.9.9`.) Platform-specific fields prevent iOS from
   inheriting Android's version. Read-back verified through `GET /api/app-advisor/get?appSubdomain=tidi`
   (the route returns the whole doc via `.lean()` with no projection, so the fields reach the app).
 - 🔴 **The two platforms are on DIFFERENT version tracks — this is by design, not drift.**
@@ -994,3 +1009,4 @@ Repair re-fetch remains to be verified on a device.
 | Date | Change | Source |
 |---|---|---|
 | 2026-10-07 | 3.0.49+152 Angel One cautionary listing: pre-connect warning, Mark as placed on Trade Details + Repair, plan re-fetch after recording, banner copy fixes. | this commit; ports 2e4885e + 7c73a31 (rewritten for the current manual-placement contract) |
+| 2026-11-01 | Update gate actually blocks: below `minAppVersion*` the splash is replaced by a non-poppable `ForceUpdateScreen`; a stale `latest*` no longer hides the floor (`UpdateCheckService.decide`). | `lib/components/login/splash.dart`, `lib/service/UpdateCheckService.dart`, `lib/widgets/force_update_screen.dart`, `test/update_gate_test.dart` |

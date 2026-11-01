@@ -12,6 +12,7 @@ import '../../service/CacheService.dart';
 import '../../service/FirebaseSessionGuard.dart';
 import '../../service/UpdateCheckService.dart';
 import '../../service/UserIdentityService.dart';
+import '../../widgets/force_update_screen.dart';
 import '../../widgets/update_prompt_sheet.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -23,6 +24,10 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen> {
   final FlutterSecureStorage storage = const FlutterSecureStorage();
+
+  /// Set once the splash has left (normal navigation, safety timeout, or the
+  /// blocking update screen), so a late path cannot navigate a second time.
+  bool _left = false;
 
   @override
   void initState() {
@@ -54,16 +59,7 @@ class _SplashScreenState extends State<SplashScreen> {
       await Future.delayed(const Duration(seconds: 2));
       if (!mounted) return;
 
-      // Show update prompt if available — timeout so we never hang
-      try {
-        final updateResult = await updateCheck.timeout(const Duration(seconds: 6));
-        if (updateResult.updateAvailable && mounted) {
-          await UpdatePromptSheet.showIfNeeded(context, updateResult);
-        }
-      } catch (_) {
-        debugPrint('[Splash] Update check timed out (no token path)');
-      }
-      if (!mounted) return;
+      if (await _blockedByUpdate(updateCheck)) return;
 
       _navigateTo(WelcomeScreen());
       return;
@@ -77,16 +73,7 @@ class _SplashScreenState extends State<SplashScreen> {
     await splashDelay;
     if (!mounted) return;
 
-    // Show update prompt if available — timeout so we never hang
-    try {
-      final updateResult = await updateCheck.timeout(const Duration(seconds: 6));
-      if (updateResult.updateAvailable && mounted) {
-        await UpdatePromptSheet.showIfNeeded(context, updateResult);
-      }
-    } catch (_) {
-      debugPrint('[Splash] Update check timed out');
-    }
-    if (!mounted) return;
+    if (await _blockedByUpdate(updateCheck)) return;
 
     if (result == _FetchResult.unauthorized) {
       _navigateTo(WelcomeScreen());
@@ -98,7 +85,31 @@ class _SplashScreenState extends State<SplashScreen> {
     }
   }
 
+  /// Shows the update prompt if one is due. Returns true when the build is
+  /// below the backend floor: the splash is then replaced by a screen with
+  /// no way forward except the store, and the caller must stop. A check that
+  /// fails or times out never blocks (no evidence the build is too old).
+  Future<bool> _blockedByUpdate(Future<UpdateCheckResult> updateCheck) async {
+    UpdateCheckResult result;
+    try {
+      result = await updateCheck.timeout(const Duration(seconds: 6));
+    } catch (_) {
+      debugPrint('[Splash] Update check timed out');
+      return !mounted;
+    }
+    if (!mounted || _left) return true;
+    if (!result.updateAvailable) return false;
+    if (result.isMandatory) {
+      _navigateTo(ForceUpdateScreen(storeUrl: result.storeUrl!));
+      return true;
+    }
+    await UpdatePromptSheet.showIfNeeded(context, result);
+    return !mounted;
+  }
+
   void _navigateTo(Widget screen) {
+    if (_left || !mounted) return;
+    _left = true;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => screen,

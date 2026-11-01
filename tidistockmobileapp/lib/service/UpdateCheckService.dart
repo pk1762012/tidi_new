@@ -77,8 +77,13 @@ class UpdateCheckService {
         ? (cfg.minAppVersionIos ?? cfg.minAppVersion)
         : (cfg.minAppVersionAndroid ?? cfg.minAppVersion);
 
-    final updateAvailable = _isNewerVersion(latest, currentVersion);
-    if (!updateAvailable) return UpdateCheckResult.noUpdate;
+    final decision = decide(
+      current: currentVersion,
+      latest: latest,
+      min: minVersion,
+      forceUpdate: cfg.forceUpdate,
+    );
+    if (!decision.updateAvailable) return UpdateCheckResult.noUpdate;
 
     final String? storeUrl = Platform.isIOS
         ? (cfg.iosAppStoreId != null
@@ -91,23 +96,34 @@ class UpdateCheckService {
       return null;
     }
 
-    // Mandatory by default unless the backend explicitly says otherwise —
-    // mirrors Alphab2bapp's `forceUpdate !== false` gate. Narrowed by
-    // minAppVersion when present: below the floor is ALWAYS mandatory,
-    // regardless of the forceUpdate flag.
-    bool mandatory = cfg.forceUpdate != false;
-    if (minVersion != null) {
-      mandatory = _isNewerVersion(minVersion, currentVersion);
-    }
-
     debugPrint('[UpdateCheck] backend-driven: current=$currentVersion latest=$latest '
-        'min=$minVersion mandatory=$mandatory');
+        'min=$minVersion mandatory=${decision.isMandatory}');
 
     return UpdateCheckResult(
       updateAvailable: true,
       storeUrl: storeUrl,
-      isMandatory: mandatory,
+      isMandatory: decision.isMandatory,
     );
+  }
+
+  /// Pure version decision for the backend-driven gate.
+  ///
+  /// An update is available when the installed build is below `latest` OR
+  /// below `min` (a stale `latest` must never hide a floor). It is mandatory
+  /// below `min`; with no `min`, mandatory unless the backend sets
+  /// `forceUpdate: false` (mirrors Alphab2bapp's `forceUpdate !== false`).
+  @visibleForTesting
+  static ({bool updateAvailable, bool isMandatory}) decide({
+    required String current,
+    required String latest,
+    String? min,
+    bool? forceUpdate,
+  }) {
+    final belowMin = min != null && _isNewerVersion(min, current);
+    final available = belowMin || _isNewerVersion(latest, current);
+    if (!available) return (updateAvailable: false, isMandatory: false);
+    final mandatory = min != null ? belowMin : forceUpdate != false;
+    return (updateAvailable: true, isMandatory: mandatory);
   }
 
   static Future<UpdateCheckResult> _checkAndroid() async {
