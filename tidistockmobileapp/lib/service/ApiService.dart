@@ -748,6 +748,21 @@ class ApiService {
     );
   }
 
+  // Subscription tiers (type/label/price/mrp/discount%) for the membership
+  // sheet. Backend is the source of truth (config/subscriptionTiers.ts), so a
+  // price change or a new tier needs NO app build — the sheet renders whatever
+  // this returns.
+  Future<http.Response> getSubscriptionPrices() async {
+    String? token = await _getToken();
+    return http.get(
+      Uri.parse(apiUrl + 'api/user/subscription_prices'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    );
+  }
+
   Future<http.Response> getSubscriptionTransactions(int? limit, int? offset) async {
     return CacheService.instance.cachedGet(
       key: 'api/user/get_subscription_transactions:$limit:$offset',
