@@ -47,18 +47,25 @@ import UIKit
         field.centerYAnchor.constraint(equalTo: window.centerYAnchor)
       ])
       window.layer.superlayer?.addSublayer(field.layer)
-      field.layer.sublayers?.first?.addSublayer(window.layer)
+      // NOTE: this used to also run
+      //   field.layer.sublayers?.first?.addSublayer(window.layer)
+      // to reparent the window's layer INTO the secure field's layer. On modern
+      // iOS (UIScene) window.layer.superlayer is nil, so the line above is a
+      // no-op and field.layer stays a descendant of window.layer — so moving the
+      // window UNDER the field creates a CoreAnimation layer-tree cycle and
+      // crashes the instant a protected screen (Stock Recommendation / Model
+      // Portfolio) renders. Removed (along with its disable-side undo below).
       self?.secureField = field
     }
   }
 
   private func disableScreenProtection() {
     DispatchQueue.main.async { [weak self] in
-      guard let field = self?.secureField, let window = self?.window else { return }
-      // Restore window layer to its original position before removing the field
-      if let originalSuperlayer = field.layer.superlayer {
-        originalSuperlayer.addSublayer(window.layer)
-      }
+      guard let field = self?.secureField else { return }
+      // No window-layer reparenting to undo any more (see enableScreenProtection):
+      // with the cycle line gone the window's layer was never moved, so the old
+      // restore here was window.layer.addSublayer(window.layer) — a layer added
+      // to itself, the same crash on navigate-away. Just tear down the field.
       field.layer.removeFromSuperlayer()
       field.removeFromSuperview()
       self?.secureField = nil
