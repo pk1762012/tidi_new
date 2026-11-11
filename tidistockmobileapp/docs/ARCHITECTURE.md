@@ -67,7 +67,7 @@ pending; mocked checks and an APK build do not establish broker certification.
 No customer-data migration or order-placement change is part of this correction.
 
 
-> **Last updated**: 2026-10-18
+> **Last updated**: 2026-11-11
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -76,6 +76,7 @@ No customer-data migration or order-placement change is part of this correction.
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-11-11 | **SDK mints carry the TidiStock session.** `AqSdkService._mintSession` now also sends the TidiStock `access_token` as `X-App-Session`. The mint proxy forwards it as `endUserAppSession`, and AlphaQuark verifies it with the TidiStock backend (`GET /api/user`, same check as app-session exchange) when there is no valid Firebase ID token. Phone (OTP) users, who never sign in to Firebase, become verified (`ok_app_session`), so they can keep write scopes once the proxy stops skipping tidi. Needs aq_backend_github #188 and aq-sdk-mint-server #3. | `lib/service/AqSdkService.dart` |
 | 2026-10-18 | **Release builds always use the latest SDK `develop`.** iOS CI: an empty `sdk_ref` now resolves the SDK `develop` head to an exact SHA (shown in the run summary) instead of the old 14 Sep pin. Android: new `scripts/build_android_release.sh` fast-forwards `../../alphaquark-mobile-sdk` to `origin/develop` before building and refuses to build if that checkout is dirty, off `develop`, or has unpushed commits; it prints the app/SDK commits and artifact SHA-256 for `docs/SDK_CHANGELOG.md`. | `../.github/workflows/ios-build.yml`, `scripts/build_android_release.sh`, `CLAUDE.md` |
 | 2026-10-09 | **Stock lifecycle notifications joined the durable inbox rail.** Creating or booking a stock recommendation, and adding or removing a portfolio stock, now snapshots the payment-independent reachable-device audience before queued direct-token Firebase delivery. Each send produces recipient-level accepted/failed/stale-token evidence; the completed stock mutation remains successful if notification setup fails and reports that state separately. Backend `b389f1a`. | Tidi backend stock/admin/controller services; §10 Durable Notification Inbox |
 | 2026-10-08 | **Configurable screenshot protection (`3.0.50+153`).** Normal builds retain `FLAG_SECURE`; explicitly authorized QA/support APKs may compile with `SCREEN_PROTECTION_ENABLED=false`, which clears the native flag on every protection call. | `lib/service/ScreenProtectionService.dart`, `test/screen_protection_config_test.dart`, `pubspec.yaml` |

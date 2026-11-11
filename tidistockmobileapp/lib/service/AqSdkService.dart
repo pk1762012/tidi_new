@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:aq_mobile_sdk/aq_mobile_sdk.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
@@ -98,6 +99,18 @@ class AqSdkService {
       debugPrint('[AqSdk] Firebase token unavailable (${e.code}); minting without it');
     }
 
+    // The TidiStock session proves who the user is when Firebase cannot:
+    // phone (OTP) logins never sign in to Firebase. AlphaQuark checks it with
+    // the TidiStock backend (same check as app-session exchange).
+    String? appSession;
+    try {
+      appSession = await const FlutterSecureStorage()
+          .read(key: 'access_token')
+          .timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint('[AqSdk] app session unavailable; minting without it');
+    }
+
     final response = await http
         .post(
           Uri.parse(_mintUrl),
@@ -107,6 +120,8 @@ class AqSdkService {
               'X-Advisor-Subdomain': _advisorSubdomain,
             if (firebaseToken != null && firebaseToken.isNotEmpty)
               'Authorization': 'Bearer $firebaseToken',
+            if (appSession != null && appSession.isNotEmpty)
+              'X-App-Session': appSession,
           },
           body: jsonEncode({
             'user_ref': userRef,
