@@ -21,6 +21,7 @@ import {
   shouldShowPromoOverlay,
   writePromoHistory,
 } from '../lib/layoutEngine';
+import { chartableStocks } from '../lib/stockChartMath';
 import {
   PREVIEW_ACADEMY,
   PREVIEW_APP_CONFIG,
@@ -71,6 +72,14 @@ export function AppProvider({ children }) {
   // Global modals
   const [upgradeModal, setUpgradeModal] = useState({ open: false, couponCode: '', triggerReason: null });
   const [shareModal, setShareModal] = useState({ open: false, card: null });
+  const [stockChartModal, setStockChartModal] = useState({
+    open: false,
+    symbol: null,
+    exchange: 'NSE',
+    lastPrice: undefined,
+    stocks: null,
+    title: null,
+  });
   const [activePromo, setActivePromo] = useState(null);
 
   // Capture attribution params on mount (never writes storage until consent accepted)
@@ -181,6 +190,46 @@ export function AppProvider({ children }) {
     setShareModal({ open: false, card: null });
   }, []);
 
+  const openStockChart = useCallback(
+    ({ symbol, exchange = 'NSE', lastPrice, stocks, title } = {}) => {
+      if (Array.isArray(stocks) && stocks.length > 0) {
+        const list = chartableStocks(stocks);
+        if (!list.length) return;
+        setStockChartModal({
+          open: true,
+          symbol: list[0].symbol,
+          exchange: list[0].exchange,
+          lastPrice: list[0].lastPrice,
+          stocks: list,
+          title: title || null,
+        });
+        return;
+      }
+      const cleaned = chartableStocks([{ symbol, exchange, lastPrice }]);
+      if (!cleaned.length) return;
+      setStockChartModal({
+        open: true,
+        symbol: cleaned[0].symbol,
+        exchange: cleaned[0].exchange,
+        lastPrice: cleaned[0].lastPrice,
+        stocks: null,
+        title: title || null,
+      });
+    },
+    [],
+  );
+
+  const closeStockChart = useCallback(() => {
+    setStockChartModal({
+      open: false,
+      symbol: null,
+      exchange: 'NSE',
+      lastPrice: undefined,
+      stocks: null,
+      title: null,
+    });
+  }, []);
+
   const dismissPromo = useCallback((permanent = false) => {
     if (activePromo?.id && permanent) {
       const nextHistory = recordPromoEvent(readPromoHistory(), activePromo.id, { permanent: true });
@@ -213,6 +262,9 @@ export function AppProvider({ children }) {
       shareModal,
       openShareModal,
       closeShareModal,
+      stockChartModal,
+      openStockChart,
+      closeStockChart,
       activePromo,
       dismissPromo,
     }),
@@ -239,6 +291,9 @@ export function AppProvider({ children }) {
       shareModal,
       openShareModal,
       closeShareModal,
+      stockChartModal,
+      openStockChart,
+      closeStockChart,
       activePromo,
       dismissPromo,
     ],

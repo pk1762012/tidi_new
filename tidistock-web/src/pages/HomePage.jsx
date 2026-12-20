@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Calendar,
+  CandlestickChart,
   Crown,
   Headphones,
   Lock,
@@ -20,6 +21,7 @@ import { useApp } from '../context/AppContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAudioPlayer } from '../context/AudioContext';
 import { resolveHomeSections } from '../lib/layoutEngine';
+import { chartableStocks, parseInrPrice } from '../lib/stockChartMath';
 import BannerCarousel from '../components/BannerCarousel';
 import MorningPulseCard from '../components/MorningPulseCard';
 
@@ -35,6 +37,7 @@ export default function HomePage() {
     isPro,
     openUpgradeModal,
     openShareModal,
+    openStockChart,
   } = useApp();
   const { L, t } = useLanguage();
   const { currentTrack, isPlaying, playTrack } = useAudioPlayer();
@@ -127,6 +130,16 @@ export default function HomePage() {
                                   <Lock className="h-3 w-3" />
                                   <span>{t.recommendations.lockedTicker}</span>
                                 </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openUpgradeModal('YTKANNADA', `pinned_rec_chart:${rec.id}`)}
+                                  aria-label="Unlock Pro to view chart"
+                                  title="Unlock Pro to view chart"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-600 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                                >
+                                  <CandlestickChart className="h-3.5 w-3.5" />
+                                  <span className="hidden sm:inline">Chart</span>
+                                </button>
                               </>
                             ) : (
                               <>
@@ -136,6 +149,22 @@ export default function HomePage() {
                                 <span className="text-sm font-medium text-slate-600">
                                   {rec.companyName}
                                 </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openStockChart({
+                                      symbol: rec.symbol,
+                                      exchange: rec.exchange || 'NSE',
+                                      lastPrice: parseInrPrice(rec.cmp),
+                                    })
+                                  }
+                                  aria-label={`View chart for ${rec.symbol}`}
+                                  title={`View ${rec.symbol} chart & fundamentals`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-navy-900 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                                >
+                                  <CandlestickChart className="h-3.5 w-3.5 text-trust-600" />
+                                  <span className="hidden sm:inline">Chart</span>
+                                </button>
                               </>
                             )}
                           </div>
@@ -225,60 +254,102 @@ export default function HomePage() {
 
               {/* Pinned Model Portfolios Column (5 cols) */}
               <div className="lg:col-span-5 space-y-4">
-                {modelPortfolios.slice(0, 3).map((mp) => (
-                  <div
-                    key={mp.id}
-                    className="surface-card flex flex-col justify-between p-5 transition hover:border-trust-500/40"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-trust-700">
-                          <PieChart className="h-3.5 w-3.5" />
-                          <span>{L(mp.category)}</span>
-                        </span>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                          {L(mp.horizon)}
-                        </span>
-                      </div>
-                      <h3 className="mt-1.5 text-lg font-extrabold text-navy-900">
-                        {L(mp.name)}
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600 line-clamp-2">
-                        {L(mp.objective)}
-                      </p>
+                {modelPortfolios.slice(0, 3).map((mp) => {
+                  const unlockedStocks = chartableStocks(
+                    (mp.holdings || [])
+                      .filter(
+                        (h) =>
+                          h.action !== 'BUFFER' &&
+                          h.symbol !== 'CASH_LIQUID' &&
+                          (!mp.isPro || !h.lockedForFree || isPro),
+                      )
+                      .map((h) => ({
+                        symbol: h.symbol,
+                        exchange: h.exchange || 'NSE',
+                        lastPrice: parseInrPrice(h.price || h.cmp),
+                      })),
+                  );
 
-                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center border border-slate-100">
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase text-slate-400">Stocks</p>
-                          <p className="font-mono text-sm font-bold text-navy-900">{mp.stockCount}</p>
+                  return (
+                    <div
+                      key={mp.id}
+                      className="surface-card flex flex-col justify-between p-5 transition hover:border-trust-500/40"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-trust-700">
+                            <PieChart className="h-3.5 w-3.5" />
+                            <span>{L(mp.category)}</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                              {L(mp.horizon)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (unlockedStocks.length > 0) {
+                                  openStockChart({ stocks: unlockedStocks, title: L(mp.name) });
+                                } else {
+                                  openUpgradeModal('YTKANNADA', `portfolio_chart:${mp.slug}`);
+                                }
+                              }}
+                              aria-label={
+                                unlockedStocks.length > 0
+                                  ? `View stock charts for ${L(mp.name)}`
+                                  : `Unlock Pro to view charts for ${L(mp.name)}`
+                              }
+                              title={
+                                unlockedStocks.length > 0
+                                  ? `View constituent charts (${unlockedStocks.length} unlocked)`
+                                  : 'Unlock Pro to view portfolio charts'
+                              }
+                              className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-navy-900 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                            >
+                              <CandlestickChart className="h-3.5 w-3.5 text-trust-600" />
+                            </button>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase text-slate-400">Cash</p>
-                          <p className="font-mono text-sm font-bold text-navy-900">{mp.cashWeightPct}%</p>
+                        <h3 className="mt-1.5 text-lg font-extrabold text-navy-900">
+                          {L(mp.name)}
+                        </h3>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-600 line-clamp-2">
+                          {L(mp.objective)}
+                        </p>
+
+                        <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center border border-slate-100">
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase text-slate-400">Stocks</p>
+                            <p className="font-mono text-sm font-bold text-navy-900">{mp.stockCount}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase text-slate-400">Cash</p>
+                            <p className="font-mono text-sm font-bold text-navy-900">{mp.cashWeightPct}%</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase text-slate-400">Min Capital</p>
+                            <p className="font-mono text-xs font-bold text-navy-900 mt-0.5">
+                              {mp.indicativeCapital}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase text-slate-400">Min Capital</p>
-                          <p className="font-mono text-xs font-bold text-navy-900 mt-0.5">
-                            {mp.indicativeCapital}
-                          </p>
-                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+                        <span className="text-[11px] text-slate-500">
+                          Last Rebalance: <strong className="text-slate-700">{mp.rebalanceLog?.[0]?.date}</strong>
+                        </span>
+                        <Link
+                          to={`/portfolios?selected=${mp.slug}`}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-navy-900 hover:text-trust-700"
+                        >
+                          <span>{mp.isPro && !isPro ? 'Preview Basket' : 'View Weights'}</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
                       </div>
                     </div>
-
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                      <span className="text-[11px] text-slate-500">
-                        Last Rebalance: <strong className="text-slate-700">{mp.rebalanceLog?.[0]?.date}</strong>
-                      </span>
-                      <Link
-                        to={`/portfolios?selected=${mp.slug}`}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-navy-900 hover:text-trust-700"
-                      >
-                        <span>{mp.isPro && !isPro ? 'Preview Basket' : 'View Weights'}</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </section>

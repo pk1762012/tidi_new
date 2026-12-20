@@ -5,6 +5,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Building2,
+  CandlestickChart,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -17,9 +18,10 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../context/LanguageContext';
+import { parseInrPrice } from '../lib/stockChartMath';
 
 export default function ScansPage() {
-  const { scansData, isPro, watchlist, toggleWatchlist, openUpgradeModal } = useApp();
+  const { scansData, isPro, watchlist, toggleWatchlist, openUpgradeModal, openStockChart } = useApp();
   const { L, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -316,6 +318,25 @@ export default function ScansPage() {
                         </div>
 
                         <div className="flex items-center gap-2">
+                          {!isLockedScan ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openStockChart({
+                                  symbol: stock.symbol,
+                                  exchange: stock.exchange || 'NSE',
+                                  lastPrice: parseInrPrice(stock.price),
+                                })
+                              }
+                              aria-label={`View chart for ${stock.symbol}`}
+                              title={`View ${stock.symbol} chart & fundamentals`}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-900 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                            >
+                              <CandlestickChart className="h-3.5 w-3.5 text-trust-600" />
+                              <span>Chart</span>
+                            </button>
+                          ) : null}
+
                           <button
                             type="button"
                             onClick={() => toggleWatchlist(stock.symbol)}

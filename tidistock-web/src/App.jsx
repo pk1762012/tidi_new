@@ -12,6 +12,7 @@ import ConsentBar from './components/ConsentBar';
 import PromoOverlayModal from './components/PromoOverlayModal';
 import SubscriptionModal from './components/SubscriptionModal';
 import ShareInsightModal from './components/ShareInsightModal';
+import StockChartDrawer from './components/StockChartDrawer';
 
 import HomePage from './pages/HomePage';
 import ScansPage from './pages/ScansPage';
@@ -63,6 +64,7 @@ function AppShell() {
         <PromoOverlayModal />
         <SubscriptionModal />
         <ShareInsightModal />
+        <StockChartDrawer />
       </div>
     </AudioProvider>
   );

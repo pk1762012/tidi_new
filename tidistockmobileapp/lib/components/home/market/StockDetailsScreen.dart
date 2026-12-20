@@ -4,7 +4,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
+import '../../../service/StockChartService.dart';
 import '../../../service/SubscriptionService.dart';
+import '../../../widgets/StockChartSheet.dart';
 import '../../../widgets/SubscriptionPromptDialog.dart';
 import '../../../widgets/customScaffold.dart';
 import 'StockChartPage.dart';
@@ -1014,6 +1016,22 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                   children: [
                     Expanded(child: Text(_stockSummary!['stock_name'] ?? 'N/A',
                         style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.black))),
+                    if (!isIndexSymbol(widget.symbol))
+                      IconButton(
+                        tooltip: 'Candlestick Chart & XBRL Results',
+                        icon: const Icon(
+                          Icons.candlestick_chart_rounded,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                        onPressed: () {
+                          StockChartSheet.open(
+                            context,
+                            symbol: widget.symbol,
+                            exchange: 'NSE',
+                            lastPrice: (_technicalData?['last_close'] as num?)?.toDouble(),
+                          );
+                        },
+                      ),
                     IconButton(
                       icon: const Icon(Icons.info_outline, color: Colors.black54),
                       onPressed: () {
@@ -1099,35 +1117,88 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
 
-                    /// Chart
-                    GestureDetector(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                StockChartPage(symbol: widget.symbol),
-                          ),
-                        );
-                      },
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          Icon(
-                            Icons.bar_chart,
-                            size: 18,
-                            color: Colors.black54,
-                          ),
-                          SizedBox(width: 6),
-                          Text(
-                            'Chart',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                    /// Chart actions
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!isIndexSymbol(widget.symbol))
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              StockChartSheet.open(
+                                context,
+                                symbol: widget.symbol,
+                                exchange: 'NSE',
+                                lastPrice:
+                                    (_technicalData?['last_close'] as num?)
+                                        ?.toDouble(),
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFFBFDBFE),
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.candlestick_chart_rounded,
+                                    size: 16,
+                                    color: Color(0xFF1D4ED8),
+                                  ),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Chart & XBRL',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF1D4ED8),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ],
-                      ),
+                        const SizedBox(height: 6),
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    StockChartPage(symbol: widget.symbol),
+                              ),
+                            );
+                          },
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.bar_chart,
+                                size: 17,
+                                color: Colors.black54,
+                              ),
+                              SizedBox(width: 5),
+                              Text(
+                                'TradingView',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.black54,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                     /// LEFT: Badges
                     Expanded(

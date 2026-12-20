@@ -365,3 +365,102 @@ export async function registerCourseLead(formData) {
     return { ok: true, isPreview: true, ref: `TIDI-FP-${Date.now().toString().slice(-6)}` };
   }
 }
+
+/**
+ * Fetch historical OHLCV candles for a cash NSE/BSE stock from the backend proxy.
+ *   GET /api/stock-chart/candles/<symbol>?exchange=NSE|BSE&interval=day|week|15minute
+ * Never throws; returns a structured object with `candles` and an optional `reason`
+ * when offline or unavailable.
+ */
+export async function getStockCandles(symbol, exchange = 'NSE', interval = 'day') {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) {
+    return {
+      symbol: '',
+      exchange,
+      interval,
+      candles: [],
+      reason: 'unknown_symbol',
+      isPreview: false,
+      error: false,
+    };
+  }
+
+  const qs = new URLSearchParams({ exchange, interval }).toString();
+  try {
+    const data = await fetchJson(`/stock-chart/candles/${encodeURIComponent(sym)}?${qs}`, {
+      timeoutMs: 20000,
+    });
+    const payload = data?.data && Array.isArray(data.data.candles) ? data.data : data;
+    return {
+      ...(payload || {}),
+      symbol: payload?.symbol || sym,
+      exchange: payload?.exchange || exchange,
+      interval: payload?.interval || interval,
+      candles: Array.isArray(payload?.candles) ? payload.candles : [],
+      reason: payload?.reason || null,
+      isPreview: false,
+      error: false,
+    };
+  } catch (err) {
+    const isOffline = !err?.status;
+    return {
+      symbol: sym,
+      exchange,
+      interval,
+      candles: [],
+      reason: isOffline ? 'offline_unavailable' : 'request_failed',
+      isPreview: isOffline,
+      error: !isOffline,
+    };
+  }
+}
+
+/**
+ * Fetch NSE XBRL quarterly fundamentals and TTM EPS for a stock.
+ *   GET /api/stock-chart/fundamentals/<symbol>
+ * Never throws; returns a structured object with `quarters`, `latest`, `ttm_eps`,
+ * and an optional `reason` when offline or unavailable.
+ */
+export async function getStockFundamentals(symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) {
+    return {
+      symbol: '',
+      quarters: [],
+      latest: null,
+      ttm_eps: null,
+      reason: 'unknown_symbol',
+      isPreview: false,
+      error: false,
+    };
+  }
+
+  try {
+    const data = await fetchJson(`/stock-chart/fundamentals/${encodeURIComponent(sym)}`, {
+      timeoutMs: 20000,
+    });
+    const payload = data?.data && Array.isArray(data.data.quarters) ? data.data : data;
+    return {
+      ...(payload || {}),
+      symbol: payload?.symbol || sym,
+      quarters: Array.isArray(payload?.quarters) ? payload.quarters : [],
+      latest: payload?.latest ?? null,
+      ttm_eps: payload?.ttm_eps ?? null,
+      reason: payload?.reason || null,
+      isPreview: false,
+      error: false,
+    };
+  } catch (err) {
+    const isOffline = !err?.status;
+    return {
+      symbol: sym,
+      quarters: [],
+      latest: null,
+      ttm_eps: null,
+      reason: isOffline ? 'offline_unavailable' : 'request_failed',
+      isPreview: isOffline,
+      error: !isOffline,
+    };
+  }
+}

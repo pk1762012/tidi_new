@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Calendar,
+  CandlestickChart,
   Crown,
   Lock,
   PieChart,
@@ -14,9 +15,27 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../context/LanguageContext';
+import { chartableStocks, parseInrPrice } from '../lib/stockChartMath';
+
+function getUnlockedPortfolioStocks(portfolio, isPro) {
+  return chartableStocks(
+    (portfolio?.holdings || [])
+      .filter(
+        (h) =>
+          h.action !== 'BUFFER' &&
+          h.symbol !== 'CASH_LIQUID' &&
+          (!portfolio.isPro || !h.lockedForFree || isPro),
+      )
+      .map((h) => ({
+        symbol: h.symbol,
+        exchange: h.exchange || 'NSE',
+        lastPrice: parseInrPrice(h.price || h.cmp),
+      })),
+  );
+}
 
 export default function PortfoliosPage() {
-  const { modelPortfolios, isPro, openUpgradeModal } = useApp();
+  const { modelPortfolios, isPro, openUpgradeModal, openStockChart } = useApp();
   const { L, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -32,6 +51,17 @@ export default function PortfoliosPage() {
     setSelectedSlug(slug);
     setSearchParams({ selected: slug });
   };
+
+  const openPortfolioCharts = (mp) => {
+    const stocks = getUnlockedPortfolioStocks(mp, isPro);
+    if (stocks.length > 0) {
+      openStockChart({ stocks, title: L(mp.name) });
+    } else {
+      openUpgradeModal('YTKANNADA', `portfolio_chart:${mp.slug}`);
+    }
+  };
+
+  const activePortfolioStocks = getUnlockedPortfolioStocks(activePortfolio, isPro);
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
@@ -60,36 +90,64 @@ export default function PortfoliosPage() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {modelPortfolios.map((mp) => {
           const active = mp.slug === activePortfolio.slug;
+          const mpStocks = getUnlockedPortfolioStocks(mp, isPro);
           return (
-            <button
+            <div
               key={mp.id}
-              type="button"
-              onClick={() => handleSelect(mp.slug)}
               className={`rounded-2xl border p-4 text-left transition-all ${
                 active
                   ? 'border-navy-900 bg-navy-900 text-white shadow-elevated'
                   : 'border-slate-200 bg-white text-navy-900 hover:border-slate-300'
               }`}
             >
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className={active ? 'text-emerald-400 font-bold' : 'text-trust-700 font-bold'}>
                   {L(mp.category)}
                 </span>
-                {mp.isPro ? (
-                  <span className="rounded bg-gold-500/20 px-1.5 py-0.5 font-bold text-gold-400">
-                    PRO
-                  </span>
-                ) : (
-                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-bold text-emerald-600">
-                    OPEN
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {mp.isPro ? (
+                    <span className="rounded bg-gold-500/20 px-1.5 py-0.5 font-bold text-gold-400">
+                      PRO
+                    </span>
+                  ) : (
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-bold text-emerald-600">
+                      OPEN
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openPortfolioCharts(mp)}
+                    aria-label={
+                      mpStocks.length > 0
+                        ? `View stock charts for ${L(mp.name)}`
+                        : `Unlock Pro to view charts for ${L(mp.name)}`
+                    }
+                    title={
+                      mpStocks.length > 0
+                        ? `View constituent charts (${mpStocks.length})`
+                        : 'Unlock Pro to view portfolio charts'
+                    }
+                    className={`inline-flex items-center justify-center rounded-lg p-1 transition ${
+                      active
+                        ? 'bg-white/10 text-emerald-300 hover:bg-white/20'
+                        : 'border border-slate-200 bg-slate-50 text-trust-600 hover:border-trust-500 hover:bg-trust-50'
+                    }`}
+                  >
+                    <CandlestickChart className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <h2 className="mt-2 text-base font-extrabold">{L(mp.name)}</h2>
-              <p className={`mt-1 text-xs ${active ? 'text-slate-300' : 'text-slate-500'}`}>
-                {mp.stockCount} stocks · {mp.cashWeightPct}% cash · {L(mp.horizon)}
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSelect(mp.slug)}
+                className="mt-2 block w-full text-left"
+              >
+                <h2 className="text-base font-extrabold">{L(mp.name)}</h2>
+                <p className={`mt-1 text-xs ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                  {mp.stockCount} stocks · {mp.cashWeightPct}% cash · {L(mp.horizon)}
+                </p>
+              </button>
+            </div>
           );
         })}
       </div>
@@ -108,9 +166,25 @@ export default function PortfoliosPage() {
                   {L(activePortfolio.name)}
                 </h2>
               </div>
-              <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
-                Rebalance: {L(activePortfolio.rebalanceFrequency)}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openPortfolioCharts(activePortfolio)}
+                  aria-label={`View constituent charts for ${L(activePortfolio.name)}`}
+                  title={
+                    activePortfolioStocks.length > 0
+                      ? `Open multi-stock chart (${activePortfolioStocks.length} stocks)`
+                      : 'Unlock Pro to view portfolio charts'
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                >
+                  <CandlestickChart className="h-4 w-4 text-trust-600" />
+                  <span>View Charts</span>
+                </button>
+                <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
+                  Rebalance: {L(activePortfolio.rebalanceFrequency)}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
@@ -178,6 +252,7 @@ export default function PortfoliosPage() {
                   <tbody className="divide-y divide-slate-100">
                     {activePortfolio.holdings.map((h) => {
                       const lockedRow = activePortfolio.isPro && h.lockedForFree && !isPro;
+                      const isCashRow = h.action === 'BUFFER' || h.symbol === 'CASH_LIQUID';
                       return (
                         <tr key={h.symbol} className="hover:bg-slate-50/60">
                           <td className="px-4 py-3">
@@ -191,9 +266,28 @@ export default function PortfoliosPage() {
                                 </span>
                               </div>
                             ) : (
-                              <div>
-                                <p className="font-mono font-bold text-navy-900">{h.symbol}</p>
-                                <p className="text-xs text-slate-500">{h.name}</p>
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <p className="font-mono font-bold text-navy-900">{h.symbol}</p>
+                                  <p className="text-xs text-slate-500">{h.name}</p>
+                                </div>
+                                {!isCashRow ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openStockChart({
+                                        symbol: h.symbol,
+                                        exchange: h.exchange || 'NSE',
+                                        lastPrice: parseInrPrice(h.price || h.cmp),
+                                      })
+                                    }
+                                    aria-label={`View chart for ${h.symbol}`}
+                                    title={`View ${h.symbol} chart & fundamentals`}
+                                    className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-navy-900 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                                  >
+                                    <CandlestickChart className="h-3.5 w-3.5 text-trust-600" />
+                                  </button>
+                                ) : null}
                               </div>
                             )}
                           </td>

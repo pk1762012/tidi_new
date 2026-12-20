@@ -3,8 +3,10 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:tidistockmobileapp/components/home/profile/SubscriptionPlanScreen.dart';
 import 'package:tidistockmobileapp/service/AppConfigService.dart';
+import 'package:tidistockmobileapp/service/StockChartService.dart';
 import 'package:tidistockmobileapp/service/SubscriptionService.dart';
 import 'package:tidistockmobileapp/widgets/SebiComplianceFooter.dart';
+import 'package:tidistockmobileapp/widgets/StockChartSheet.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 /// Native Fundamental Scans screen consuming `/api/fundamental-scans`:
@@ -580,6 +582,31 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                       ),
                   ],
                 ),
+              if (!isIndexSymbol(stock.symbol)) ...[
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: isKn ? 'ಚಾರ್ಟ್ ಮತ್ತು ಫಲಿತಾಂಶಗಳು' : 'Chart & XBRL Results',
+                  onPressed: () {
+                    StockChartSheet.open(
+                      context,
+                      symbol: stock.symbol,
+                      exchange: 'NSE',
+                      lastPrice: stock.ltp,
+                    );
+                  },
+                  icon: const Icon(
+                    Icons.candlestick_chart_rounded,
+                    size: 20,
+                    color: Color(0xFF1D4ED8),
+                  ),
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    padding: const EdgeInsets.all(7),
+                    minimumSize: const Size(34, 34),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
             ],
           ),
           if (stock.metrics.isNotEmpty) ...[

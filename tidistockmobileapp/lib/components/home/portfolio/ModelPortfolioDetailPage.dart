@@ -17,7 +17,9 @@ import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/LivePriceService.dart';
 import 'package:tidistockmobileapp/service/RebalanceStatusService.dart';
+import 'package:tidistockmobileapp/service/StockChartService.dart';
 import 'package:tidistockmobileapp/models/portfolio_holding.dart';
+import 'package:tidistockmobileapp/widgets/StockChartSheet.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1046,6 +1048,24 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   ],
                 ),
               ),
+              if (_portfolioChartTargets().isNotEmpty) ...[
+                IconButton(
+                  tooltip: 'Stock Charts & XBRL Results',
+                  onPressed: () {
+                    StockChartSheet.open(
+                      context,
+                      stocks: _portfolioChartTargets(),
+                      title: portfolio.modelName,
+                    );
+                  },
+                  icon: const Icon(Icons.candlestick_chart_rounded),
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    foregroundColor: const Color(0xFF1D4ED8),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               IconButton(
                 onPressed: _sharePortfolio,
                 icon: const Icon(Icons.share_rounded),
@@ -1643,6 +1663,23 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
+  List<StockChartTarget> _portfolioChartTargets() {
+    return chartableStocks([
+      for (final h in _holdings)
+        StockChartTarget(
+          symbol: h.symbol,
+          exchange: h.exchange ?? 'NSE',
+          lastPrice: h.ltp ?? h.avgPrice,
+        ),
+      for (final s in _sortedStocks)
+        StockChartTarget(
+          symbol: s.symbol,
+          exchange: s.exchange ?? 'NSE',
+          lastPrice: s.price,
+        ),
+    ]);
+  }
+
   void _sharePortfolio() {
     final encodedName = Uri.encodeComponent(portfolio.modelName);
     final url = 'https://prod.alphaquark.in/model-portfolio/$encodedName';
@@ -1954,6 +1991,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 ? (stock.weight / _totalWeight * 100)
                 : 0.0;
             final isEven = index % 2 == 0;
+            final canChart = !isIndexSymbol(stock.symbol);
             return Container(
               color: isEven ? Colors.grey.shade50 : Colors.white,
               child: Column(
@@ -1997,6 +2035,31 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                             textAlign: TextAlign.right,
                           ),
                         ),
+                        if (canChart) ...[
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: 'Chart & XBRL Results',
+                            onPressed: () {
+                              StockChartSheet.open(
+                                context,
+                                stocks: _portfolioChartTargets(),
+                                initialSymbol: stock.symbol,
+                                title: portfolio.modelName,
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.candlestick_chart_rounded,
+                              size: 18,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xFFEFF6FF),
+                              padding: const EdgeInsets.all(5),
+                              minimumSize: const Size(28, 28),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -2778,6 +2841,31 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                       ],
                     ),
                   ),
+                  if (!isIndexSymbol(h.symbol)) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Chart & XBRL Results',
+                      onPressed: () {
+                        StockChartSheet.open(
+                          context,
+                          stocks: _portfolioChartTargets(),
+                          initialSymbol: h.symbol,
+                          title: portfolio.modelName,
+                        );
+                      },
+                      icon: const Icon(
+                        Icons.candlestick_chart_rounded,
+                        size: 17,
+                        color: Color(0xFF1D4ED8),
+                      ),
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0xFFEFF6FF),
+                        padding: const EdgeInsets.all(4),
+                        minimumSize: const Size(26, 26),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             );

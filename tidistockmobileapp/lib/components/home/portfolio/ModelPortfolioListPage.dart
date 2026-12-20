@@ -9,6 +9,8 @@ import 'package:tidistockmobileapp/models/model_portfolio.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/service/StockChartService.dart';
+import 'package:tidistockmobileapp/widgets/StockChartSheet.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
@@ -1713,17 +1715,42 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
     };
   }
 
+  /// Builds chartable targets for a portfolio from live holdings + constituents.
+  List<StockChartTarget> _portfolioChartTargets(ModelPortfolio portfolio) {
+    final candidates = <StockChartTarget>[
+      for (final h in _portfolioHoldings)
+        if (h['modelName'] == portfolio.modelName &&
+            (h['symbol']?.toString().trim().isNotEmpty ?? false))
+          StockChartTarget(
+            symbol: h['symbol'].toString(),
+            exchange: h['exchange']?.toString() ?? 'NSE',
+            lastPrice: ((h['ltp'] as num?)?.toDouble() ?? 0) > 0
+                ? (h['ltp'] as num).toDouble()
+                : ((h['avgPrice'] as num?)?.toDouble()),
+          ),
+      for (final s in portfolio.stocks)
+        StockChartTarget(
+          symbol: s.symbol,
+          exchange: s.exchange ?? 'NSE',
+          lastPrice: s.price,
+        ),
+    ];
+    return chartableStocks(candidates);
+  }
+
   Widget _portfolioCard(
     ModelPortfolio portfolio, {
     bool showSubscribedBadge = false,
   }) {
-    final isSubscribed =
-        userEmail != null && portfolio.isSubscribedBy(userEmail!);
+    final isSubscribed = _isSubscribed(portfolio);
     final riskColor = _riskColor(portfolio.riskProfile);
     // Get per-portfolio investment data (matching ModalPFCard.js)
     final investData = showSubscribedBadge
         ? _getPortfolioInvestmentData(portfolio)
         : <String, double>{};
+    final chartTargets = (isSubscribed || showSubscribedBadge)
+        ? _portfolioChartTargets(portfolio)
+        : const <StockChartTarget>[];
 
     return GestureDetector(
       onTap: () async {
@@ -1877,6 +1904,28 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                               ],
                             ),
                           ),
+                          if (chartTargets.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Stock Charts & XBRL Results',
+                              onPressed: () {
+                                StockChartSheet.open(
+                                  context,
+                                  stocks: chartTargets,
+                                  title: portfolio.modelName,
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.candlestick_chart_rounded,
+                                size: 20,
+                                color: Color(0xFF1D4ED8),
+                              ),
+                              style: IconButton.styleFrom(
+                                backgroundColor: const Color(0xFFEFF6FF),
+                                padding: const EdgeInsets.all(7),
+                                minimumSize: const Size(34, 34),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            ),
                           const Icon(
                             Icons.chevron_right,
                             size: 22,

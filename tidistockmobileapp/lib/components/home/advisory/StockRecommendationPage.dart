@@ -16,7 +16,9 @@ import 'package:tidistockmobileapp/service/SubscriptionService.dart';
 import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
 
 import '../../../widgets/SebiComplianceFooter.dart';
+import '../../../widgets/StockChartSheet.dart';
 import '../../../widgets/SubscriptionPromptDialog.dart';
+import 'package:tidistockmobileapp/service/StockChartService.dart';
 
 class StockRecommendationsPage extends StatefulWidget {
   const StockRecommendationsPage({super.key});
@@ -537,16 +539,40 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
                           "Details",
                           Icons.info,
                           Colors.white,
-                              () {
+                          () {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => StockDetailScreen(
-                                    symbol: item['stockSymbol']),
+                                  symbol: item['stockSymbol'],
+                                ),
                               ),
                             );
                           },
                         ),
+                        if (item['stockSymbol'] != null &&
+                            !isIndexSymbol(item['stockSymbol'].toString())) ...[
+                          const SizedBox(width: 10),
+                          _action(
+                            "Chart",
+                            Icons.candlestick_chart_rounded,
+                            Colors.white,
+                            () {
+                              StockChartSheet.open(
+                                context,
+                                symbol: item['stockSymbol'].toString(),
+                                exchange: item['exchange']?.toString() ?? 'NSE',
+                                lastPrice: double.tryParse(
+                                  (item['ltp'] ??
+                                          item['currentPrice'] ??
+                                          item['triggerPrice'])
+                                      ?.toString() ??
+                                      '',
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
 

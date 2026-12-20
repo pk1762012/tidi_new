@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  CandlestickChart,
   Crown,
   Headphones,
   LineChart,
@@ -13,6 +14,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAudioPlayer } from '../context/AudioContext';
+import { parseInrPrice } from '../lib/stockChartMath';
 
 const STATUS_KEYS = ['ALL', 'ACTIVE', 'HOLD', 'TARGET_HIT', 'CLOSED'];
 
@@ -24,7 +26,7 @@ const STATUS_BADGES = {
 };
 
 export default function RecommendationsPage() {
-  const { recommendations, isPro, openUpgradeModal } = useApp();
+  const { recommendations, isPro, openUpgradeModal, openStockChart } = useApp();
   const { L, t } = useLanguage();
   const { currentTrack, isPlaying, playTrack } = useAudioPlayer();
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -126,6 +128,22 @@ export default function RecommendationsPage() {
                           <span className="text-base font-semibold text-slate-600">
                             {rec.companyName}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openStockChart({
+                                symbol: rec.symbol,
+                                exchange: rec.exchange || 'NSE',
+                                lastPrice: parseInrPrice(rec.cmp),
+                              })
+                            }
+                            aria-label={`View chart for ${rec.symbol}`}
+                            title={`View ${rec.symbol} chart & fundamentals`}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-navy-900 transition hover:border-trust-500 hover:bg-trust-50 hover:text-trust-700"
+                          >
+                            <CandlestickChart className="h-4 w-4 text-trust-600" />
+                            <span>Chart</span>
+                          </button>
                         </>
                       )}
                     </div>

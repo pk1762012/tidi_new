@@ -1390,6 +1390,9 @@ class AppConfigService {
   String get language => languageNotifier.value;
   bool get isKannada => languageNotifier.value == 'kn';
   AppRemoteConfig get config => configNotifier.value;
+  String get apiBaseUrl => _baseUrlProvider().trim();
+
+  Future<Map<String, String>> buildRequestHeaders() => _buildHeaders();
 
   Future<void> init() async {
     if (_initialized) return;
