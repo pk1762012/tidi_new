@@ -195,9 +195,15 @@ class XbrlQuarter {
       eps: _optDouble(json['eps'] ?? json['eps_basic']),
       epsDiluted: _optDouble(json['eps_diluted'] ?? json['epsDiluted']),
       bankFormat: bankFormat,
-      revenueYoy: _optDouble(json['revenue_yoy'] ?? json['revenueYoy']),
-      patYoy: _optDouble(json['pat_yoy'] ?? json['patYoy']),
-      netMargin: _optDouble(json['net_margin'] ?? json['netMargin']),
+      revenueYoy: _optDouble(
+        json['revenue_yoy'] ?? json['revenue_yoy_pct'] ?? json['revenueYoy'],
+      ),
+      patYoy: _optDouble(
+        json['pat_yoy'] ?? json['pat_yoy_pct'] ?? json['patYoy'],
+      ),
+      netMargin: _optDouble(
+        json['net_margin'] ?? json['net_margin_pct'] ?? json['netMargin'],
+      ),
     );
   }
 }

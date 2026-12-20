@@ -495,5 +495,190 @@ void main() {
       expect(cfg.chartOfTheDay.videoUrl, 'https://cdn.tidiwealth.com/cotd.mp4');
       expect(cfg.chartOfTheDay.courseVideoUrl, 'https://cdn.tidiwealth.com/fp-course.mp4');
     });
+
+    test('parses live api.growscan.in response shapes across scans, polls, QA, briefing & app-config', () async {
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/app-config') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'status': true,
+              'code': 200,
+              'data': {
+                'homeLayout': {
+                  'pinnedSections': ['model_portfolios', 'fundamental_scans'],
+                  'hiddenSections': ['ipo_analysis', 'strategy_builder_top'],
+                },
+                'sebiCompliance': {
+                  'entityName': 'TIDI Wealth',
+                  'registrationType': 'SEBI Registered Research Analyst',
+                  'disclaimerEn': 'Live disclaimer EN',
+                },
+                'chartOfTheDay': {
+                  'id': 'default_chart_of_the_day',
+                  'title': '4:00 PM Chart of the Day',
+                  'caption': 'Live caption EN',
+                  'captionKn': 'ಲೈವ್ ಶೀರ್ಷಿಕೆ',
+                  'pipVideoUrl': 'https://cdn.tidiwealth.in/academy/preview.mp4',
+                  'courseCta': {
+                    'title': 'Financial Planning & Wealth Architecture Course',
+                  },
+                },
+              },
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/briefing/latest') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'status': true,
+              'code': 200,
+              'data': {
+                'briefing': null,
+                'entitlement': {'isFullAccess': false, 'previewCutoffSec': 30},
+              },
+            })),
+            200,
+          );
+        }
+        if (req.url.path == '/api/fundamental-scans') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'status': true,
+              'code': 200,
+              'data': {
+                'scans': [
+                  {
+                    'id': 'consistent_compounders',
+                    'slug': 'consistent_compounders',
+                    'name': 'Consistent Compounders',
+                    'isFree': true,
+                    'locked': false,
+                    'totalMatches': 1,
+                    'filterSpecs': [
+                      {'key': 'maxPe', 'label': 'Max P/E', 'kind': 'max', 'min': 5, 'max': 60, 'step': 1},
+                      {'key': 'marketCapBucket', 'label': 'Market Cap', 'kind': 'select'},
+                      {'key': 'sector', 'label': 'Sector', 'kind': 'select'},
+                    ],
+                    'stocks': [
+                      {
+                        'symbol': 'KALYANKJIL.NS',
+                        'displaySymbol': 'KALYANKJIL',
+                        'companyName': 'KALYAN JEWELLERS IND LTD',
+                        'sector': 'Consumer Cyclical',
+                        'sectorGroup': 'NON_FINANCIAL',
+                        'marketCapBucket': 'LARGE',
+                        'metrics': {
+                          'peRatio': 45.64,
+                          'pbRatio': 10.99,
+                          'eps': 15.49,
+                          'beta': -0.22,
+                          'dividendYieldPct': 0.36,
+                          'marketCapCr': 73019.07,
+                          'earningsYieldPct': 2.19,
+                          'drawdownFromHighPct': 0.49,
+                          'latestClose': 725.8,
+                        },
+                        'score': 82.2,
+                      },
+                    ],
+                  },
+                ],
+              },
+            })),
+            200,
+          );
+        }
+        if (req.url.path == '/api/polls/today') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'status': true,
+              'code': 200,
+              'data': {
+                'id': 'poll_live_1',
+                'pollDate': '2026-12-21',
+                'question': 'Nifty sentiment?',
+                'options': [
+                  {'id': 'bullish', 'label': 'Bullish', 'votes': 10, 'percentage': 100},
+                ],
+                'totalVotes': 10,
+                'userSelectedOptionId': 'bullish',
+                'resultNote': 'Educational note',
+                'streak': {'streakDays': 4, 'monthlyFreezeRemaining': 1, 'votedToday': true},
+              },
+            })),
+            200,
+          );
+        }
+        if (req.url.path == '/api/qa') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'status': true,
+              'code': 200,
+              'data': {
+                'isPro': false,
+                'totalAvailable': 5,
+                'questions': [
+                  {
+                    'id': 'seed_qa_1',
+                    'authorName': 'Raghavendra K.',
+                    'question': 'Why not D/E for banks?',
+                    'answerText': 'Deposits are raw material for banks.',
+                    'answerTextKn': 'ಠೇವಣಿಗಳು ಕಚ್ಚಾ ವಸ್ತು.',
+                    'answerAudioUrl': 'https://cdn.tidiwealth.in/qa/1.mp3',
+                    'upvoteCount': 42,
+                    'dateCreated': '2026-12-20T22:46:38.863Z',
+                  },
+                ],
+              },
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final svc = AppConfigService.forTesting(
+        store: MemoryAppConfigStore(),
+        httpClient: client,
+      );
+
+      final cfg = await svc.fetchAppConfig();
+      expect(cfg.features.showIpo, isFalse);
+      expect(cfg.features.showStrategyBuilder, isFalse);
+      expect(cfg.sebiCompliance.raName, contains('TIDI Wealth'));
+      expect(cfg.chartOfTheDay.subtitleFor('en'), 'Live caption EN');
+      expect(cfg.chartOfTheDay.videoUrl, 'https://cdn.tidiwealth.in/academy/preview.mp4');
+      expect(cfg.chartOfTheDay.courseTitleEn, contains('Wealth Architecture'));
+
+      final briefing = await svc.fetchLatestBriefing();
+      expect(briefing, isNull);
+      expect(svc.latestBriefingNotifier.value, isNull);
+
+      final scans = await svc.fetchFundamentalScans();
+      expect(scans.length, 1);
+      expect(scans.first.filterSpecs.length, 1); // select specs skipped
+      expect(scans.first.filterSpecs.first.key, 'maxPe');
+      final s0 = scans.first.stocks.first;
+      expect(s0.symbol, 'KALYANKJIL');
+      expect(s0.ltp, 725.8);
+      expect(s0.earningsYieldPct, 2.19);
+      expect(s0.drawdownFromHighPct, 0.49);
+      expect(s0.metrics.containsKey('latestClose'), isFalse);
+
+      final poll = await svc.fetchTodayPoll();
+      expect(poll.userVotedOptionId, 'bullish');
+      expect(poll.streak.currentStreak, 4);
+      expect(poll.streak.monthlyFreezesRemaining, 1);
+      expect(poll.insightFor('en'), 'Educational note');
+
+      final qa = await svc.fetchCommunityQa();
+      expect(qa.totalCount, 5);
+      expect(qa.items.first.isAnswered, isTrue);
+      expect(qa.items.first.answerFor('en'), contains('raw material'));
+      expect(qa.items.first.audioUrl, 'https://cdn.tidiwealth.in/qa/1.mp3');
+    });
   });
 }

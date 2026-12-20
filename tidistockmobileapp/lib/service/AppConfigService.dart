@@ -521,13 +521,18 @@ class SebiComplianceConfig {
       _pickLocalized(lang, disclaimerEn, disclaimerKn);
 
   factory SebiComplianceConfig.fromJson(Map<String, dynamic> json) {
+    final entityName = _optStr(json['entityName'] ?? json['entity_name']);
+    final regType = _optStr(json['registrationType'] ?? json['registration_type']);
+    final derivedRaName = entityName != null
+        ? (regType != null ? '$entityName ($regType)' : entityName)
+        : 'TIDI Wealth (SEBI Registered Research Analyst)';
     return SebiComplianceConfig(
       raName: _str(
         json['raName'] ?? json['ra_name'],
-        'TIDI Wealth (SEBI Registered Research Analyst)',
+        derivedRaName,
       ),
       sebiRegNumber: _str(
-        json['sebiRegNumber'] ?? json['sebi_reg_number'] ?? json['regNo'],
+        json['sebiRegNumber'] ?? json['sebi_reg_number'] ?? json['regNo'] ?? regType,
         'SEBI RA Compliance Disclosure',
       ),
       disclaimerEn: _str(
@@ -610,6 +615,9 @@ class ChartOfTheDayConfig {
     String? fallbackVideoUrl,
     String? fallbackCourseVideoUrl,
   }) {
+    final courseCta = json['courseCta'] is Map
+        ? Map<String, dynamic>.from(json['courseCta'] as Map)
+        : const <String, dynamic>{};
     return ChartOfTheDayConfig(
       id: _str(json['id'] ?? json['_id'], 'chart_of_the_day'),
       titleEn: _str(
@@ -622,10 +630,16 @@ class ChartOfTheDayConfig {
         json['subtitleEn'] ??
             json['subtitle_en'] ??
             json['subtitle'] ??
+            json['caption'] ??
             json['summary'],
         '2-min post-market price action & structure breakdown by Manoj Kumar.',
       ),
-      subtitleKn: _optStr(json['subtitleKn'] ?? json['subtitle_kn'] ?? json['summaryKn']) ??
+      subtitleKn: _optStr(
+            json['subtitleKn'] ??
+                json['subtitle_kn'] ??
+                json['captionKn'] ??
+                json['summaryKn'],
+          ) ??
           'ಮನೋಜ್ ಕುಮಾರ್ ಅವರಿಂದ ಮಾರುಕಟ್ಟೆ ನಂತರದ 2 ನಿಮಿಷಗಳ ಚಾರ್ಟ್ ವಿಶ್ಲೇಷಣೆ.',
       symbol: _optStr(json['symbol'] ?? json['ticker']),
       exchange: _str(json['exchange'], 'NSE').toUpperCase(),
@@ -641,13 +655,27 @@ class ChartOfTheDayConfig {
       ),
       takeawayKn: _optStr(json['takeawayKn'] ?? json['takeaway_kn']) ??
           'ಸಪೋರ್ಟ್ ವಲಯಗಳು, ವಾಲ್ಯೂಮ್ ದೃಢೀಕರಣ ಮತ್ತು ರಿಸ್ಕ್ ಮ್ಯಾನೇಜ್‌ಮೆಂಟ್ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತವೆ ಎಂಬುದನ್ನು ಕಲಿಯಿರಿ.',
-      videoUrl: _optStr(json['videoUrl'] ?? json['video_url']) ?? fallbackVideoUrl,
-      thumbnailUrl: _optStr(json['thumbnailUrl'] ?? json['thumbnail_url'] ?? json['imageUrl']),
+      videoUrl: _optStr(
+            json['videoUrl'] ?? json['video_url'] ?? json['pipVideoUrl'] ?? json['pip_video_url'],
+          ) ??
+          fallbackVideoUrl,
+      thumbnailUrl: _optStr(
+        json['thumbnailUrl'] ??
+            json['thumbnail_url'] ??
+            json['pipThumbnailUrl'] ??
+            json['chartImageUrl'] ??
+            json['imageUrl'],
+      ),
       courseTitleEn: _str(
-        json['courseTitleEn'] ?? json['course_title_en'] ?? json['courseTitle'],
+        json['courseTitleEn'] ??
+            json['course_title_en'] ??
+            json['courseTitle'] ??
+            courseCta['title'],
         'Financial Planning Course',
       ),
-      courseTitleKn: _optStr(json['courseTitleKn'] ?? json['course_title_kn']) ??
+      courseTitleKn: _optStr(
+            json['courseTitleKn'] ?? json['course_title_kn'] ?? courseCta['titleKn'],
+          ) ??
           'ಹಣಕಾಸು ಯೋಜನೆ ಕೋರ್ಸ್',
       courseVideoUrl:
           _optStr(json['courseVideoUrl'] ?? json['course_video_url']) ??
@@ -781,8 +809,21 @@ class AppRemoteConfig {
     }
 
     final featuresMap = json['features'] ?? json['featureFlags'] ?? json['flags'];
-    final features = featuresMap is Map
-        ? HomeFeatureFlags.fromJson(Map<String, dynamic>.from(featuresMap))
+    final homeLayoutMap = json['homeLayout'] is Map
+        ? Map<String, dynamic>.from(json['homeLayout'] as Map)
+        : const <String, dynamic>{};
+    final hiddenSections = (homeLayoutMap['hiddenSections'] is List)
+        ? (homeLayoutMap['hiddenSections'] as List)
+            .map((e) => e.toString().trim().toLowerCase())
+            .toSet()
+        : <String>{};
+    final mergedFeaturesMap = <String, dynamic>{
+      if (hiddenSections.contains('ipo_analysis')) 'hideIpo': true,
+      if (hiddenSections.contains('strategy_builder_top')) 'hideStrategyBuilder': true,
+      if (featuresMap is Map) ...Map<String, dynamic>.from(featuresMap),
+    };
+    final features = mergedFeaturesMap.isNotEmpty
+        ? HomeFeatureFlags.fromJson(mergedFeaturesMap)
         : const HomeFeatureFlags();
 
     final entitlementMap = json['briefingEntitlement'] ??
@@ -1087,7 +1128,7 @@ class FundamentalScanFilterSpec {
     final maxVal = _optDouble(json['max']) ?? 100;
     final rawStep = _optDouble(json['step']) ?? 1;
     final rawComp = _str(
-      json['comparator'] ?? json['type'] ?? json['direction'],
+      json['comparator'] ?? json['kind'] ?? json['type'] ?? json['direction'],
       key.toLowerCase().startsWith('min') ? 'min' : 'max',
     ).toLowerCase();
     return FundamentalScanFilterSpec(
@@ -1194,6 +1235,8 @@ class FundamentalScanStock {
   final double? beta;
   final double? dividendYieldPct;
   final double? marketCapCr;
+  final double? earningsYieldPct;
+  final double? drawdownFromHighPct;
   final double? yearHigh;
   final double? yearLow;
   final double score;
@@ -1220,6 +1263,8 @@ class FundamentalScanStock {
     this.beta,
     this.dividendYieldPct,
     this.marketCapCr,
+    this.earningsYieldPct,
+    this.drawdownFromHighPct,
     this.yearHigh,
     this.yearLow,
     this.score = 0,
@@ -1288,6 +1333,18 @@ class FundamentalScanStock {
           metricsMap['marketCapCr'] ??
           metricsMap['market_cap_cr'],
     );
+    final earningsYield = _optDouble(
+      json['earningsYieldPct'] ??
+          json['earnings_yield_pct'] ??
+          metricsMap['earningsYieldPct'] ??
+          metricsMap['earnings_yield_pct'],
+    );
+    final drawdownPct = _optDouble(
+      json['drawdownFromHighPct'] ??
+          json['drawdown_from_high_pct'] ??
+          metricsMap['drawdownFromHighPct'] ??
+          metricsMap['drawdown_from_high_pct'],
+    );
     final yHigh = _optDouble(json['yearHigh'] ?? json['year_high'] ?? metricsMap['yearHigh']);
     final yLow = _optDouble(json['yearLow'] ?? json['year_low'] ?? metricsMap['yearLow']);
 
@@ -1304,6 +1361,17 @@ class FundamentalScanStock {
         'dividend_yield_pct',
         'marketCapCr',
         'market_cap_cr',
+        'marketCapBucket',
+        'market_cap_bucket',
+        'earningsYieldPct',
+        'earnings_yield_pct',
+        'drawdownFromHighPct',
+        'drawdown_from_high_pct',
+        'highToLowRatio',
+        'high_to_low_ratio',
+        'latestClose',
+        'latest_close',
+        'ltp',
         'yearHigh',
         'year_high',
         'yearLow',
@@ -1353,7 +1421,13 @@ class FundamentalScanStock {
       industry: _str(json['industry']),
       sectorGroup: resolvedGroup,
       isBankNbfc: bankNbfc,
-      ltp: _optDouble(json['ltp'] ?? json['price'] ?? json['latestClose']),
+      ltp: _optDouble(
+        json['ltp'] ??
+            json['price'] ??
+            json['latestClose'] ??
+            metricsMap['latestClose'] ??
+            metricsMap['ltp'],
+      ),
       changePct: _optDouble(json['changePct'] ?? json['change_pct'] ?? json['changePercent']),
       peRatio: pe,
       pbRatio: pb,
@@ -1361,10 +1435,16 @@ class FundamentalScanStock {
       beta: beta,
       dividendYieldPct: divYield,
       marketCapCr: mcapCr,
+      earningsYieldPct: earningsYield,
+      drawdownFromHighPct: drawdownPct,
       yearHigh: yHigh,
       yearLow: yLow,
       score: _optDouble(json['score']) ?? 0,
-      marketCapBucket: _optStr(json['marketCapBucket'] ?? json['market_cap_bucket']),
+      marketCapBucket: _optStr(
+        json['marketCapBucket'] ??
+            json['market_cap_bucket'] ??
+            metricsMap['marketCapBucket'],
+      ),
       dataDate: _str(json['dataDate'] ?? json['data_date']),
       metrics: displayMetrics,
       whyQualifiedEn: _joinReasons(
@@ -1394,6 +1474,8 @@ class FundamentalScanStock {
         'beta': beta,
         'dividendYieldPct': dividendYieldPct,
         'marketCapCr': marketCapCr,
+        'earningsYieldPct': earningsYieldPct,
+        'drawdownFromHighPct': drawdownFromHighPct,
         'yearHigh': yearHigh,
         'yearLow': yearLow,
         'score': score,
@@ -1505,6 +1587,18 @@ List<FundamentalScanStock> applyFundamentalScanFilters(
           break;
         case 'maxBeta':
           if (stock.beta == null || stock.beta! > limit) return false;
+          break;
+        case 'minBeta':
+          if (stock.beta == null || stock.beta! < limit) return false;
+          break;
+        case 'minEarningsYieldPct':
+          if (stock.earningsYieldPct == null || stock.earningsYieldPct! < limit) return false;
+          break;
+        case 'minDrawdownPct':
+          if (stock.drawdownFromHighPct == null || stock.drawdownFromHighPct! < limit) return false;
+          break;
+        case 'maxDrawdownPct':
+          if (stock.drawdownFromHighPct == null || stock.drawdownFromHighPct! > limit) return false;
           break;
         case 'minMarketCapCr':
           if (stock.marketCapCr == null || stock.marketCapCr! < limit) return false;
@@ -1676,7 +1770,10 @@ class FundamentalScanItem {
     if (rawSpecs is List) {
       for (final item in rawSpecs) {
         if (item is Map) {
-          final parsed = FundamentalScanFilterSpec.fromJson(Map<String, dynamic>.from(item));
+          final m = Map<String, dynamic>.from(item);
+          final kind = _str(m['kind'] ?? m['type']).toLowerCase();
+          if (kind == 'select') continue;
+          final parsed = FundamentalScanFilterSpec.fromJson(m);
           if (parsed.key.isNotEmpty) filterSpecs.add(parsed);
         }
       }
@@ -2216,13 +2313,19 @@ class PollStreakInfo {
     final freezesRemaining = _intVal(
       json['monthlyFreezesRemaining'] ??
           json['monthly_freezes_remaining'] ??
+          json['monthlyFreezeRemaining'] ??
           json['freezesRemaining'] ??
           json['streakFreezesLeft'],
       freezesTotal,
     );
     return PollStreakInfo(
       currentStreak: _intVal(
-        json['currentStreak'] ?? json['current_streak'] ?? json['streak'] ?? json['days'],
+        json['currentStreak'] ??
+            json['current_streak'] ??
+            json['streakDays'] ??
+            json['streak_days'] ??
+            json['streak'] ??
+            json['days'],
         0,
       ),
       longestStreak: _intVal(
@@ -2419,12 +2522,25 @@ class MarketPulsePoll {
       userVotedOptionId: _optStr(
         json['userVotedOptionId'] ??
             json['user_voted_option_id'] ??
+            json['userSelectedOptionId'] ??
+            json['user_selected_option_id'] ??
             json['selectedOptionId'] ??
             json['myVote'],
       ),
       streak: streak,
-      insightEn: _optStr(json['insightEn'] ?? json['insight_en'] ?? json['insight']),
-      insightKn: _optStr(json['insightKn'] ?? json['insight_kn']),
+      insightEn: _optStr(
+        json['insightEn'] ??
+            json['insight_en'] ??
+            json['insight'] ??
+            json['resultNote'] ??
+            json['result_note'],
+      ),
+      insightKn: _optStr(
+        json['insightKn'] ??
+            json['insight_kn'] ??
+            json['resultNoteKn'] ??
+            json['result_note_kn'],
+      ),
     );
   }
 
@@ -2549,21 +2665,50 @@ class CommunityQaItem {
   }
 
   factory CommunityQaItem.fromJson(Map<String, dynamic> json) {
+    final answerEn = _optStr(
+      json['answerEn'] ??
+          json['answer_en'] ??
+          json['answerText'] ??
+          json['answer_text'] ??
+          json['answer'],
+    );
+    final answerKn = _optStr(
+      json['answerKn'] ??
+          json['answer_kn'] ??
+          json['answerTextKn'] ??
+          json['answer_text_kn'],
+    );
+    final audioUrl = _optStr(
+      json['audioUrl'] ??
+          json['audio_url'] ??
+          json['answerAudioUrl'] ??
+          json['answer_audio_url'],
+    );
+    final hasAnswerContent = (answerEn != null && answerEn.isNotEmpty) ||
+        (audioUrl != null && audioUrl.isNotEmpty);
+    final rawStatus = _str(
+      json['status'],
+      hasAnswerContent ? 'ANSWERED' : 'PENDING',
+    ).toUpperCase();
+
     return CommunityQaItem(
       id: _str(json['id'] ?? json['_id'], 'qa_${json.hashCode}'),
       questionEn: _str(json['questionEn'] ?? json['question_en'] ?? json['question']),
       questionKn: _optStr(json['questionKn'] ?? json['question_kn']),
       category: _str(json['category'], 'Portfolio'),
       authorName: _str(json['authorName'] ?? json['author_name'] ?? json['askedBy'], 'TIDI Member'),
-      createdAt: DateTime.tryParse(_str(json['createdAt'] ?? json['created_at'])) ?? DateTime.now(),
+      createdAt: DateTime.tryParse(
+            _str(json['createdAt'] ?? json['created_at'] ?? json['dateCreated']),
+          ) ??
+          DateTime.now(),
       upvotes: _intVal(json['upvotes'] ?? json['upvoteCount'] ?? json['upvote_count'], 0),
       hasUpvoted: _boolVal(json['hasUpvoted'] ?? json['has_upvoted'] ?? json['upvoted'], false),
-      status: _str(json['status'], 'PENDING').toUpperCase(),
-      answerEn: _optStr(json['answerEn'] ?? json['answer_en'] ?? json['answer']),
-      answerKn: _optStr(json['answerKn'] ?? json['answer_kn']),
+      status: rawStatus,
+      answerEn: answerEn,
+      answerKn: answerKn,
       answeredBy: _str(json['answeredBy'] ?? json['answered_by'], 'Manoj Kumar • TIDI Wealth'),
       answeredAt: DateTime.tryParse(_str(json['answeredAt'] ?? json['answered_at'])),
-      audioUrl: _optStr(json['audioUrl'] ?? json['audio_url']),
+      audioUrl: audioUrl,
       audioUrlEn: _optStr(json['audioUrlEn'] ?? json['audio_url_en']),
       audioUrlKn: _optStr(json['audioUrlKn'] ?? json['audio_url_kn']),
       audioDurationSec: _intVal(json['audioDurationSec'] ?? json['audio_duration_sec'], 75),
@@ -2671,8 +2816,8 @@ class CommunityQaResponse {
       ),
       CommunityQaItem(
         id: 'qa_5',
-        questionEn: 'Should I hold both Large-Cap ETF and Core Compounders portfolio?',
-        questionKn: 'ಲಾರ್ಜ್-ಕ್ಯಾಪ್ ETF ಮತ್ತು ಕೋರ್ ಕಾಂಪೌಂಡರ್ಸ್ ಪೋರ್ಟ್‌ಫೋಲಿಯೊ ಎರಡನ್ನೂ ಇಟ್ಟುಕೊಳ್ಳಬೇಕೇ?',
+        questionEn: 'Should I hold both a Large-Cap ETF and a curated Model Portfolio?',
+        questionKn: 'ಲಾರ್ಜ್-ಕ್ಯಾಪ್ ETF ಮತ್ತು ಮಾಡೆಲ್ ಪೋರ್ಟ್‌ಫೋಲಿಯೊ ಎರಡನ್ನೂ ಇಟ್ಟುಕೊಳ್ಳಬೇಕೇ?',
         category: 'Portfolio',
         authorName: 'Kavitha N. • Bengaluru',
         createdAt: now.subtract(const Duration(hours: 6)),
@@ -3162,8 +3307,16 @@ class AppConfigService {
         if (resp.statusCode >= 200 && resp.statusCode < 300) {
           final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
           final map = _unwrapMap(decoded);
-          if (map.isNotEmpty) {
-            final briefing = MorningBriefing.fromJson(map);
+          Map<String, dynamic>? briefingMap;
+          if (map.containsKey('briefing')) {
+            if (map['briefing'] is Map) {
+              briefingMap = Map<String, dynamic>.from(map['briefing'] as Map);
+            }
+          } else if (map.isNotEmpty) {
+            briefingMap = map;
+          }
+          if (briefingMap != null && briefingMap.isNotEmpty) {
+            final briefing = MorningBriefing.fromJson(briefingMap);
             latestBriefingNotifier.value = briefing;
             await _store.putString(_kBriefingCacheKey, jsonEncode(briefing.toJson()));
             return briefing;
@@ -3238,7 +3391,7 @@ class AppConfigService {
 
   Future<List<FundamentalScanItem>> fetchFundamentalScans() async {
     await init();
-    final uri = _buildUri('/api/fundamental-scans');
+    final uri = _buildUri('/api/fundamental-scans?limit=50');
     if (uri != null) {
       try {
         final resp = await _httpClient
@@ -3596,7 +3749,10 @@ class AppConfigService {
               map['freeVisibleLimit'] ?? map['free_visible_limit'],
               AskManojQaGate.defaultFreeAnsweredLimit,
             );
-            final totalCount = _intVal(map['totalCount'] ?? map['total_count'], items.length);
+            final totalCount = _intVal(
+              map['totalCount'] ?? map['total_count'] ?? map['totalAvailable'],
+              items.length,
+            );
             await _store.putString(
               _kCommunityQaCacheKey,
               jsonEncode(items.map((e) => e.toJson()).toList()),

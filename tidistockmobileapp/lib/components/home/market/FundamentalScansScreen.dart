@@ -1557,10 +1557,64 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
     );
   }
 
+  Widget _buildMetricCell(String label, String value, {Color? valueColor}) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+                color: Color(0xFF64748B),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: valueColor ?? const Color(0xFF0F172A),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStockTile(FundamentalScanStock stock, String lang) {
     final isKn = lang == 'kn';
     final saved = AppConfigService.instance.isWatchlisted(stock.symbol);
     final comparing = _isInCompare(stock.symbol);
+
+    final peStr = stock.peRatio != null ? '${stock.peRatio!.toStringAsFixed(1)}x' : '—';
+    final pbStr = stock.pbRatio != null ? '${stock.pbRatio!.toStringAsFixed(2)}x' : '—';
+    final epsStr = stock.eps != null ? '₹${stock.eps!.toStringAsFixed(1)}' : '—';
+    final mcapStr = stock.marketCapCr == null
+        ? '—'
+        : stock.marketCapCr! >= 1000
+            ? '₹${(stock.marketCapCr! / 1000).toStringAsFixed(1)}K Cr'
+            : '₹${stock.marketCapCr!.toStringAsFixed(0)} Cr';
+    final betaStr = stock.beta != null ? stock.beta!.toStringAsFixed(2) : '—';
+    final divStr = stock.dividendYieldPct != null
+        ? '${stock.dividendYieldPct!.toStringAsFixed(2)}%'
+        : '—';
 
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 12, 14, 4),
@@ -1576,6 +1630,7 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Column(
@@ -1583,34 +1638,41 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          stock.symbol,
-                          style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
+                        Flexible(
+                          child: Text(
+                            stock.symbol,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
-                        if (stock.isFinancial)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFDBEAFE),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Text(
-                              'Bank/NBFC',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF1D4ED8),
-                              ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: stock.isFinancial
+                                ? const Color(0xFFDBEAFE)
+                                : const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            stock.isFinancial ? 'Bank/NBFC' : 'Non-Fin',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: stock.isFinancial
+                                  ? const Color(0xFF1D4ED8)
+                                  : const Color(0xFF475569),
                             ),
                           ),
+                        ),
                         const SizedBox(width: 4),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -1632,202 +1694,231 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                         ),
                       ],
                     ),
-                    if (stock.companyName.isNotEmpty)
-                      Text(
-                        '${stock.companyName}${stock.sector.isNotEmpty ? ' • ${stock.sector}' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: Color(0xFF64748B),
-                        ),
+                    const SizedBox(height: 2),
+                    Text(
+                      stock.companyName.isNotEmpty
+                          ? '${stock.companyName}${stock.sector.isNotEmpty ? ' • ${stock.sector}' : ''}'
+                          : (stock.sector.isNotEmpty ? stock.sector : 'NSE Equity'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF64748B),
                       ),
+                    ),
                   ],
                 ),
               ),
-              if (stock.ltp != null)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    stock.ltp != null ? '₹${stock.ltp!.toStringAsFixed(2)}' : '—',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (stock.changePct != null)
                     Text(
-                      '₹${stock.ltp!.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
+                      '${stock.changePct! >= 0 ? '+' : ''}${stock.changePct!.toStringAsFixed(2)}%',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: stock.changePct! >= 0
+                            ? const Color(0xFF15803D)
+                            : const Color(0xFFDC2626),
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    if (stock.changePct != null)
-                      Text(
-                        '${stock.changePct! >= 0 ? '+' : ''}${stock.changePct!.toStringAsFixed(2)}%',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: stock.changePct! >= 0
-                              ? const Color(0xFF15803D)
-                              : const Color(0xFFDC2626),
-                        ),
-                      ),
-                  ],
-                ),
+                ],
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-          // Action Row: Watchlist bookmark + Stock Chart + Compare toggle
+
+          const SizedBox(height: 10),
+
+          // Consistent 3x2 uniform metric grid across all stocks
           Row(
             children: [
-              InkWell(
-                onTap: () => _toggleWatchlist(stock, isKn),
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: saved ? const Color(0xFFFEF3C7) : Colors.white,
+              _buildMetricCell('P/E', peStr),
+              const SizedBox(width: 6),
+              _buildMetricCell('P/B', pbStr),
+              const SizedBox(width: 6),
+              _buildMetricCell(
+                'EPS',
+                epsStr,
+                valueColor: (stock.eps != null && stock.eps! > 0)
+                    ? const Color(0xFF15803D)
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              _buildMetricCell('M-CAP', mcapStr),
+              const SizedBox(width: 6),
+              _buildMetricCell('BETA', betaStr),
+              const SizedBox(width: 6),
+              _buildMetricCell('DIV YIELD', divStr),
+            ],
+          ),
+
+          const SizedBox(height: 10),
+
+          // Uniform full-width 3-button action row: Chart | Watchlist | Compare
+          Row(
+            children: [
+              if (!isIndexSymbol(stock.symbol)) ...[
+                Expanded(
+                  child: InkWell(
+                    onTap: () {
+                      StockChartSheet.open(
+                        context,
+                        symbol: stock.symbol,
+                        exchange: 'NSE',
+                        lastPrice: stock.ltp,
+                      );
+                    },
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: saved
-                          ? const Color(0xFFF59E0B)
-                          : const Color(0xFFCBD5E1),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.candlestick_chart_rounded,
+                            size: 15,
+                            color: Color(0xFF1D4ED8),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              isKn ? 'ಚಾರ್ಟ್' : 'Chart',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1D4ED8),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        saved
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
-                        size: 15,
-                        color: saved
-                            ? const Color(0xFFB45309)
-                            : const Color(0xFF475569),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        saved
-                            ? (isKn ? 'ಸೇವ್ ಆಗಿದೆ' : 'Saved')
-                            : (isKn ? 'ವಾಚ್‌ಲಿಸ್ಟ್' : 'Watchlist'),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: saved
-                              ? const Color(0xFFB45309)
-                              : const Color(0xFF334155),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              if (!isIndexSymbol(stock.symbol))
-                InkWell(
-                  onTap: () {
-                    StockChartSheet.open(
-                      context,
-                      symbol: stock.symbol,
-                      exchange: 'NSE',
-                      lastPrice: stock.ltp,
-                    );
-                  },
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: InkWell(
+                  onTap: () => _toggleWatchlist(stock, isKn),
                   borderRadius: BorderRadius.circular(10),
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEFF6FF),
+                      color: saved ? const Color(0xFFFEF3C7) : Colors.white,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                      border: Border.all(
+                        color: saved
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFFCBD5E1),
+                      ),
                     ),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(
-                          Icons.candlestick_chart_rounded,
+                        Icon(
+                          saved
+                              ? Icons.bookmark_rounded
+                              : Icons.bookmark_border_rounded,
                           size: 15,
-                          color: Color(0xFF1D4ED8),
+                          color: saved
+                              ? const Color(0xFFB45309)
+                              : const Color(0xFF475569),
                         ),
                         const SizedBox(width: 4),
-                        Text(
-                          isKn ? 'ಚಾರ್ಟ್' : 'Chart',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF1D4ED8),
+                        Flexible(
+                          child: Text(
+                            saved
+                                ? (isKn ? 'ಸೇವ್ ಆಗಿದೆ' : 'Saved')
+                                : (isKn ? 'ವಾಚ್‌ಲಿಸ್ಟ್' : 'Watchlist'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: saved
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFF334155),
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
+              ),
               const SizedBox(width: 6),
-              InkWell(
-                onTap: () => _toggleCompare(stock, isKn),
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: comparing ? const Color(0xFF0F172A) : Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: comparing
-                          ? const Color(0xFF0F172A)
-                          : const Color(0xFFCBD5E1),
+              Expanded(
+                child: InkWell(
+                  onTap: () => _toggleCompare(stock, isKn),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: comparing ? const Color(0xFF0F172A) : Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: comparing
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFFCBD5E1),
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        comparing
-                            ? Icons.check_circle_rounded
-                            : Icons.compare_arrows_rounded,
-                        size: 15,
-                        color: comparing ? Colors.white : const Color(0xFF475569),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        comparing
-                            ? (isKn ? 'ಆಯ್ಕೆಯಾಗಿದೆ' : 'Added')
-                            : (isKn ? 'ಹೋಲಿಸಿ' : 'Compare'),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: comparing ? Colors.white : const Color(0xFF334155),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          comparing
+                              ? Icons.check_circle_rounded
+                              : Icons.compare_arrows_rounded,
+                          size: 15,
+                          color: comparing ? Colors.white : const Color(0xFF475569),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            comparing
+                                ? (isKn ? 'ಆಯ್ಕೆಯಾಗಿದೆ' : 'Added')
+                                : (isKn ? 'ಹೋಲಿಸಿ' : 'Compare'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: comparing ? Colors.white : const Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ],
           ),
-          if (stock.metrics.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: stock.metrics.entries.map((e) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
-                  ),
-                  child: Text(
-                    '${e.key}: ${e.value}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1E293B),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
           if (stock.whyQualifiedFor(lang).isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 9),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

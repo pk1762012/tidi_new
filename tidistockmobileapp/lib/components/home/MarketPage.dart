@@ -642,7 +642,9 @@ class MarketPageState extends State<MarketPage>
               child: _advisoryTeaserCard(
                 title: isKn ? 'ಮಾಡೆಲ್ ಪೋರ್ಟ್‌ಫೋಲಿಯೊ' : 'Model Portfolios',
                 badge: isKn ? 'SEBI RA ಕ್ಯುರೇಟೆಡ್' : 'SEBI RA Curated',
-                previewText: 'Core Compounders • 12 Stocks',
+                previewText: isKn
+                    ? '4 ಕ್ಯುರೇಟೆಡ್ ಪೋರ್ಟ್‌ಫೋಲಿಯೊ • ಮರುಸಮತೋಲನ'
+                    : '4 Curated Portfolios • Rebalance Alerts',
                 accent: const Color(0xFF6366F1),
                 icon: Icons.account_balance_wallet_outlined,
                 locked: !isPaidMember,
