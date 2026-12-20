@@ -277,7 +277,7 @@ export default function AcademyPage() {
 
       {/* Featured Financial Planning Course Preview with In-App HTML5 Video + Native PiP */}
       {coursePreview && (
-        <section className="surface-card overflow-hidden">
+        <section id="course-video" className="scroll-mt-20 surface-card overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-12">
             {/* Video Player Column */}
             <div className="lg:col-span-7 bg-navy-950 p-5 sm:p-6 flex flex-col justify-between text-white space-y-4">

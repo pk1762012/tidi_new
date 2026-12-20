@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  createAlert,
+  deleteAlert,
+  deleteWatchlistItem,
   fetchAcademyData,
+  fetchAlerts,
   fetchAppConfig,
   fetchFundamentalScans,
   fetchLatestBriefing,
@@ -8,6 +12,10 @@ import {
   fetchModelPortfolios,
   fetchRecommendations,
   fetchSubscriptionPrices,
+  fetchWatchlist,
+  hasUserAuthToken,
+  normalizeWatchlistItem,
+  saveWatchlistItem,
   syncUserAttribution,
 } from '../lib/api';
 import {
@@ -31,7 +39,35 @@ import {
 
 const AppContext = createContext(null);
 const WATCHLIST_KEY = 'tidi_watchlist_v1';
+const WATCHLIST_META_KEY = 'tidi_watchlist_meta_v1';
 const PRO_KEY = 'tidi_pro_status_v1';
+
+function readInitialWatchlistItems() {
+  try {
+    const rawMeta = window.localStorage.getItem(WATCHLIST_META_KEY);
+    const parsedMeta = rawMeta ? JSON.parse(rawMeta) : [];
+    const bySymbol = new Map();
+    if (Array.isArray(parsedMeta)) {
+      for (const item of parsedMeta) {
+        const norm = normalizeWatchlistItem(item);
+        if (norm) bySymbol.set(norm.symbol, norm);
+      }
+    }
+    const rawSyms = window.localStorage.getItem(WATCHLIST_KEY);
+    const parsedSyms = rawSyms ? JSON.parse(rawSyms) : [];
+    if (Array.isArray(parsedSyms)) {
+      for (const sym of parsedSyms) {
+        const norm = normalizeWatchlistItem(sym);
+        if (norm && !bySymbol.has(norm.symbol)) {
+          bySymbol.set(norm.symbol, norm);
+        }
+      }
+    }
+    return Array.from(bySymbol.values());
+  } catch {
+    return [];
+  }
+}
 
 const EMPTY_SCANS_DATA = {
   dataStatus: 'loading',
@@ -85,15 +121,14 @@ export function AppProvider({ children }) {
     }
   });
 
-  const [watchlist, setWatchlist] = useState(() => {
-    try {
-      const raw = window.localStorage.getItem(WATCHLIST_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [watchlistItems, setWatchlistItems] = useState(() => readInitialWatchlistItems());
+  const [alerts, setAlerts] = useState([]);
+  const [isUserAuthenticated, setIsUserAuthenticated] = useState(() => hasUserAuthToken());
+
+  const watchlist = useMemo(
+    () => watchlistItems.map((item) => item.symbol),
+    [watchlistItems],
+  );
 
   const [consentStatus, setConsentStatusState] = useState(() => getConsentStatus());
 
@@ -134,17 +169,29 @@ export function AppProvider({ children }) {
     let mounted = true;
     async function hydrate() {
       setIsLoading(true);
-      const [cfgRes, briefRes, scansRes, cardsRes, pricesRes, mpRes, recRes, acadRes] =
-        await Promise.all([
-          fetchAppConfig(),
-          fetchLatestBriefing(),
-          fetchFundamentalScans(),
-          fetchLatestInsightCards(),
-          fetchSubscriptionPrices(),
-          fetchModelPortfolios(),
-          fetchRecommendations(),
-          fetchAcademyData(),
-        ]);
+      const [
+        cfgRes,
+        briefRes,
+        scansRes,
+        cardsRes,
+        pricesRes,
+        mpRes,
+        recRes,
+        acadRes,
+        wlRes,
+        alertRes,
+      ] = await Promise.all([
+        fetchAppConfig(),
+        fetchLatestBriefing(),
+        fetchFundamentalScans(),
+        fetchLatestInsightCards(),
+        fetchSubscriptionPrices(),
+        fetchModelPortfolios(),
+        fetchRecommendations(),
+        fetchAcademyData(),
+        fetchWatchlist(),
+        fetchAlerts(),
+      ]);
 
       if (!mounted) return;
       setAppConfig(cfgRes.data);
@@ -163,6 +210,20 @@ export function AppProvider({ children }) {
         },
       );
       setAcademy(acadRes.data);
+      setIsUserAuthenticated(Boolean(wlRes.isAuthenticated || hasUserAuthToken()));
+      if (Array.isArray(wlRes.data) && (wlRes.isAuthenticated || wlRes.data.length > 0)) {
+        setWatchlistItems((prev) => {
+          if (wlRes.isAuthenticated) return wlRes.data;
+          const map = new Map(prev.map((i) => [i.symbol, i]));
+          for (const item of wlRes.data) {
+            if (!map.has(item.symbol)) map.set(item.symbol, item);
+          }
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(alertRes.data)) {
+        setAlerts(alertRes.data);
+      }
 
       setUnavailable({
         portfolios: Boolean(mpRes.isUnavailable),
@@ -210,17 +271,109 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  const toggleWatchlist = useCallback((symbol) => {
-    setWatchlist((prev) => {
-      const exists = prev.includes(symbol);
-      const next = exists ? prev.filter((s) => s !== symbol) : [...prev, symbol];
-      try {
-        window.localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
+  const persistWatchlistState = useCallback((nextItems) => {
+    try {
+      window.localStorage.setItem(
+        WATCHLIST_KEY,
+        JSON.stringify(nextItems.map((i) => i.symbol)),
+      );
+      window.localStorage.setItem(WATCHLIST_META_KEY, JSON.stringify(nextItems));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleWatchlist = useCallback(
+    (symbol, meta = {}) => {
+      const sym = String(symbol || '').trim().toUpperCase();
+      if (!sym) return;
+      let removed = false;
+      let addedItem = null;
+
+      setWatchlistItems((prev) => {
+        const exists = prev.some((item) => item.symbol === sym);
+        let next;
+        if (exists) {
+          removed = true;
+          next = prev.filter((item) => item.symbol !== sym);
+        } else {
+          addedItem = normalizeWatchlistItem({
+            symbol: sym,
+            companyName: meta.companyName || sym,
+            sector: meta.sector || null,
+            scanOrigin: meta.scanOrigin || null,
+            notes: meta.notes || '',
+            exchange: meta.exchange || 'NSE',
+            addedAt: new Date().toISOString().slice(0, 10),
+          });
+          next = addedItem ? [addedItem, ...prev] : prev;
+        }
+        persistWatchlistState(next);
+        return next;
+      });
+
+      if (removed) {
+        deleteWatchlistItem(sym);
+      } else if (addedItem) {
+        saveWatchlistItem(addedItem);
       }
-      return next;
-    });
+    },
+    [persistWatchlistState],
+  );
+
+  const upsertWatchlistItem = useCallback(
+    async (itemInput) => {
+      const norm = normalizeWatchlistItem(itemInput);
+      if (!norm) return { ok: false };
+      setWatchlistItems((prev) => {
+        const existing = prev.find((x) => x.symbol === norm.symbol);
+        const merged = existing
+          ? {
+              ...existing,
+              ...norm,
+              companyName:
+                norm.companyName && norm.companyName !== norm.symbol
+                  ? norm.companyName
+                  : existing.companyName,
+              sector: norm.sector ?? existing.sector,
+              scanOrigin: norm.scanOrigin ?? existing.scanOrigin,
+              notes: itemInput.notes !== undefined ? norm.notes : existing.notes,
+            }
+          : norm;
+        const next = [merged, ...prev.filter((x) => x.symbol !== norm.symbol)];
+        persistWatchlistState(next);
+        return next;
+      });
+      return saveWatchlistItem(norm);
+    },
+    [persistWatchlistState],
+  );
+
+  const removeWatchlistItem = useCallback(
+    async (symbol) => {
+      const sym = String(symbol || '').trim().toUpperCase();
+      if (!sym) return { ok: false };
+      setWatchlistItems((prev) => {
+        const next = prev.filter((x) => x.symbol !== sym);
+        persistWatchlistState(next);
+        return next;
+      });
+      return deleteWatchlistItem(sym);
+    },
+    [persistWatchlistState],
+  );
+
+  const addSmartAlert = useCallback(async (payload) => {
+    const res = await createAlert(payload);
+    if (res.ok && res.alert) {
+      setAlerts((prev) => [res.alert, ...prev.filter((a) => a.id !== res.alert.id)]);
+    }
+    return res;
+  }, []);
+
+  const removeSmartAlert = useCallback(async (alertId) => {
+    setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    return deleteAlert(alertId);
   }, []);
 
   const handleConsentDecision = useCallback((decision) => {
@@ -318,8 +471,15 @@ export function AppProvider({ children }) {
       refreshData,
       isPro,
       setProActive,
+      isUserAuthenticated,
       watchlist,
+      watchlistItems,
       toggleWatchlist,
+      upsertWatchlistItem,
+      removeWatchlistItem,
+      alerts,
+      addSmartAlert,
+      removeSmartAlert,
       consentStatus,
       handleConsentDecision,
       upgradeModal,
@@ -350,8 +510,15 @@ export function AppProvider({ children }) {
       refreshData,
       isPro,
       setProActive,
+      isUserAuthenticated,
       watchlist,
+      watchlistItems,
       toggleWatchlist,
+      upsertWatchlistItem,
+      removeWatchlistItem,
+      alerts,
+      addSmartAlert,
+      removeSmartAlert,
       consentStatus,
       handleConsentDecision,
       upgradeModal,

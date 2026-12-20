@@ -286,16 +286,16 @@ void main() {
   });
 
   group('AppConfigService — fundamental scans, pulse & attribution endpoints', () {
-    test('falls back to 6 core Manoj scans (2 free + 4 Pro) when offline', () async {
+    test('falls back to 10 core Manoj scans (2 free + 8 Pro) when offline', () async {
       final svc = AppConfigService.forTesting(
         store: MemoryAppConfigStore(),
         httpClient: MockClient((_) async => http.Response('unavailable', 503)),
       );
 
       final scans = await svc.fetchFundamentalScans();
-      expect(scans.length, 6);
+      expect(scans.length, 10);
       expect(scans.where((s) => s.isFree).length, 2);
-      expect(scans.where((s) => !s.isFree).length, 4);
+      expect(scans.where((s) => !s.isFree).length, 8);
       expect(scans.any((s) => s.isBankNbfcAware), isTrue);
     });
 

@@ -31,10 +31,44 @@ export const PREVIEW_APP_CONFIG = {
     { id: 'banner_carousel', enabled: true, order: 1 },
     { id: 'pinned_research', enabled: true, order: 2 },
     { id: 'morning_pulse', enabled: true, order: 3 },
-    { id: 'fundamental_scans_preview', enabled: true, order: 4 },
-    { id: 'insight_cards_strip', enabled: true, order: 5 },
-    { id: 'academy_workshops_banner', enabled: true, order: 6 },
+    { id: 'daily_engagement', enabled: true, order: 4 },
+    { id: 'fundamental_scans_preview', enabled: true, order: 5 },
+    { id: 'insight_cards_strip', enabled: true, order: 6 },
+    { id: 'academy_workshops_banner', enabled: true, order: 7 },
   ],
+  chartOfTheDay: {
+    id: 'cotd-2026-12-20',
+    publishTime: '4:00 PM IST',
+    date: '2026-12-20',
+    badge: { en: '4:00 PM Chart of the Day', kn: 'ಸಂಜೆ 4:00 ದಿನದ ಚಾರ್ಟ್' },
+    concept: {
+      en: 'Volume-Backed Base Breakouts vs Low-Volume Fakeouts',
+      kn: 'ವಾಲ್ಯೂಮ್-ಆಧಾರಿತ ಬೇಸ್ ಬ್ರೇಕ್‌ಔಟ್ vs ಕಡಿಮೆ ವಾಲ್ಯೂಮ್ ಫೇಕ್‌ಔಟ್',
+    },
+    summary: {
+      en: 'When a quality business consolidates cleanly above its rising 200-DMA for 8–16 weeks and breaks out on >1.8× average daily volume, institutional participation is usually confirmed. Low-volume spikes above resistance often fade back into the range.',
+      kn: 'ಗುಣಮಟ್ಟದ ಕಂಪನಿ ತನ್ನ 200-DMA ಮೇಲ್ಭಾಗದಲ್ಲಿ 8–16 ವಾರಗಳ ಕಾಲ ಸ್ಥಿರಗೊಂಡು ಸರಾಸರಿಗಿಂತ >1.8× ವಾಲ್ಯೂಮ್‌ನೊಂದಿಗೆ ಬ್ರೇಕ್‌ಔಟ್ ಆದಾಗ ಸಂಸ್ಥೆಗಳ ಭಾಗವಹಿಸುವಿಕೆ ದೃಢವಾಗುತ್ತದೆ. ಕಡಿಮೆ ವಾಲ್ಯೂಮ್ ಜಿಗಿತಗಳು ಸಾಮಾನ್ಯವಾಗಿ ಮತ್ತೆ ರೇಂಜ್‌ಗೆ ಮರಳುತ್ತವೆ.',
+    },
+    keyTakeaways: [
+      {
+        en: 'Verify ≥1.8× 20-day average volume expansion on the breakout session.',
+        kn: 'ಬ್ರೇಕ್‌ಔಟ್ ದಿನದಲ್ಲಿ 20-ದಿನದ ಸರಾಸರಿಗಿಂತ ≥1.8× ವಾಲ್ಯೂಮ್ ಹೆಚ್ಚಳ ಪರಿಶೀಲಿಸಿ.',
+      },
+      {
+        en: 'Pair technical trend confirmation with trailing EPS & cash-flow quality.',
+        kn: 'ಟೆಕ್ನಿಕಲ್ ಟ್ರೆಂಡ್ ಜೊತೆಗೆ EPS ಮತ್ತು ಕ್ಯಾಶ್ ಫ್ಲೋ ಗುಣಮಟ್ಟವನ್ನು ದೃಢಪಡಿಸಿ.',
+      },
+      {
+        en: 'Educational chart concept only — not a buy or sell recommendation.',
+        kn: 'ಶೈಕ್ಷಣಿಕ ಚಾರ್ಟ್ ಪರಿಕಲ್ಪನೆ ಮಾತ್ರ — ಖರೀದಿ ಅಥವಾ ಮಾರಾಟ ಶಿಫಾರಸು ಅಲ್ಲ.',
+      },
+    ],
+    ctaLabel: {
+      en: 'Launch Financial Planning Course (PiP Video)',
+      kn: 'ಹಣಕಾಸು ಯೋಜನೆ ಕೋರ್ಸ್ ನೋಡಿ (PiP ವೀಡಿಯೊ)',
+    },
+    ctaRoute: '/academy#course-video',
+  },
   banners: [
     {
       id: 'bnr-kalaburagi-meet',
@@ -76,8 +110,8 @@ export const PREVIEW_APP_CONFIG = {
         kn: 'ತಿಂಗಳಿಗೆ ₹250 ರಿಂದ TIDI Pro ರಿಸರ್ಚ್ ಆರಂಭಿಸಿ — ಕೋಡ್ YTKANNADA',
       },
       subtitle: {
-        en: 'Unlock all 6 Fundamental Scans, live Research Calls, and daily 8:30 AM Kannada & English Morning Pulse audio.',
-        kn: 'ಎಲ್ಲಾ 6 ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು, ಲೈವ್ ರಿಸರ್ಚ್ ಕಾಲ್ಸ್ ಮತ್ತು ದೈನಂದಿನ ಬೆಳಗ್ಗೆ 8:30 ಆಡಿಯೋ ಅನ್‌ಲಾಕ್ ಮಾಡಿ.',
+        en: 'Unlock all 10 Fundamental Scans, live Research Calls, and daily 8:30 AM Kannada & English Morning Pulse audio.',
+        kn: 'ಎಲ್ಲಾ 10 ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು, ಲೈವ್ ರಿಸರ್ಚ್ ಕಾಲ್ಸ್ ಮತ್ತು ದೈನಂದಿನ ಬೆಳಗ್ಗೆ 8:30 ಆಡಿಯೋ ಅನ್‌ಲಾಕ್ ಮಾಡಿ.',
       },
       ctaLabel: { en: 'View Pro Plans', kn: 'Pro ಯೋಜನೆಗಳು' },
       actionType: 'checkout',
@@ -93,8 +127,8 @@ export const PREVIEW_APP_CONFIG = {
     cooldownHours: 24,
     badge: { en: 'Community Offer', kn: 'ಸಮುದಾಯ ಕೊಡುಗೆ' },
     title: {
-      en: 'Unlock Full Research Calls & All 6 Fundamental Scans',
-      kn: 'ಸಂಪೂರ್ಣ ರಿಸರ್ಚ್ ಕಾಲ್ಸ್ & ಎಲ್ಲಾ 6 ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್ ಅನ್‌ಲಾಕ್ ಮಾಡಿ',
+      en: 'Unlock Full Research Calls & All 10 Fundamental Scans',
+      kn: 'ಸಂಪೂರ್ಣ ರಿಸರ್ಚ್ ಕಾಲ್ಸ್ & ಎಲ್ಲಾ 10 ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್ ಅನ್‌ಲಾಕ್ ಮಾಡಿ',
     },
     subtitle: {
       en: 'Apply code YTKANNADA at checkout for an instant community discount on Quarterly, Half-Yearly, or Annual TIDI Pro Research plans.',
@@ -117,7 +151,7 @@ export const PREVIEW_APP_CONFIG = {
       popular: false,
       features: [
         { en: 'Daily 8:30 AM Morning Pulse (Kannada & English)', kn: 'ದೈನಂದಿನ ಬೆಳಗ್ಗೆ 8:30 ಮಾರ್ನಿಂಗ್ ಪಲ್ಸ್ (ಕನ್ನಡ & ಇಂಗ್ಲಿಷ್)' },
-        { en: 'All 6 Core Fundamental Scans (incl. BFSI criteria)', kn: 'ಎಲ್ಲಾ 6 ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು (BFSI ಸೇರಿ)' },
+        { en: 'All 10 Live Fundamental Scans (incl. BFSI criteria)', kn: 'ಎಲ್ಲಾ 10 ಲೈವ್ ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು (BFSI ಸೇರಿ)' },
         { en: 'Live Research Recommendations with Entry, Target & SL', kn: 'ಲೈವ್ ರಿಸರ್ಚ್ ಶಿಫಾರಸುಗಳು (ಎಂಟ್ರಿ, ಟಾರ್ಗೆಟ್ & SL)' },
       ],
     },
@@ -146,7 +180,7 @@ export const PREVIEW_APP_CONFIG = {
       discountBadge: 'Save 29%',
       popular: true,
       features: [
-        { en: 'All 6 Core Fundamental Scans + Phase 2 Early Access', kn: 'ಎಲ್ಲಾ 6 ಸ್ಕ್ಯಾನ್ + ಹಂತ 2 ಮುಂಚಿತ ಪ್ರವೇಶ' },
+        { en: 'All 10 Live Fundamental Scans + 3-Stock Side-by-Side Compare', kn: 'ಎಲ್ಲಾ 10 ಲೈವ್ ಸ್ಕ್ಯಾನ್‌ಗಳು + 3-ಸ್ಟಾಕ್ ತುಲನೆ' },
         { en: 'All Live & Historical Research Calls', kn: 'ಎಲ್ಲಾ ಲೈವ್ & ಐತಿಹಾಸಿಕ ರಿಸರ್ಚ್ ಕಾಲ್ಸ್' },
         { en: 'Priority Q&A in Monthly Karnataka Webinars', kn: 'ಮಾಸಿಕ ಕರ್ನಾಟಕ ವೆಬಿನಾರ್‌ಗಳಲ್ಲಿ ಆದ್ಯತೆ ಪ್ರಶ್ನೋತ್ತರ' },
       ],
@@ -238,42 +272,111 @@ export const PREVIEW_BRIEFING = {
   },
 };
 
-export const PHASE2_SCANS_ROADMAP = [
-  {
-    id: 'p2-promoter-buying',
-    name: { en: 'Promoter Conviction & Open-Market Buying', kn: 'ಪ್ರಮೋಟರ್ ಖರೀದಿ & ನಂಬಿಕೆ ಸ್ಕ್ಯಾನ್' },
-    eta: 'Phase 2 · Q1 2027',
-    desc: {
-      en: 'Tracks repeated open-market insider purchases combined with clean governance checks.',
-      kn: 'ಸ್ವಚ್ಛ ಆಡಳಿತದೊಂದಿಗೆ ಪ್ರಮೋಟರ್‌ಗಳ ಮುಕ್ತ ಮಾರುಕಟ್ಟೆ ಷೇರು ಖರೀದಿ ಪತ್ತೆ.',
+export const PREVIEW_DAILY_POLL = {
+  id: 'poll-2026-12-20',
+  date: '2026-12-20',
+  question: 'Ahead of Q3 earnings, which fundamental metric do you check first before shortlisting a stock?',
+  questionKn: 'Q3 ಫಲಿತಾಂಶಗಳ ಮುನ್ನ ಷೇರು ಆಯ್ಕೆ ಮಾಡುವಾಗ ನೀವು ಮೊದಲು ಯಾವ ಮೂಲಭೂತ ಅಂಶವನ್ನು ಪರಿಶೀಲಿಸುತ್ತೀರಿ?',
+  options: [
+    {
+      id: 'opt-cfo',
+      label: 'Operating Cash Flow / Net Profit Conversion',
+      labelKn: 'ನಗದು ಹರಿವು / ನಿವ್ವಳ ಲಾಭ ಅನುಪಾತ (CFO/PAT)',
+      votes: 148,
     },
+    {
+      id: 'opt-margin',
+      label: 'Operating Margin & Return on Equity',
+      labelKn: 'ಆಪರೇಟಿಂಗ್ ಮಾರ್ಜಿನ್ & ROE',
+      votes: 114,
+    },
+    {
+      id: 'opt-bfsi',
+      label: 'Bank / NBFC Asset Quality (NNPA & P/B)',
+      labelKn: 'ಬ್ಯಾಂಕ್ / NBFC ಆಸ್ತಿ ಗುಣಮಟ್ಟ (NNPA & P/B)',
+      votes: 92,
+    },
+    {
+      id: 'opt-debt',
+      label: 'Debt Reduction & Valuation Discipline (P/E)',
+      labelKn: 'ಸಾಲ ಕಡಿತ & ಮೌಲ್ಯಮಾಪನ ಶಿಸ್ತು (P/E)',
+      votes: 66,
+    },
+  ],
+  totalVotes: 420,
+  userVoteOptionId: null,
+  streakCount: 1,
+  freezeAvailable: true,
+  freezeUsedThisMonth: false,
+  explanation:
+    'Disciplined investors pair cash-flow quality with valuation discipline rather than chasing headline profit spikes.',
+  explanationKn:
+    'ಶಿಸ್ತುಬದ್ಧ ಹೂಡಿಕೆದಾರರು ಕೇವಲ ಲಾಭದ ಜಿಗಿತವಲ್ಲದೆ ನಗದು ಹರಿವು ಮತ್ತು ಸಮಂಜಸ ಮೌಲ್ಯಮಾಪನವನ್ನು ಪರಿಶೀಲಿಸುತ್ತಾರೆ.',
+};
+
+export const PREVIEW_COMMUNITY_QA = [
+  {
+    id: 'qa-2026-w51-1',
+    question:
+      'How should a salaried family split monthly savings between emergency fund, index funds, and direct equities?',
+    questionKn:
+      'ವೇತನದಾರ ಕುಟುಂಬವು ಮಾಸಿಕ ಉಳಿತಾಯವನ್ನು ತುರ್ತು ನಿಧಿ, ಇಂಡೆಕ್ಸ್ ಫಂಡ್ ಮತ್ತು ನೇರ ಈಕ್ವಿಟಿ ನಡುವೆ ಹೇಗೆ ಹಂಚಬೇಕು?',
+    askedBy: 'Prashanth H.',
+    city: 'Mysuru',
+    category: 'Financial Planning',
+    answeredAt: '2026-12-19',
+    answerText:
+      'First ring-fence 6 months of household expenses in a liquid fund and ensure adequate term + family floater health insurance. Only surplus money not needed for the next 5+ years belongs in equities — beginners can build a core index/mutual-fund base before allocating 20–30% to direct research-backed equities.',
+    answerTextKn:
+      'ಮೊದಲು 6 ತಿಂಗಳ ಕುಟುಂಬ ಖರ್ಚನ್ನು ತುರ್ತು ನಿಧಿಯಲ್ಲಿ ಇರಿಸಿ ಮತ್ತು ಸೂಕ್ತ ಟರ್ಮ್ + ಆರೋಗ್ಯ ವಿಮೆ ಮಾಡಿಸಿ. ಮುಂದಿನ 5+ ವರ್ಷ ಅಗತ್ಯವಿಲ್ಲದ ಹೆಚ್ಚುವರಿ ಹಣವನ್ನು ಮಾತ್ರ ಈಕ್ವಿಟಿಯಲ್ಲಿ ಹೂಡಿಕೆ ಮಾಡಿ.',
+    answerAudioUrl: 'tidi://qa-audio/qa-2026-w51-1',
+    answerDurationSec: 72,
+    upvotes: 64,
+    userUpvoted: false,
+    featured: true,
+    isAnswered: true,
   },
   {
-    id: 'p2-capex-inflection',
-    name: { en: 'CWIP & Capex Commissioning Inflection', kn: 'CWIP & ಕ್ಯಾಪೆಕ್ಸ್ ವಿಸ್ತರಣೆ ಸ್ಕ್ಯಾನ್' },
-    eta: 'Phase 2 · Q1 2027',
-    desc: {
-      en: 'Spots manufacturing plants nearing commercialization before revenue shows up on P&L.',
-      kn: 'ಆದಾಯದಲ್ಲಿ ಕಾಣಿಸುವ ಮುನ್ನವೇ ಪೂರ್ಣಗೊಳ್ಳುತ್ತಿರುವ ಹೊಸ ಕಾರ್ಖಾನೆ ವಿಸ್ತರಣೆಗಳ ಗುರುತಿಸುವಿಕೆ.',
-    },
+    id: 'qa-2026-w51-2',
+    question:
+      'Why do TIDI Fundamental Scans use P/B and ROA for Banks & NBFCs instead of Debt-to-Equity?',
+    questionKn:
+      'TIDI ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳಲ್ಲಿ ಬ್ಯಾಂಕ್ ಮತ್ತು NBFC ಗಳಿಗೆ Debt-to-Equity ಬದಲು P/B ಮತ್ತು ROA ಏಕೆ ಬಳಸಲಾಗುತ್ತದೆ?',
+    askedBy: 'Kavitha R.',
+    city: 'Bengaluru',
+    category: 'BFSI Analysis',
+    answeredAt: '2026-12-18',
+    answerText:
+      'For a bank or NBFC, customer deposits and borrowings are raw material rather than corporate debt. Applying a non-financial Debt-to-Equity filter wrongly rejects every healthy bank. Instead, evaluate Price-to-Book against ROE, Return on Assets (ROA), Net NPA stability, and provision coverage.',
+    answerTextKn:
+      'ಬ್ಯಾಂಕ್ ಅಥವಾ NBFC ಗೆ ಠೇವಣಿಗಳು ಮತ್ತು ಸಾಲಗಳು ಕಚ್ಚಾ ವಸ್ತುಗಳಾಗಿವೆ. ಆದ್ದರಿಂದ ಸಾಮಾನ್ಯ Debt-to-Equity ಬದಲು P/B, ROA, Net NPA ಮತ್ತು ಪ್ರಾವಿಷನ್ ಕವರೇಜ್ ಆಧಾರದ ಮೇಲೆ ಬ್ಯಾಂಕುಗಳನ್ನು ಅಳೆಯಬೇಕು.',
+    answerAudioUrl: 'tidi://qa-audio/qa-2026-w51-2',
+    answerDurationSec: 65,
+    upvotes: 51,
+    userUpvoted: false,
+    featured: true,
+    isAnswered: true,
   },
   {
-    id: 'p2-dividend-aristocrats',
-    name: { en: 'Consistent Dividend & Buyback Yielders', kn: 'ಸ್ಥಿರ ಡಿವಿಡೆಂಡ್ & ಬೈಬ್ಯಾಕ್ ಕಂಪನಿಗಳು' },
-    eta: 'Phase 2 · Q2 2027',
-    desc: {
-      en: '10-year unbroken dividend track record backed by positive free cash flow.',
-      kn: 'ಸಕಾರಾತ್ಮಕ ಫ್ರೀ ಕ್ಯಾಶ್ ಫ್ಲೋ ಜೊತೆ 10 ವರ್ಷಗಳ ನಿರಂತರ ಡಿವಿಡೆಂಡ್ ದಾಖಲೆ.',
-    },
-  },
-  {
-    id: 'p2-institutional-accumulation',
-    name: { en: 'DII / Mutual Fund Fresh Accumulation', kn: 'DII / ಮ್ಯೂಚುವಲ್ ಫಂಡ್ ಹೊಸ ಸಂಗ್ರಹಣೆ' },
-    eta: 'Phase 2 · Q2 2027',
-    desc: {
-      en: 'Sequential mutual fund holding increases paired with earnings-revision momentum.',
-      kn: 'ಮ್ಯೂಚುವಲ್ ಫಂಡ್ ಹೋಲ್ಡಿಂಗ್ ಹೆಚ್ಚಳ ಮತ್ತು ಲಾಭದ ಅಂದಾಜು ಸುಧಾರಣೆ.',
-    },
+    id: 'qa-2026-w51-3',
+    question:
+      'What are the top red flags to check before averaging down on a stock that has fallen 35%?',
+    questionKn:
+      '35% ಕುಸಿದ ಷೇರಿನಲ್ಲಿ ಮತ್ತೆ ಹೂಡಿಕೆ (averaging down) ಮಾಡುವ ಮುನ್ನ ಯಾವ ರೆಡ್-ಫ್ಲ್ಯಾಗ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಬೇಕು?',
+    askedBy: 'Naveen B.',
+    city: 'Kalaburagi',
+    category: 'Risk Discipline',
+    answeredAt: '2026-12-17',
+    answerText:
+      'Never average down purely because a stock looks cheaper than its 52-week high. Check whether trailing EPS is deteriorating, receivables or debt are jumping faster than sales, promoter pledges rose, or governance disclosures changed. Add only when the underlying business thesis remains intact.',
+    answerTextKn:
+      '52-ವಾರದ ಗರಿಷ್ಠಕ್ಕಿಂತ ಕಡಿಮೆ ಇದೆ ಎಂಬ ಕಾರಣಕ್ಕೆ ಮಾತ್ರ ಷೇರು ಖರೀದಿಸಬೇಡಿ. ಲಾಭದ ಕುಸಿತ, ಸಾಲದ ಹೆಚ್ಚಳ, ಪ್ರಮೋಟರ್ ಪ್ಲೆಡ್ಜ್ ಅಥವಾ ಆಡಳಿತ ಸಮಸ್ಯೆಗಳಿವೆಯೇ ಎಂದು ಮೊದಲು ಪರಿಶೀಲಿಸಿ.',
+    answerAudioUrl: 'tidi://qa-audio/qa-2026-w51-3',
+    answerDurationSec: 78,
+    upvotes: 47,
+    userUpvoted: false,
+    featured: true,
+    isAnswered: true,
   },
 ];
 

@@ -8,9 +8,10 @@ export const DEFAULT_HOME_SECTIONS = [
   { id: 'banner_carousel', enabled: true, order: 1 },
   { id: 'pinned_research', enabled: true, order: 2 },
   { id: 'morning_pulse', enabled: true, order: 3 },
-  { id: 'fundamental_scans_preview', enabled: true, order: 4 },
-  { id: 'insight_cards_strip', enabled: true, order: 5 },
-  { id: 'academy_workshops_banner', enabled: true, order: 6 },
+  { id: 'daily_engagement', enabled: true, order: 4 },
+  { id: 'fundamental_scans_preview', enabled: true, order: 5 },
+  { id: 'insight_cards_strip', enabled: true, order: 6 },
+  { id: 'academy_workshops_banner', enabled: true, order: 7 },
 ];
 
 export const PROMO_HISTORY_STORAGE_KEY = 'tidi_promo_overlay_history_v1';

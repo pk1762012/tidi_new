@@ -20,6 +20,8 @@ import PortfoliosPage from './pages/PortfoliosPage';
 import RecommendationsPage from './pages/RecommendationsPage';
 import AcademyPage from './pages/AcademyPage';
 import DisclosuresPage from './pages/DisclosuresPage';
+import WatchlistPage from './pages/WatchlistPage';
+import CommunityPage from './pages/CommunityPage';
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -53,6 +55,8 @@ function AppShell() {
             <Route path="/scans" element={<ScansPage />} />
             <Route path="/portfolios" element={<PortfoliosPage />} />
             <Route path="/recommendations" element={<RecommendationsPage />} />
+            <Route path="/community" element={<CommunityPage />} />
+            <Route path="/watchlist" element={<WatchlistPage />} />
             <Route path="/academy" element={<AcademyPage />} />
             <Route path="/disclosures" element={<DisclosuresPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />

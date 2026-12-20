@@ -12,6 +12,8 @@ import 'package:tidistockmobileapp/service/AppConfigService.dart';
 import 'package:tidistockmobileapp/service/BriefingAudioController.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/SubscriptionService.dart';
+import 'package:tidistockmobileapp/widgets/ChartOfTheDayCard.dart';
+import 'package:tidistockmobileapp/widgets/MarketPulsePollCard.dart';
 import 'package:tidistockmobileapp/widgets/PortfolioSummaryCard.dart';
 import 'package:tidistockmobileapp/widgets/SebiComplianceFooter.dart';
 import 'package:tidistockmobileapp/widgets/ShareInsightCardSheet.dart';
@@ -21,6 +23,7 @@ import '../../screens/welcomeScreen.dart';
 import 'academy/WorkshopPage.dart';
 import 'advisory/StockRecommendationPage.dart';
 import 'indexdetails/MarketDataWidget.dart';
+import 'market/AskManojQaScreen.dart';
 import 'market/BestEtfPage.dart';
 import 'market/CalendarPage.dart';
 import 'market/FiiDiiDataPage.dart';
@@ -29,6 +32,7 @@ import 'market/IpoListingPage.dart';
 import 'market/PreMarketDialog.dart';
 import 'market/StockAnalysisScreen.dart';
 import 'market/StockScanner.dart';
+import 'market/WatchlistAlertsScreen.dart';
 import 'market/calculators/FinancialCalculatorsPage.dart';
 import 'news/NewsScreen.dart';
 import 'portfolio/ModelPortfolioListPage.dart';
@@ -82,6 +86,9 @@ class MarketPageState extends State<MarketPage>
     preloadStockData();
     AppConfigService.instance.fetchAppConfig();
     AppConfigService.instance.fetchLatestBriefing();
+    AppConfigService.instance.fetchTodayPoll();
+    AppConfigService.instance.fetchWatchlist();
+    AppConfigService.instance.fetchAlerts();
 
     // Slide + fade animation for page content
     _pageSlideController = AnimationController(
@@ -327,6 +334,9 @@ class MarketPageState extends State<MarketPage>
                       await Future.wait([
                         AppConfigService.instance.fetchAppConfig(forceRefresh: true),
                         AppConfigService.instance.fetchLatestBriefing(),
+                        AppConfigService.instance.fetchTodayPoll(),
+                        AppConfigService.instance.fetchWatchlist(),
+                        AppConfigService.instance.fetchAlerts(),
                         loadSubscriptionStatus(),
                       ]);
                     },
@@ -339,7 +349,12 @@ class MarketPageState extends State<MarketPage>
                           if (remoteConfig.features.showLanguageToggle)
                             _buildLanguageHeaderRow(lang),
                           for (final sectionKey in orderedSections)
-                            ..._buildSection(sectionKey, remoteConfig, lang),
+                            ..._buildSection(
+                              sectionKey,
+                              remoteConfig,
+                              lang,
+                              orderedSections,
+                            ),
                           const SizedBox(height: 16),
                         ],
                       ),
@@ -358,7 +373,12 @@ class MarketPageState extends State<MarketPage>
     String key,
     AppRemoteConfig config,
     String lang,
+    List<String> allOrderedSections,
   ) {
+    final hasExplicitPoll = allOrderedSections.contains('daily_poll');
+    final hasExplicitChart = allOrderedSections.contains('chart_of_the_day');
+    final hasExplicitEngagement = allOrderedSections.contains('community_engagement');
+
     switch (key) {
       case 'banners':
         return [_autoScrollingBanner(context, config.banners, lang)];
@@ -367,7 +387,12 @@ class MarketPageState extends State<MarketPage>
         return [_buildAdvisoryTeasersSection(context, lang)];
       case 'morning_briefing':
         if (!config.features.showMorningBriefing) return const [];
-        return [_buildMorningBriefingCard(context, lang, config.features.showInsightShare)];
+        return [
+          _buildMorningBriefingCard(context, lang, config.features.showInsightShare),
+          if (!hasExplicitPoll) const MarketPulsePollCard(),
+        ];
+      case 'daily_poll':
+        return [const MarketPulsePollCard()];
       case 'market_pulse':
         return [
           RepaintBoundary(
@@ -383,8 +408,16 @@ class MarketPageState extends State<MarketPage>
         }
         return [const PortfolioSummaryCard()];
       case 'fundamental_scans':
-        if (!config.features.showFundamentalScans) return const [];
-        return [_buildFundamentalScansEntryCard(context, lang)];
+        return [
+          if (config.features.showFundamentalScans)
+            _buildFundamentalScansEntryCard(context, lang),
+          if (!hasExplicitEngagement) _buildPhase3EntryCardsRow(context, lang),
+          if (!hasExplicitChart) const ChartOfTheDayCard(),
+        ];
+      case 'community_engagement':
+        return [_buildPhase3EntryCardsRow(context, lang)];
+      case 'chart_of_the_day':
+        return [const ChartOfTheDayCard()];
       case 'quick_tools':
         return [_buildQuickToolsGrid(context, config.features, lang)];
       case 'sebi_footer':
@@ -962,8 +995,8 @@ class MarketPageState extends State<MarketPage>
                   children: [
                     Text(
                       isKn
-                          ? 'ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು (2 ಉಚಿತ + 4 Pro)'
-                          : 'Fundamental Scans (2 Free + 4 Pro)',
+                          ? 'ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು (2 ಉಚಿತ + 8 Pro)'
+                          : 'Fundamental Scans (2 Free + 8 Pro)',
                       style: const TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
@@ -973,8 +1006,8 @@ class MarketPageState extends State<MarketPage>
                     const SizedBox(height: 3),
                     Text(
                       isKn
-                          ? 'ಬ್ಯಾಂಕ್/NBFC ಪ್ರತ್ಯೇಕ ಮಾನದಂಡ • ಏಕೆ ಅರ್ಹವಾಗಿದೆ & ಅಪಾಯಗಳು'
-                          : 'Bank/NBFC-aware criteria • Why qualified & key risks',
+                          ? '10 ಲೈವ್ ಸ್ಕ್ಯಾನ್ • ಫಿಲ್ಟರ್‌ಗಳು, ಚಾರ್ಟ್ & 3-ಷೇರು ಹೋಲಿಕೆ'
+                          : '10 live scans • Per-scan filters, charts & 3-stock compare',
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: Color(0xFF166534),
@@ -990,6 +1023,126 @@ class MarketPageState extends State<MarketPage>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Phase 3 entry cards: Watchlist & Smart Alerts + Ask Manoj Q&A.
+  Widget _buildPhase3EntryCardsRow(BuildContext context, String lang) {
+    final isKn = lang == 'kn';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      child: ValueListenableBuilder<List<WatchlistItem>>(
+        valueListenable: AppConfigService.instance.watchlistNotifier,
+        builder: (context, watchlist, _) {
+          return ValueListenableBuilder<List<SmartAlertItem>>(
+            valueListenable: AppConfigService.instance.alertsNotifier,
+            builder: (context, alerts, _) {
+              final savedBadge = watchlist.isEmpty && alerts.isEmpty
+                  ? (isKn ? 'ಚಾರ್ಟ್ & ಅಲರ್ಟ್' : 'Charts & Alerts')
+                  : '${watchlist.length} ${isKn ? 'ಷೇರು' : 'Saved'} • ${alerts.length} ${isKn ? 'ಅಲರ್ಟ್' : 'Alerts'}';
+
+              return Row(
+                children: [
+                  Expanded(
+                    child: _phase3EntryCard(
+                      icon: Icons.bookmarks_rounded,
+                      accent: const Color(0xFFD97706),
+                      bg: const Color(0xFFFFFBEB),
+                      borderColor: const Color(0xFFFDE68A),
+                      title: isKn ? 'ವಾಚ್‌ಲಿಸ್ಟ್ & ಅಲರ್ಟ್' : 'Watchlist & Alerts',
+                      subtitle: savedBadge,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const WatchlistAlertsScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _phase3EntryCard(
+                      icon: Icons.forum_rounded,
+                      accent: const Color(0xFF2563EB),
+                      bg: const Color(0xFFEFF6FF),
+                      borderColor: const Color(0xFFBFDBFE),
+                      title: isKn ? 'ಮನೋಜ್‌ಗೆ ಕೇಳಿ Q&A' : 'Ask Manoj Q&A',
+                      subtitle: isKn ? 'ವಾಯ್ಸ್ ಉತ್ತರಗಳು' : 'Voice Replies & Queue',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AskManojQaScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _phase3EntryCard({
+    required IconData icon,
+    required Color accent,
+    required Color bg,
+    required Color borderColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 17,
+              backgroundColor: accent.withValues(alpha: 0.14),
+              child: Icon(icon, size: 18, color: accent),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: accent,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

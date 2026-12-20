@@ -14,6 +14,8 @@ import {
   FINANCIAL_PLANNING_COURSE_PREVIEW,
   PREVIEW_APP_CONFIG,
   PREVIEW_BRIEFING,
+  PREVIEW_COMMUNITY_QA,
+  PREVIEW_DAILY_POLL,
   PREVIEW_INSIGHT_CARDS,
 } from '../data/previewData';
 import { getAttributionPayload } from './attribution';
@@ -26,6 +28,32 @@ export const PUBLIC_WEB_URL = (
   import.meta.env?.VITE_PUBLIC_WEB_URL ||
   (typeof window !== 'undefined' ? window.location.origin : 'https://tidistock.com')
 ).replace(/\/+$/, '');
+
+export function hasUserAuthToken() {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' && window.localStorage.getItem('tidi_user_token'),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function getVisitorKey() {
+  const KEY = 'tidi_visitor_key_v1';
+  try {
+    if (typeof window !== 'undefined') {
+      const existing = window.localStorage.getItem(KEY);
+      if (existing) return existing;
+      const created = `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(KEY, created);
+      return created;
+    }
+  } catch {
+    // ignore
+  }
+  return 'v_guest_fallback';
+}
 
 function getAuthHeaders() {
   try {
@@ -269,6 +297,12 @@ export function normalizeFundamentalScansResponse(raw) {
                 const m = st.metrics || {};
                 const sectorGroup =
                   st.sectorGroup === 'BANK_NBFC_INSURER' ? 'BANK_NBFC_INSURER' : 'NON_FINANCIAL';
+                const peRatio = toFiniteNumber(m.peRatio);
+                const earningsYieldPct =
+                  toFiniteNumber(m.earningsYieldPct) ??
+                  (peRatio !== null && peRatio > 0
+                    ? Math.round((100 / peRatio) * 100) / 100
+                    : null);
 
                 return {
                   symbol: rawSym || displaySymbol,
@@ -278,11 +312,12 @@ export function normalizeFundamentalScansResponse(raw) {
                   industry: st.industry ? String(st.industry).trim() : null,
                   sectorGroup,
                   metrics: {
-                    peRatio: toFiniteNumber(m.peRatio),
+                    peRatio,
                     pbRatio: toFiniteNumber(m.pbRatio),
                     eps: toFiniteNumber(m.eps),
                     beta: toFiniteNumber(m.beta),
                     dividendYieldPct: toFiniteNumber(m.dividendYieldPct),
+                    earningsYieldPct,
                     marketCapCr: toFiniteNumber(m.marketCapCr),
                     yearHigh: toFiniteNumber(m.yearHigh),
                     yearLow: toFiniteNumber(m.yearLow),
@@ -312,6 +347,15 @@ export function normalizeFundamentalScansResponse(raw) {
           : [],
       };
 
+      const derivedSectors = Array.from(
+        new Set(stocks.map((st) => st.sector).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b));
+      const availableSectors =
+        Array.isArray(s.availableSectors) && s.availableSectors.length > 0
+          ? s.availableSectors.map((sec) => String(sec).trim()).filter(Boolean)
+          : derivedSectors;
+      const filterSpecs = Array.isArray(s.filterSpecs) ? s.filterSpecs : [];
+
       return {
         id,
         slug,
@@ -324,6 +368,8 @@ export function normalizeFundamentalScansResponse(raw) {
         locked,
         supportsFinancialCriteria: Boolean(s.supportsFinancialCriteria),
         criteriaSummary,
+        availableSectors,
+        filterSpecs,
         totalMatches: toFiniteNumber(s.totalMatches) ?? stocks.length,
         teaserCount: toFiniteNumber(s.teaserCount) ?? stocks.length,
         stocks,
@@ -827,5 +873,506 @@ export async function getStockFundamentals(symbol) {
       isPreview: isOffline,
       error: !isOffline,
     };
+  }
+}
+
+// ==================== PHASE 2 & PHASE 3 ENGAGEMENT ENDPOINTS ====================
+
+const LOCAL_POLL_STATE_KEY = 'tidi_daily_poll_state_v1';
+const LOCAL_WATCHLIST_META_KEY = 'tidi_watchlist_meta_v1';
+const LOCAL_ALERTS_KEY = 'tidi_alerts_v1';
+const LOCAL_QA_UPVOTES_KEY = 'tidi_qa_upvotes_v1';
+
+function readJsonStorage(key, fallback) {
+  try {
+    if (typeof window === 'undefined') return fallback;
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key, value) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function normalizePollPayload(raw) {
+  const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+  const poll = payload?.poll || payload;
+  if (!poll || typeof poll !== 'object') return null;
+
+  const rawOptions = Array.isArray(poll.options) ? poll.options : [];
+  const totalFromOpts = rawOptions.reduce((sum, o) => sum + (toFiniteNumber(o.votes ?? o.count) ?? 0), 0);
+  const totalVotes = toFiniteNumber(poll.totalVotes) ?? totalFromOpts;
+
+  const options = rawOptions.map((o, idx) => {
+    const votes = toFiniteNumber(o.votes ?? o.count) ?? 0;
+    const pct =
+      toFiniteNumber(o.pct ?? o.percentage) ??
+      (totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0);
+    return {
+      id: String(o.id || o.optionId || `opt-${idx}`),
+      label: String(o.label || o.text || `Option ${idx + 1}`),
+      labelKn: String(o.labelKn || o.textKn || o.label || o.text || `Option ${idx + 1}`),
+      votes,
+      pct,
+    };
+  });
+
+  const streak = poll.streak || payload?.streak || {};
+
+  return {
+    id: String(poll.id || poll._id || 'poll-today'),
+    date: String(poll.date || new Date().toISOString().slice(0, 10)),
+    question: String(poll.question || poll.title || ''),
+    questionKn: String(poll.questionKn || poll.titleKn || poll.question || poll.title || ''),
+    options,
+    totalVotes,
+    userVoteOptionId: poll.userVoteOptionId || payload?.userVoteOptionId || null,
+    streakCount:
+      toFiniteNumber(poll.streakCount ?? streak.current ?? streak.count) ?? 1,
+    freezeAvailable:
+      poll.freezeAvailable !== undefined
+        ? Boolean(poll.freezeAvailable)
+        : streak.freezeAvailable !== undefined
+          ? Boolean(streak.freezeAvailable)
+          : true,
+    freezeUsedThisMonth: Boolean(poll.freezeUsedThisMonth ?? streak.freezeUsedThisMonth),
+    explanation: poll.explanation || poll.takeaway || '',
+    explanationKn: poll.explanationKn || poll.takeawayKn || poll.explanation || '',
+  };
+}
+
+function buildLocalFallbackPoll() {
+  const localState = readJsonStorage(LOCAL_POLL_STATE_KEY, {});
+  const base = PREVIEW_DAILY_POLL;
+  const votedId = localState?.[base.id]?.optionId || null;
+  const options = base.options.map((o) => {
+    const votes = o.votes + (votedId === o.id ? 1 : 0);
+    return { ...o, votes };
+  });
+  const totalVotes = options.reduce((sum, o) => sum + o.votes, 0);
+  const withPct = options.map((o) => ({
+    ...o,
+    pct: totalVotes > 0 ? Math.round((o.votes / totalVotes) * 100) : 0,
+  }));
+
+  return {
+    ...base,
+    options: withPct,
+    totalVotes,
+    userVoteOptionId: votedId,
+    streakCount: localState?.streakCount || (votedId ? 2 : base.streakCount),
+    freezeAvailable: localState?.freezeAvailable ?? true,
+    freezeUsedThisMonth: Boolean(localState?.freezeUsedThisMonth),
+  };
+}
+
+export async function fetchTodayPoll() {
+  const visitorKey = getVisitorKey();
+  try {
+    const raw = await fetchJson(`/polls/today?visitorKey=${encodeURIComponent(visitorKey)}`, {
+      timeoutMs: 6000,
+    });
+    const normalized = normalizePollPayload(raw);
+    if (normalized && normalized.options.length > 0) {
+      return { data: normalized, isPreview: false };
+    }
+    return { data: buildLocalFallbackPoll(), isPreview: true };
+  } catch {
+    return { data: buildLocalFallbackPoll(), isPreview: true };
+  }
+}
+
+export async function voteTodayPoll(pollId, optionId) {
+  const visitorKey = getVisitorKey();
+  try {
+    const raw = await fetchJson(`/polls/${encodeURIComponent(pollId)}/vote`, {
+      method: 'POST',
+      body: { optionId, visitorKey },
+      timeoutMs: 6000,
+    });
+    const normalized = normalizePollPayload(raw);
+    if (normalized && normalized.options.length > 0) {
+      return { data: { ...normalized, userVoteOptionId: normalized.userVoteOptionId || optionId }, isPreview: false };
+    }
+  } catch {
+    // Graceful local preview fallback
+  }
+
+  const localState = readJsonStorage(LOCAL_POLL_STATE_KEY, {});
+  const alreadyVoted = Boolean(localState?.[pollId]?.optionId);
+  const nextStreak = alreadyVoted ? localState.streakCount || 2 : (localState.streakCount || 1) + 1;
+  const nextState = {
+    ...localState,
+    streakCount: nextStreak,
+    freezeAvailable: localState.freezeAvailable ?? true,
+    [pollId]: { optionId, votedAt: new Date().toISOString() },
+  };
+  writeJsonStorage(LOCAL_POLL_STATE_KEY, nextState);
+  return { data: buildLocalFallbackPoll(), isPreview: true };
+}
+
+function normalizeQaItem(item, idx = 0) {
+  const localUpvotes = readJsonStorage(LOCAL_QA_UPVOTES_KEY, {});
+  const id = String(item.id || item._id || `qa-${idx}`);
+  const localDelta = localUpvotes[id] ? 1 : 0;
+  return {
+    id,
+    question: String(item.question || item.questionEn || '').trim(),
+    questionKn: String(item.questionKn || item.question || '').trim(),
+    askedBy: String(item.askedBy || item.authorName || 'TIDI Investor').trim(),
+    city: String(item.city || 'Karnataka').trim(),
+    category: String(item.category || 'Fundamentals').trim(),
+    answeredAt: item.answeredAt || item.updatedAt || item.createdAt || null,
+    answerText: item.answerText || item.answer || item.answerEn || null,
+    answerTextKn: item.answerTextKn || item.answerKn || item.answerText || item.answer || null,
+    answerAudioUrl: item.answerAudioUrl || item.audioUrl || null,
+    answerDurationSec: toFiniteNumber(item.answerDurationSec ?? item.durationSec) ?? 65,
+    upvotes: (toFiniteNumber(item.upvotes ?? item.upvoteCount) ?? 0) + (item.userUpvoted ? 0 : localDelta),
+    userUpvoted: Boolean(item.userUpvoted || localUpvotes[id]),
+    featured: Boolean(item.featured),
+    isAnswered: item.isAnswered !== undefined ? Boolean(item.isAnswered) : Boolean(item.answerText || item.answer),
+  };
+}
+
+export async function fetchCommunityQa() {
+  try {
+    const raw = await fetchJson('/qa', { timeoutMs: 6000 });
+    const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+    const rawList = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : Array.isArray(payload?.questions)
+          ? payload.questions
+          : [];
+    if (rawList.length > 0) {
+      return {
+        data: {
+          items: rawList.map(normalizeQaItem),
+          isPro: Boolean(payload?.isPro),
+          weeklyFreeLimit: toFiniteNumber(payload?.weeklyFreeLimit) ?? 3,
+        },
+        isPreview: false,
+      };
+    }
+  } catch {
+    // Graceful preview fallback
+  }
+
+  return {
+    data: {
+      items: PREVIEW_COMMUNITY_QA.map(normalizeQaItem),
+      isPro: false,
+      weeklyFreeLimit: 3,
+    },
+    isPreview: true,
+  };
+}
+
+export async function submitCommunityQuestion({ question, category = 'Fundamentals', city = 'Karnataka' }) {
+  const cleanQuestion = String(question || '').trim();
+  if (!cleanQuestion) {
+    return { ok: false, error: 'Please write your question before submitting.' };
+  }
+
+  try {
+    const raw = await fetchJson('/qa', {
+      method: 'POST',
+      body: { question: cleanQuestion, category, city },
+      timeoutMs: 6000,
+    });
+    const payload = raw?.data || raw;
+    const created = payload?.item || payload?.question || payload;
+    return {
+      ok: true,
+      isPreview: false,
+      item: normalizeQaItem({
+        id: created?.id || `qa-live-${Date.now()}`,
+        question: created?.question || cleanQuestion,
+        questionKn: created?.questionKn || cleanQuestion,
+        askedBy: created?.askedBy || 'You (TIDI Pro)',
+        city: created?.city || city,
+        category: created?.category || category,
+        answeredAt: null,
+        answerText: null,
+        upvotes: 1,
+        userUpvoted: true,
+        isAnswered: false,
+      }),
+    };
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      return {
+        ok: false,
+        requiresPro: true,
+        error: err.message || 'Pro subscription required to submit questions to Manoj.',
+      };
+    }
+    return {
+      ok: true,
+      isPreview: true,
+      item: normalizeQaItem({
+        id: `qa-local-${Date.now()}`,
+        question: cleanQuestion,
+        questionKn: cleanQuestion,
+        askedBy: 'You (TIDI Pro)',
+        city,
+        category,
+        answeredAt: null,
+        answerText: null,
+        upvotes: 1,
+        userUpvoted: true,
+        isAnswered: false,
+      }),
+    };
+  }
+}
+
+export async function upvoteCommunityQuestion(questionId) {
+  const visitorKey = getVisitorKey();
+  const localUpvotes = readJsonStorage(LOCAL_QA_UPVOTES_KEY, {});
+  localUpvotes[questionId] = true;
+  writeJsonStorage(LOCAL_QA_UPVOTES_KEY, localUpvotes);
+
+  try {
+    const raw = await fetchJson(`/qa/${encodeURIComponent(questionId)}/upvote`, {
+      method: 'POST',
+      body: { visitorKey },
+      timeoutMs: 5000,
+    });
+    const payload = raw?.data || raw;
+    return {
+      ok: true,
+      upvotes: toFiniteNumber(payload?.upvotes ?? payload?.upvoteCount),
+      isPreview: false,
+    };
+  } catch {
+    return { ok: true, upvotes: null, isPreview: true };
+  }
+}
+
+export function normalizeWatchlistItem(item) {
+  if (!item) return null;
+  if (typeof item === 'string') {
+    const sym = item.trim().toUpperCase();
+    if (!sym) return null;
+    return {
+      symbol: sym,
+      companyName: sym,
+      sector: null,
+      scanOrigin: null,
+      notes: '',
+      exchange: 'NSE',
+      addedAt: new Date().toISOString().slice(0, 10),
+    };
+  }
+  const sym = String(item.symbol || item.stockSymbol || item.displaySymbol || '')
+    .replace(/\.(NS|BO)$/i, '')
+    .trim()
+    .toUpperCase();
+  if (!sym) return null;
+  return {
+    symbol: sym,
+    companyName: String(item.companyName || item.name || sym).trim(),
+    sector: item.sector ? String(item.sector).trim() : null,
+    scanOrigin: item.scanOrigin || item.sourceScan || null,
+    notes: String(item.notes || '').trim(),
+    exchange: String(item.exchange || 'NSE').trim().toUpperCase(),
+    addedAt: item.addedAt || item.createdAt || new Date().toISOString().slice(0, 10),
+  };
+}
+
+export async function fetchWatchlist() {
+  const localMeta = readJsonStorage(LOCAL_WATCHLIST_META_KEY, []);
+  if (!hasUserAuthToken()) {
+    return {
+      data: Array.isArray(localMeta) ? localMeta.map(normalizeWatchlistItem).filter(Boolean) : [],
+      isAuthenticated: false,
+      isPreview: true,
+    };
+  }
+
+  try {
+    const raw = await fetchJson('/watchlist', { timeoutMs: 6000 });
+    const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : Array.isArray(payload?.watchlist)
+          ? payload.watchlist
+          : [];
+    const normalized = list.map(normalizeWatchlistItem).filter(Boolean);
+    writeJsonStorage(LOCAL_WATCHLIST_META_KEY, normalized);
+    return { data: normalized, isAuthenticated: true, isPreview: false };
+  } catch {
+    return {
+      data: Array.isArray(localMeta) ? localMeta.map(normalizeWatchlistItem).filter(Boolean) : [],
+      isAuthenticated: false,
+      isPreview: true,
+    };
+  }
+}
+
+export async function saveWatchlistItem(item) {
+  const normalized = normalizeWatchlistItem(item);
+  if (!normalized) return { ok: false };
+
+  const existing = readJsonStorage(LOCAL_WATCHLIST_META_KEY, []);
+  const next = [
+    normalized,
+    ...(Array.isArray(existing) ? existing : []).filter((x) => x?.symbol !== normalized.symbol),
+  ];
+  writeJsonStorage(LOCAL_WATCHLIST_META_KEY, next);
+
+  if (!hasUserAuthToken()) {
+    return { ok: true, item: normalized, isPreview: true };
+  }
+
+  try {
+    await fetchJson('/watchlist', {
+      method: 'POST',
+      body: normalized,
+      timeoutMs: 5000,
+    });
+    return { ok: true, item: normalized, isPreview: false };
+  } catch {
+    return { ok: true, item: normalized, isPreview: true };
+  }
+}
+
+export async function deleteWatchlistItem(symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  const existing = readJsonStorage(LOCAL_WATCHLIST_META_KEY, []);
+  const next = (Array.isArray(existing) ? existing : []).filter((x) => x?.symbol !== sym);
+  writeJsonStorage(LOCAL_WATCHLIST_META_KEY, next);
+
+  if (!hasUserAuthToken()) {
+    return { ok: true, isPreview: true };
+  }
+
+  try {
+    await fetchJson(`/watchlist/${encodeURIComponent(sym)}`, {
+      method: 'DELETE',
+      timeoutMs: 5000,
+    });
+    return { ok: true, isPreview: false };
+  } catch {
+    return { ok: true, isPreview: true };
+  }
+}
+
+function normalizeAlertItem(item, idx = 0) {
+  if (!item || typeof item !== 'object') return null;
+  const symbol = String(item.symbol || item.stockSymbol || '').trim().toUpperCase();
+  if (!symbol) return null;
+  return {
+    id: String(item.id || item._id || `alert-${Date.now()}-${idx}`),
+    symbol,
+    alertType: String(item.alertType || item.type || 'PRICE_ABOVE').trim().toUpperCase(),
+    targetValue: toFiniteNumber(item.targetValue ?? item.targetPrice),
+    note: String(item.note || '').trim(),
+    status: String(item.status || 'ACTIVE').trim().toUpperCase(),
+    createdAt: item.createdAt || new Date().toISOString().slice(0, 10),
+  };
+}
+
+export async function fetchAlerts() {
+  const localAlerts = readJsonStorage(LOCAL_ALERTS_KEY, []);
+  if (!hasUserAuthToken()) {
+    return {
+      data: Array.isArray(localAlerts) ? localAlerts.map(normalizeAlertItem).filter(Boolean) : [],
+      isAuthenticated: false,
+      isPreview: true,
+    };
+  }
+
+  try {
+    const raw = await fetchJson('/alerts', { timeoutMs: 6000 });
+    const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.alerts)
+        ? payload.alerts
+        : Array.isArray(payload?.items)
+          ? payload.items
+          : [];
+    const normalized = list.map(normalizeAlertItem).filter(Boolean);
+    writeJsonStorage(LOCAL_ALERTS_KEY, normalized);
+    return { data: normalized, isAuthenticated: true, isPreview: false };
+  } catch {
+    return {
+      data: Array.isArray(localAlerts) ? localAlerts.map(normalizeAlertItem).filter(Boolean) : [],
+      isAuthenticated: false,
+      isPreview: true,
+    };
+  }
+}
+
+export async function createAlert({ symbol, alertType, targetValue = null, note = '' }) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return { ok: false, error: 'Stock symbol is required.' };
+
+  const draft = normalizeAlertItem({
+    id: `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    symbol: sym,
+    alertType,
+    targetValue,
+    note,
+    status: 'ACTIVE',
+    createdAt: new Date().toISOString().slice(0, 10),
+  });
+
+  if (hasUserAuthToken()) {
+    try {
+      const raw = await fetchJson('/alerts', {
+        method: 'POST',
+        body: { symbol: sym, alertType, targetValue, note },
+        timeoutMs: 5000,
+      });
+      const payload = raw?.data || raw;
+      const saved = normalizeAlertItem(payload?.alert || payload) || draft;
+      const existing = readJsonStorage(LOCAL_ALERTS_KEY, []);
+      writeJsonStorage(LOCAL_ALERTS_KEY, [saved, ...(Array.isArray(existing) ? existing : [])]);
+      return { ok: true, alert: saved, isPreview: false };
+    } catch {
+      // fall back locally
+    }
+  }
+
+  const existing = readJsonStorage(LOCAL_ALERTS_KEY, []);
+  writeJsonStorage(LOCAL_ALERTS_KEY, [draft, ...(Array.isArray(existing) ? existing : [])]);
+  return { ok: true, alert: draft, isPreview: true };
+}
+
+export async function deleteAlert(alertId) {
+  const id = String(alertId || '').trim();
+  const existing = readJsonStorage(LOCAL_ALERTS_KEY, []);
+  writeJsonStorage(
+    LOCAL_ALERTS_KEY,
+    (Array.isArray(existing) ? existing : []).filter((a) => String(a?.id) !== id),
+  );
+
+  if (!hasUserAuthToken()) {
+    return { ok: true, isPreview: true };
+  }
+
+  try {
+    await fetchJson(`/alerts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      timeoutMs: 5000,
+    });
+    return { ok: true, isPreview: false };
+  } catch {
+    return { ok: true, isPreview: true };
   }
 }

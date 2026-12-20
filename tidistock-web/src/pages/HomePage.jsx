@@ -23,6 +23,8 @@ import { resolveHomeSections } from '../lib/layoutEngine';
 import { chartableStocks } from '../lib/stockChartMath';
 import BannerCarousel from '../components/BannerCarousel';
 import MorningPulseCard from '../components/MorningPulseCard';
+import MarketPulsePollCard from '../components/MarketPulsePollCard';
+import ChartOfTheDayCard from '../components/ChartOfTheDayCard';
 
 function formatDate(raw) {
   if (!raw) return '—';
@@ -77,7 +79,19 @@ export default function HomePage() {
   } = useApp();
   const { lang, L, t } = useLanguage();
 
-  const orderedSections = resolveHomeSections(appConfig);
+  const baseSections = resolveHomeSections(appConfig);
+  const dailyExplicitlyDisabled = Array.isArray(appConfig?.homeSections) &&
+    appConfig.homeSections.some((s) => s?.id === 'daily_engagement' && s?.enabled === false);
+  const orderedSections =
+    !dailyExplicitlyDisabled && !baseSections.some((s) => s.id === 'daily_engagement')
+      ? (() => {
+          const next = [...baseSections];
+          const pulseIdx = next.findIndex((s) => s.id === 'morning_pulse');
+          const insertAt = pulseIdx >= 0 ? pulseIdx + 1 : next.length;
+          next.splice(insertAt, 0, { id: 'daily_engagement', enabled: true, order: 4 });
+          return next;
+        })()
+      : baseSections;
   const liveScans = scansData?.scans || [];
   const branches = academy?.branches || [];
   const courses = academy?.courses || [];
@@ -419,6 +433,14 @@ export default function HomePage() {
           </section>
         );
 
+      case 'daily_engagement':
+        return (
+          <section key={section.id} className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <MarketPulsePollCard />
+            <ChartOfTheDayCard chartData={appConfig?.chartOfTheDay} />
+          </section>
+        );
+
       case 'fundamental_scans_preview':
         return (
           <section key={section.id} className="space-y-5">
@@ -434,7 +456,7 @@ export default function HomePage() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-navy-800"
               >
                 <SearchCode className="h-4 w-4 text-trust-500" />
-                <span>Open All {liveScans.length || 6} Scans + BFSI Mode</span>
+                <span>Open All {liveScans.length || 10} Scans + BFSI Mode</span>
               </Link>
             </div>
 
