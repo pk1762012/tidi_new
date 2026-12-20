@@ -1,21 +1,20 @@
 /**
  * Clean REST client for `tidi_Front_back` public & authenticated endpoints.
  *
- * SECURITY RULE:
+ * SECURITY & DATA INTEGRITY RULES:
  * - Zero API secrets or client-side HMAC/JWT signing in the browser bundle.
  * - Uses only public `VITE_TIDI_API_URL` and optional user session Bearer token.
- * - Automatically falls back to realistic, SEBI-compliant preview data when the
- *   backend is unreachable during local preview/staging, setting `isPreviewMode = true`.
+ * - Model Portfolios, Recommendations, Fundamental Scans, and Academy Catalog
+ *   NEVER fall back to fake/invented portfolios or hardcoded stock symbols.
+ *   When an endpoint is temporarily unreachable, they return empty lists with
+ *   `isUnavailable: true` so the UI renders a clean retry/unavailable state.
  */
 
 import {
+  FINANCIAL_PLANNING_COURSE_PREVIEW,
   PREVIEW_APP_CONFIG,
   PREVIEW_BRIEFING,
-  PREVIEW_FUNDAMENTAL_SCANS,
   PREVIEW_INSIGHT_CARDS,
-  PREVIEW_MODEL_PORTFOLIOS,
-  PREVIEW_RECOMMENDATIONS,
-  PREVIEW_ACADEMY,
 } from '../data/previewData';
 import { getAttributionPayload } from './attribution';
 
@@ -30,7 +29,8 @@ export const PUBLIC_WEB_URL = (
 
 function getAuthHeaders() {
   try {
-    const token = typeof window !== 'undefined' ? window.localStorage.getItem('tidi_user_token') : null;
+    const token =
+      typeof window !== 'undefined' ? window.localStorage.getItem('tidi_user_token') : null;
     if (token) {
       return { Authorization: `Bearer ${token}` };
     }
@@ -40,7 +40,7 @@ function getAuthHeaders() {
   return {};
 }
 
-async function fetchJson(path, { method = 'GET', body, timeoutMs = 4500 } = {}) {
+async function fetchJson(path, { method = 'GET', body, timeoutMs = 8000 } = {}) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
@@ -69,6 +69,321 @@ async function fetchJson(path, { method = 'GET', body, timeoutMs = 4500 } = {}) 
   }
 }
 
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function slugify(value, fallback) {
+  const s = String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return s || fallback;
+}
+
+// ==================== STRICT PAYWALL & NORMALIZATION HELPERS ====================
+
+/**
+ * Strict paywall gate for Model Portfolios.
+ * A portfolio's constituents and charts are ONLY visible when the backend
+ * explicitly marks it subscribed, unlocked, and returns non-empty constituents.
+ */
+export function isPortfolioUnlocked(portfolio) {
+  return Boolean(
+    portfolio &&
+      portfolio.isSubscribed === true &&
+      portfolio.isLocked !== true &&
+      Array.isArray(portfolio.constituents) &&
+      portfolio.constituents.length > 0,
+  );
+}
+
+/**
+ * Strict paywall gate for Equity Research Recommendations.
+ * Locked whenever backend marks `isLocked: true` OR omits `stockSymbol`.
+ */
+export function isRecommendationLocked(rec) {
+  return !rec || Boolean(rec.isLocked) || !String(rec.stockSymbol || '').trim();
+}
+
+/**
+ * Normalize `GET /api/model-portfolios` response (`{ portfolios, isPro }` or `{ data: { portfolios, isPro } }`).
+ * Never leaks constituents for locked or unsubscribed portfolios.
+ */
+export function normalizeModelPortfoliosResponse(raw) {
+  const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.portfolios)
+      ? payload.portfolios
+      : Array.isArray(raw?.data)
+        ? raw.data
+        : [];
+
+  const isPro = Boolean(payload?.isPro);
+
+  const portfolios = rawList
+    .filter((item) => item && typeof item === 'object')
+    .map((p, idx) => {
+      const name = String(p.name || p.model_name || p.planName || p.title || 'Model Portfolio').trim();
+      const id = String(p.id || p._id || p.planId || slugify(name, `portfolio-${idx}`));
+      const slug = String(p.slug || slugify(name, id));
+      const isSubscribed = Boolean(p.isSubscribed);
+      const isLocked = p.isLocked !== undefined ? Boolean(p.isLocked) : !isSubscribed;
+      const allowConstituents = isSubscribed && !isLocked;
+
+      const rawConstituents =
+        allowConstituents && Array.isArray(p.constituents) ? p.constituents : [];
+
+      const constituents = rawConstituents
+        .filter((c) => c && typeof c === 'object' && String(c.symbol || c.stockSymbol || c.tradingSymbol || '').trim())
+        .map((c) => ({
+          symbol: String(c.symbol || c.stockSymbol || c.tradingSymbol).trim().toUpperCase(),
+          name: String(c.name || c.companyName || c.stockName || c.symbol || '').trim(),
+          sector: String(c.sector || '').trim(),
+          weightPct: toFiniteNumber(c.weightPct ?? c.weight ?? c.allocation ?? c.percentage),
+          exchange: String(c.exchange || 'NSE').trim().toUpperCase(),
+          price: toFiniteNumber(c.price ?? c.ltp ?? c.cmp),
+          action: String(c.action || c.status || 'CORE').trim().toUpperCase(),
+        }));
+
+      const onetimeOptions = Array.isArray(p.onetimeOptions) ? p.onetimeOptions : [];
+      const minInvestment = toFiniteNumber(
+        p.minInvestment ?? p.min_investment ?? p.minCapital ?? p.indicativeCapital,
+      );
+
+      return {
+        id,
+        slug,
+        planId: p.planId || p._id || p.id || null,
+        name,
+        description: String(p.description || p.objective || p.overview || p.summary || '').trim(),
+        category: String(p.category || p.strategyType || p.segment || 'Model Portfolio').trim(),
+        riskProfile: String(p.riskProfile || p.risk_profile || p.riskLevel || 'Moderate-High').trim(),
+        rebalanceFrequency: String(
+          p.rebalanceFrequency || p.rebalance_frequency || p.frequency || 'Periodic',
+        ).trim(),
+        horizon: String(p.horizon || p.suggestedHorizon || p.duration || '').trim(),
+        minInvestment,
+        minInvestmentDisplay:
+          minInvestment !== null
+            ? `₹${Math.round(minInvestment).toLocaleString('en-IN')}`
+            : typeof p.minInvestment === 'string' && p.minInvestment.trim()
+              ? p.minInvestment.trim()
+              : null,
+        stockCount: toFiniteNumber(p.stockCount ?? p.constituentCount) ?? (constituents.length || null),
+        onetimeOptions,
+        isSubscribed,
+        isLocked: !allowConstituents,
+        constituents,
+        rebalanceLog: Array.isArray(p.rebalanceLog) ? p.rebalanceLog : [],
+      };
+    });
+
+  return { portfolios, isPro };
+}
+
+/**
+ * Normalize `GET /api/recommendations` response (`{ recommendations, total, liveCount, closedCount, isPro }`).
+ * Strictly strips symbol & prices if `isLocked` or `stockSymbol` is missing.
+ */
+export function normalizeRecommendationsResponse(raw) {
+  const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.recommendations)
+      ? payload.recommendations
+      : Array.isArray(raw?.data)
+        ? raw.data
+        : [];
+
+  const recommendations = rawList
+    .filter((item) => item && typeof item === 'object')
+    .map((r, idx) => {
+      const rawStatus = String(r.status || r.stockRecommendationStatus || 'LIVE').trim().toUpperCase();
+      const rawSymbol = String(r.stockSymbol || r.symbol || '').trim().toUpperCase();
+      const isLocked = Boolean(r.isLocked) || !rawSymbol;
+
+      return {
+        id: String(r.id || r._id || `rec-${idx}`),
+        status: rawStatus,
+        type: String(r.type || r.horizon || 'LONG_TERM').trim().toUpperCase(),
+        startDate: r.startDate || r.publishedAt || r.dateCreated || null,
+        closedDate: r.closedDate || null,
+        isLocked,
+        stockSymbol: isLocked ? null : rawSymbol,
+        stockName: isLocked ? null : String(r.stockName || r.companyName || rawSymbol).trim(),
+        exchange: String(r.exchange || 'NSE').trim().toUpperCase(),
+        triggerPrice: isLocked ? null : toFiniteNumber(r.triggerPrice),
+        targetPrice: isLocked ? null : toFiniteNumber(r.targetPrice),
+        stopLoss: isLocked ? null : toFiniteNumber(r.stopLoss),
+        bookedPrice: isLocked ? null : toFiniteNumber(r.bookedPrice),
+      };
+    });
+
+  const liveCount =
+    toFiniteNumber(payload?.liveCount) ??
+    recommendations.filter((r) => r.status === 'LIVE').length;
+  const closedCount =
+    toFiniteNumber(payload?.closedCount) ??
+    recommendations.filter((r) => r.status !== 'LIVE').length;
+
+  return {
+    recommendations,
+    total: toFiniteNumber(payload?.total) ?? recommendations.length,
+    liveCount,
+    closedCount,
+    isPro: Boolean(payload?.isPro),
+  };
+}
+
+/**
+ * Normalize `GET /api/fundamental-scans` response.
+ * Directly preserves `scansData.scans` structure returned by `tidi_Front_back`.
+ */
+export function normalizeFundamentalScansResponse(raw) {
+  const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw || {};
+  const rawScans = Array.isArray(payload.scans) ? payload.scans : [];
+
+  const scans = rawScans
+    .filter((s) => s && typeof s === 'object')
+    .map((s, idx) => {
+      const id = String(s.id || s.slug || `scan-${idx}`);
+      const slug = String(s.slug || s.id || `scan-${idx}`);
+      const isFree = Boolean(s.isFree);
+      const locked = s.locked !== undefined ? Boolean(s.locked) : !isFree && !payload.isPro;
+
+      const stocks =
+        !locked && Array.isArray(s.stocks)
+          ? s.stocks
+              .filter((st) => st && typeof st === 'object')
+              .map((st) => {
+                const rawSym = String(st.symbol || '').trim();
+                const displaySymbol = String(
+                  st.displaySymbol || rawSym.replace(/\.(NS|BO)$/i, ''),
+                )
+                  .trim()
+                  .toUpperCase();
+                const m = st.metrics || {};
+                const sectorGroup =
+                  st.sectorGroup === 'BANK_NBFC_INSURER' ? 'BANK_NBFC_INSURER' : 'NON_FINANCIAL';
+
+                return {
+                  symbol: rawSym || displaySymbol,
+                  displaySymbol,
+                  companyName: String(st.companyName || st.name || displaySymbol).trim(),
+                  sector: st.sector ? String(st.sector).trim() : null,
+                  industry: st.industry ? String(st.industry).trim() : null,
+                  sectorGroup,
+                  metrics: {
+                    peRatio: toFiniteNumber(m.peRatio),
+                    pbRatio: toFiniteNumber(m.pbRatio),
+                    eps: toFiniteNumber(m.eps),
+                    beta: toFiniteNumber(m.beta),
+                    dividendYieldPct: toFiniteNumber(m.dividendYieldPct),
+                    marketCapCr: toFiniteNumber(m.marketCapCr),
+                    yearHigh: toFiniteNumber(m.yearHigh),
+                    yearLow: toFiniteNumber(m.yearLow),
+                  },
+                  whyQualified: Array.isArray(st.whyQualified)
+                    ? st.whyQualified.map((w) => String(w))
+                    : st.whyQualified
+                      ? [String(st.whyQualified)]
+                      : [],
+                  risks: Array.isArray(st.risks)
+                    ? st.risks.map((r) => String(r))
+                    : st.risks
+                      ? [String(st.risks)]
+                      : [],
+                  dataDate: st.dataDate || payload.dataDate || null,
+                  score: toFiniteNumber(st.score),
+                };
+              })
+          : [];
+
+      const criteriaSummary = {
+        nonFinancial: Array.isArray(s.criteriaSummary?.nonFinancial)
+          ? s.criteriaSummary.nonFinancial
+          : [],
+        bankNbfcInsurer: Array.isArray(s.criteriaSummary?.bankNbfcInsurer)
+          ? s.criteriaSummary.bankNbfcInsurer
+          : [],
+      };
+
+      return {
+        id,
+        slug,
+        name: String(s.name || slug).trim(),
+        nameKn: String(s.nameKn || s.name || slug).trim(),
+        description: String(s.description || '').trim(),
+        descriptionKn: String(s.descriptionKn || s.description || '').trim(),
+        category: String(s.category || 'quality').trim(),
+        isFree,
+        locked,
+        supportsFinancialCriteria: Boolean(s.supportsFinancialCriteria),
+        criteriaSummary,
+        totalMatches: toFiniteNumber(s.totalMatches) ?? stocks.length,
+        teaserCount: toFiniteNumber(s.teaserCount) ?? stocks.length,
+        stocks,
+        blurredPreview: Array.isArray(s.blurredPreview) ? s.blurredPreview : [],
+      };
+    });
+
+  return {
+    dataStatus: payload.dataStatus || (scans.length > 0 ? 'ok' : 'empty'),
+    totalUniverseEvaluated: toFiniteNumber(payload.totalUniverseEvaluated) ?? 0,
+    isPro: Boolean(payload.isPro),
+    freeScanCount:
+      toFiniteNumber(payload.freeScanCount) ?? scans.filter((s) => s.isFree).length,
+    proScanCount:
+      toFiniteNumber(payload.proScanCount) ?? scans.filter((s) => !s.isFree).length,
+    dataDate: payload.dataDate || null,
+    noAutoBuyDisclaimer: payload.noAutoBuyDisclaimer || null,
+    scans,
+  };
+}
+
+/**
+ * Normalize `GET /api/academy/catalog` response (`{ courses, branches }`).
+ */
+export function normalizeAcademyCatalogResponse(raw) {
+  const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw || {};
+  const courses = (Array.isArray(payload.courses) ? payload.courses : [])
+    .filter((c) => c && typeof c === 'object')
+    .map((c, idx) => ({
+      id: String(c.id || c._id || `course-${idx}`),
+      name: String(c.name || 'Financial Planning Course').trim(),
+      bookingPrice: toFiniteNumber(c.bookingPrice),
+      price: toFiniteNumber(c.price),
+      actualPrice: toFiniteNumber(c.actualPrice),
+      description: c.description ? String(c.description).trim() : '',
+    }));
+
+  const branches = (Array.isArray(payload.branches) ? payload.branches : [])
+    .filter((b) => b && typeof b === 'object')
+    .map((b, idx) => ({
+      id: String(b.id || b._id || `branch-${idx}`),
+      name: String(b.name || 'Karnataka Branch').trim(),
+      address: String(b.address || '').trim(),
+      phoneNumbers: Array.isArray(b.phoneNumbers)
+        ? b.phoneNumbers.map((p) => String(p).trim()).filter(Boolean)
+        : typeof b.phoneNumbers === 'string' && b.phoneNumbers.trim()
+          ? [b.phoneNumbers.trim()]
+          : [],
+      mapLink: b.mapLink ? String(b.mapLink).trim() : null,
+    }));
+
+  return {
+    courses,
+    branches,
+    coursePreview: FINANCIAL_PLANNING_COURSE_PREVIEW,
+  };
+}
+
+// ==================== ENDPOINT FETCHERS ====================
+
 export async function fetchAppConfig() {
   try {
     const data = await fetchJson('/app-config');
@@ -95,17 +410,31 @@ export async function fetchLatestBriefing() {
 
 export async function fetchFundamentalScans() {
   try {
-    const data = await fetchJson('/fundamental-scans');
-    return { data: data?.data || data, isPreview: false };
+    const raw = await fetchJson('/fundamental-scans');
+    const normalized = normalizeFundamentalScansResponse(raw);
+    return { data: normalized, isUnavailable: false, isPreview: false };
   } catch {
-    return { data: PREVIEW_FUNDAMENTAL_SCANS, isPreview: true };
+    return {
+      data: {
+        dataStatus: 'unavailable',
+        totalUniverseEvaluated: 0,
+        isPro: false,
+        freeScanCount: 0,
+        proScanCount: 0,
+        dataDate: null,
+        noAutoBuyDisclaimer: null,
+        scans: [],
+      },
+      isUnavailable: true,
+      isPreview: false,
+    };
   }
 }
 
 export async function fetchLatestInsightCards() {
   try {
     const data = await fetchJson('/insight-cards/latest');
-    const cards = Array.isArray(data) ? data : data?.cards || data?.data;
+    const cards = Array.isArray(data) ? data : data?.cards || data?.data?.cards || data?.data;
     if (Array.isArray(cards) && cards.length > 0) {
       return { data: cards, isPreview: false };
     }
@@ -130,32 +459,69 @@ export async function fetchSubscriptionPrices() {
 
 export async function fetchModelPortfolios() {
   try {
-    const data = await fetchJson('/model-portfolios');
-    const items = Array.isArray(data) ? data : data?.portfolios || data?.data;
-    if (Array.isArray(items) && items.length > 0) {
-      return { data: items, isPreview: false };
-    }
-    return { data: PREVIEW_MODEL_PORTFOLIOS, isPreview: true };
+    const raw = await fetchJson('/model-portfolios');
+    const normalized = normalizeModelPortfoliosResponse(raw);
+    return {
+      data: normalized.portfolios,
+      isPro: normalized.isPro,
+      isUnavailable: false,
+      isPreview: false,
+    };
   } catch {
-    return { data: PREVIEW_MODEL_PORTFOLIOS, isPreview: true };
+    return {
+      data: [],
+      isPro: false,
+      isUnavailable: true,
+      isPreview: false,
+    };
   }
 }
 
 export async function fetchRecommendations() {
   try {
-    const data = await fetchJson('/recommendations');
-    const items = Array.isArray(data) ? data : data?.recommendations || data?.data;
-    if (Array.isArray(items) && items.length > 0) {
-      return { data: items, isPreview: false };
-    }
-    return { data: PREVIEW_RECOMMENDATIONS, isPreview: true };
+    const raw = await fetchJson('/recommendations');
+    const normalized = normalizeRecommendationsResponse(raw);
+    return {
+      data: normalized.recommendations,
+      meta: {
+        total: normalized.total,
+        liveCount: normalized.liveCount,
+        closedCount: normalized.closedCount,
+        isPro: normalized.isPro,
+      },
+      isUnavailable: false,
+      isPreview: false,
+    };
   } catch {
-    return { data: PREVIEW_RECOMMENDATIONS, isPreview: true };
+    return {
+      data: [],
+      meta: { total: 0, liveCount: 0, closedCount: 0, isPro: false },
+      isUnavailable: true,
+      isPreview: false,
+    };
   }
 }
 
 export async function fetchAcademyData() {
-  return { data: PREVIEW_ACADEMY, isPreview: true };
+  try {
+    const raw = await fetchJson('/academy/catalog');
+    const normalized = normalizeAcademyCatalogResponse(raw);
+    return {
+      data: normalized,
+      isUnavailable: false,
+      isPreview: false,
+    };
+  } catch {
+    return {
+      data: {
+        courses: [],
+        branches: [],
+        coursePreview: FINANCIAL_PLANNING_COURSE_PREVIEW,
+      },
+      isUnavailable: true,
+      isPreview: false,
+    };
+  }
 }
 
 /**
@@ -183,11 +549,9 @@ export async function validateSubscriptionCoupon({ type, couponCode, baseAmount 
       isPreview: false,
     };
   } catch (err) {
-    // If server explicitly rejected coupon (400), surface server message
     if (err.status === 400 && err.message) {
       return { valid: false, error: err.message };
     }
-    // Offline fallback against preview coupon catalog
     const coupon = PREVIEW_APP_CONFIG.coupons[normalized];
     if (!coupon) {
       return {
@@ -300,7 +664,8 @@ export async function createSubscriptionOrder({
 export async function registerWorkshopLead(formData) {
   const attributionPayload = getAttributionPayload();
   const payload = {
-    workshopId: formData.workshopId,
+    branchId: formData.branchId,
+    workshopId: formData.workshopId || formData.branchId,
     city: formData.city,
     name: formData.name,
     phone: formData.phone,
@@ -336,7 +701,7 @@ export async function registerWorkshopLead(formData) {
 }
 
 /**
- * Register offline interest for Financial Planning Course (SEBI-compliant separation
+ * Register offline interest for a Financial Planning Course (SEBI-compliant separation
  * from SEBI RA Razorpay account).
  */
 export async function registerCourseLead(formData) {

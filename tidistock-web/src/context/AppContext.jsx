@@ -23,31 +23,59 @@ import {
 } from '../lib/layoutEngine';
 import { chartableStocks } from '../lib/stockChartMath';
 import {
-  PREVIEW_ACADEMY,
+  FINANCIAL_PLANNING_COURSE_PREVIEW,
   PREVIEW_APP_CONFIG,
   PREVIEW_BRIEFING,
-  PREVIEW_FUNDAMENTAL_SCANS,
   PREVIEW_INSIGHT_CARDS,
-  PREVIEW_MODEL_PORTFOLIOS,
-  PREVIEW_RECOMMENDATIONS,
 } from '../data/previewData';
 
 const AppContext = createContext(null);
 const WATCHLIST_KEY = 'tidi_watchlist_v1';
 const PRO_KEY = 'tidi_pro_status_v1';
 
+const EMPTY_SCANS_DATA = {
+  dataStatus: 'loading',
+  totalUniverseEvaluated: 0,
+  isPro: false,
+  freeScanCount: 0,
+  proScanCount: 0,
+  dataDate: null,
+  noAutoBuyDisclaimer: null,
+  scans: [],
+};
+
+const EMPTY_ACADEMY = {
+  courses: [],
+  branches: [],
+  coursePreview: FINANCIAL_PLANNING_COURSE_PREVIEW,
+};
+
 export function AppProvider({ children }) {
   const [appConfig, setAppConfig] = useState(PREVIEW_APP_CONFIG);
   const [briefing, setBriefing] = useState(PREVIEW_BRIEFING);
-  const [scansData, setScansData] = useState(PREVIEW_FUNDAMENTAL_SCANS);
+  const [scansData, setScansData] = useState(EMPTY_SCANS_DATA);
   const [insightCards, setInsightCards] = useState(PREVIEW_INSIGHT_CARDS);
   const [subscriptionTiers, setSubscriptionTiers] = useState(PREVIEW_APP_CONFIG.subscriptionTiers);
-  const [modelPortfolios, setModelPortfolios] = useState(PREVIEW_MODEL_PORTFOLIOS);
-  const [recommendations, setRecommendations] = useState(PREVIEW_RECOMMENDATIONS);
-  const [academy, setAcademy] = useState(PREVIEW_ACADEMY);
+  const [modelPortfolios, setModelPortfolios] = useState([]);
+  const [recommendations, setRecommendations] = useState([]);
+  const [recommendationsMeta, setRecommendationsMeta] = useState({
+    total: 0,
+    liveCount: 0,
+    closedCount: 0,
+    isPro: false,
+  });
+  const [academy, setAcademy] = useState(EMPTY_ACADEMY);
+
+  const [unavailable, setUnavailable] = useState({
+    portfolios: false,
+    recommendations: false,
+    scans: false,
+    academy: false,
+  });
 
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [isPro, setIsProState] = useState(() => {
     try {
@@ -70,7 +98,11 @@ export function AppProvider({ children }) {
   const [consentStatus, setConsentStatusState] = useState(() => getConsentStatus());
 
   // Global modals
-  const [upgradeModal, setUpgradeModal] = useState({ open: false, couponCode: '', triggerReason: null });
+  const [upgradeModal, setUpgradeModal] = useState({
+    open: false,
+    couponCode: '',
+    triggerReason: null,
+  });
   const [shareModal, setShareModal] = useState({ open: false, card: null });
   const [stockChartModal, setStockChartModal] = useState({
     open: false,
@@ -91,6 +123,10 @@ export function AppProvider({ children }) {
     if (getConsentStatus() === 'accepted') {
       syncUserAttribution('web_session_start');
     }
+  }, []);
+
+  const refreshData = useCallback(() => {
+    setReloadTick((n) => n + 1);
   }, []);
 
   // Bootstrap all server-driven data
@@ -118,16 +154,38 @@ export function AppProvider({ children }) {
       setSubscriptionTiers(pricesRes.data);
       setModelPortfolios(mpRes.data);
       setRecommendations(recRes.data);
+      setRecommendationsMeta(
+        recRes.meta || {
+          total: recRes.data.length,
+          liveCount: recRes.data.filter((r) => r.status === 'LIVE').length,
+          closedCount: recRes.data.filter((r) => r.status !== 'LIVE').length,
+          isPro: false,
+        },
+      );
       setAcademy(acadRes.data);
 
-      const anyPreview = cfgRes.isPreview || briefRes.isPreview || scansRes.isPreview;
+      setUnavailable({
+        portfolios: Boolean(mpRes.isUnavailable),
+        recommendations: Boolean(recRes.isUnavailable),
+        scans: Boolean(scansRes.isUnavailable),
+        academy: Boolean(acadRes.isUnavailable),
+      });
+
+      const serverPro = Boolean(
+        mpRes.isPro || recRes.meta?.isPro || scansRes.data?.isPro,
+      );
+      if (serverPro && !isPro) {
+        setIsProState(true);
+      }
+
+      const anyPreview = cfgRes.isPreview || briefRes.isPreview;
       setIsPreviewMode(anyPreview);
       setIsLoading(false);
 
       // Evaluate server-driven promo bottom sheet after brief delay
       const promo = cfgRes.data?.promoOverlay;
       const history = readPromoHistory();
-      if (shouldShowPromoOverlay(promo, history, { isPro })) {
+      if (shouldShowPromoOverlay(promo, history, { isPro: isPro || serverPro })) {
         setTimeout(() => {
           if (!mounted) return;
           setActivePromo(promo);
@@ -140,7 +198,7 @@ export function AppProvider({ children }) {
     return () => {
       mounted = false;
     };
-  }, [isPro]);
+  }, [isPro, reloadTick]);
 
   const setProActive = useCallback((nextVal) => {
     const flag = Boolean(nextVal);
@@ -230,13 +288,18 @@ export function AppProvider({ children }) {
     });
   }, []);
 
-  const dismissPromo = useCallback((permanent = false) => {
-    if (activePromo?.id && permanent) {
-      const nextHistory = recordPromoEvent(readPromoHistory(), activePromo.id, { permanent: true });
-      writePromoHistory(nextHistory);
-    }
-    setActivePromo(null);
-  }, [activePromo]);
+  const dismissPromo = useCallback(
+    (permanent = false) => {
+      if (activePromo?.id && permanent) {
+        const nextHistory = recordPromoEvent(readPromoHistory(), activePromo.id, {
+          permanent: true,
+        });
+        writePromoHistory(nextHistory);
+      }
+      setActivePromo(null);
+    },
+    [activePromo],
+  );
 
   const value = useMemo(
     () => ({
@@ -247,9 +310,12 @@ export function AppProvider({ children }) {
       subscriptionTiers,
       modelPortfolios,
       recommendations,
+      recommendationsMeta,
       academy,
+      unavailable,
       isPreviewMode,
       isLoading,
+      refreshData,
       isPro,
       setProActive,
       watchlist,
@@ -276,9 +342,12 @@ export function AppProvider({ children }) {
       subscriptionTiers,
       modelPortfolios,
       recommendations,
+      recommendationsMeta,
       academy,
+      unavailable,
       isPreviewMode,
       isLoading,
+      refreshData,
       isPro,
       setProActive,
       watchlist,
