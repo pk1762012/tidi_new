@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../config/app_config.dart';
 import '../../../service/SubscriptionService.dart';
+import '../../../widgets/SebiComplianceFooter.dart';
 import 'StockRecommendationPage.dart';
 import '../portfolio/ModelPortfolioListPage.dart';
 
@@ -127,6 +128,9 @@ class _StockRecommendationScreenState extends State<StockRecommendationScreen> w
                         }
                       },
                     ),
+
+                  const SizedBox(height: 8),
+                  const SebiComplianceFooter(padding: EdgeInsets.zero),
                 ],
               ),
             ),

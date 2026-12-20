@@ -6,8 +6,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../main.dart';
 import '../../service/ApiService.dart';
+import '../../service/AppConfigService.dart';
 import '../../theme/theme.dart';
 import '../../service/RazorPayService.dart';
+import '../../widgets/PipVideoPlayerScreen.dart';
+import '../../widgets/SebiComplianceFooter.dart';
 import 'academy/WorkshopPage.dart';
 
 class AcademyPage extends StatefulWidget {
@@ -229,6 +232,10 @@ class _AcademyPageState extends State<AcademyPage>
 
           _freeWorkshopInfoCard(context),
 
+          const SizedBox(height: 18),
+          _pipExplainerVideosSection(context),
+          const SizedBox(height: 18),
+
 
           if (_courses.isNotEmpty)
               Column(
@@ -366,9 +373,179 @@ class _AcademyPageState extends State<AcademyPage>
                   child: Text("No branches available"),
                 ),
               ),
+            const SizedBox(height: 18),
+            const SebiComplianceFooter(padding: EdgeInsets.zero),
             const SizedBox(height: 30),
 
         ],
+      ),
+    );
+  }
+
+  Widget _pipExplainerVideosSection(BuildContext context) {
+    return ValueListenableBuilder<String>(
+      valueListenable: AppConfigService.instance.languageNotifier,
+      builder: (context, lang, _) {
+        final isKn = lang == 'kn';
+        final remote = AppConfigService.instance.config;
+        final latestBriefing = AppConfigService.instance.latestBriefingNotifier.value;
+        final courseVideoUrl = remote.featuredCourseVideoUrl ??
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+        final chartVideoUrl = latestBriefing?.videoUrl ??
+            remote.chartOfTheDayVideoUrl ??
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4';
+
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 12,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.picture_in_picture_alt_rounded,
+                    color: Color(0xFF34D399),
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isKn
+                          ? 'ಮನೋಜ್ ಅವರ PiP ವೀಡಿಯೊ ಪಾಠಗಳು'
+                          : 'Watch Manoj’s Video Explainers (PiP)',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                isKn
+                    ? 'ಬ್ರೋಕರ್ ಆ್ಯಪ್ ಮೇಲೆ ವೀಡಿಯೊ ತೇಲಿಸಿ ವೀಕ್ಷಿಸಿ'
+                    : 'Float course lessons & daily chart explainers over your broker app.',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _pipExplainerTile(
+                      context,
+                      icon: Icons.school_rounded,
+                      title: isKn ? 'ಹಣಕಾಸು ಯೋಜನೆ ಕೋರ್ಸ್' : 'Financial Planning',
+                      subtitle: isKn ? 'ಪರಿಚಯ ಪಾಠ • PiP' : 'Course Preview • PiP',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PipVideoPlayerScreen(
+                            title: 'Financial Planning Course — Manoj Kumar',
+                            titleKn: 'ಹಣಕಾಸು ಯೋಜನೆ ಕೋರ್ಸ್ — ಮನೋಜ್ ಕುಮಾರ್',
+                            subtitle:
+                                'Step-by-step asset allocation, goal planning, and long-term compounding.',
+                            subtitleKn:
+                                'ಆಸ್ತಿ ಹಂಚಿಕೆ, ಗುರಿ ಯೋಜನೆ ಮತ್ತು ದೀರ್ಘಾವಧಿಯ ಸಂಪತ್ತು ನಿರ್ಮಾಣ.',
+                            videoUrl: courseVideoUrl,
+                            categoryLabel: 'FINANCIAL PLANNING • PiP',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _pipExplainerTile(
+                      context,
+                      icon: Icons.candlestick_chart_rounded,
+                      title: isKn ? '2-ನಿಮಿಷದ ಚಾರ್ಟ್' : '2-Min Chart of Day',
+                      subtitle: isKn ? 'ಇಂದಿನ ವಿಶ್ಲೇಷಣೆ • PiP' : 'Daily Explainer • PiP',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PipVideoPlayerScreen(
+                            title: '2-Min Chart of the Day',
+                            titleKn: 'ಇಂದಿನ 2-ನಿಮಿಷದ ಚಾರ್ಟ್ ವಿಶ್ಲೇಷಣೆ',
+                            subtitle:
+                                'Quick technical & price-action breakdown you can float while reviewing charts.',
+                            subtitleKn:
+                                'ಚಾರ್ಟ್ ಪರಿಶೀಲಿಸುವಾಗ PiP ನಲ್ಲಿ ವೀಕ್ಷಿಸಬಹುದಾದ ತ್ವರಿತ ವಿಶ್ಲೇಷಣೆ.',
+                            videoUrl: chartVideoUrl,
+                            categoryLabel: 'CHART OF THE DAY • PiP',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _pipExplainerTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: const Color(0xFF34D399), size: 20),
+                const Spacer(),
+                const Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -545,6 +722,37 @@ class _AcademyPageState extends State<AcademyPage>
           Text(
             "Booking: ₹${c['bookingPrice']}",
             style: const TextStyle(fontSize: 14, color: Colors.black87),
+          ),
+
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () {
+              final videoUrl = (c['videoUrl'] ??
+                      c['previewVideoUrl'] ??
+                      AppConfigService.instance.config.featuredCourseVideoUrl ??
+                      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4')
+                  .toString();
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PipVideoPlayerScreen(
+                    title: "${c['name'] ?? 'TIDI'} Course Preview",
+                    subtitle: "Watch in Picture-in-Picture over your broker app.",
+                    videoUrl: videoUrl,
+                    categoryLabel: 'COURSE PREVIEW • PiP',
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.picture_in_picture_alt_rounded, size: 16),
+            label: const Text('Watch Preview (PiP)'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF0F172A),
+              side: const BorderSide(color: Color(0xFFCBD5E1)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
           ),
 
           if (isGoldCourse) ...[

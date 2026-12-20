@@ -67,7 +67,7 @@ pending; mocked checks and an APK build do not establish broker certification.
 No customer-data migration or order-placement change is part of this correction.
 
 
-> **Last updated**: 2026-11-11
+> **Last updated**: 2026-12-20
 > **Covers**: Flutter mobile app (`tidistockmobileapp`), Node.js backend (`tidi_Front_back`), AlphaQuark backend (`aq_backend_github`), Broker gateway (`ccxt-india`), WebSocket server, Production web app (`prod-alphaquark-github`)
 
 ---
@@ -76,6 +76,7 @@ No customer-data migration or order-placement change is part of this correction.
 
 | Date | Change | Files Affected |
 |------|--------|----------------|
+| 2026-12-20 | **TIDI Wealth Phase 1 + Phase 2 mobile upgrades.** Added server-driven `AppConfigService` (`/api/app-config`, `/api/briefing/latest`, `/api/insight-cards/latest`, `/api/fundamental-scans`, `/api/widget/morning-pulse`, `POST /api/user/attribution`) with Hive caching, offline/undeployed graceful degradation, and persisted EN/KN bilingual preference; server-driven Home banners/section ordering, blurred Model Portfolio & Stock Pick teasers, Morning Briefing card, and SEBI RA compliance footer; persistent `FloatingAudioMiniPlayer` + lock-screen `just_audio`/`audio_service` with 3-day free -> 30s preview cutoff paywall; frequency-capped `PromoOverlaySheet` + SEBI-sanitized 1-tap PNG `ShareInsightCardSheet`; Android/iOS Morning Pulse home-screen widget sync (`HomeWidgetService` + `TidiMorningPulseWidgetProvider.kt`); native Android/iOS Picture-in-Picture `PipVideoPlayerScreen` wired into `AcademyPage`; and native `FundamentalScansScreen` (2 Free + 4 Pro Bank/NBFC-aware scans). | `pubspec.yaml`, `lib/service/AppConfigService.dart`, `lib/service/BriefingAudioController.dart`, `lib/service/HomeWidgetService.dart`, `lib/widgets/FloatingAudioMiniPlayer.dart`, `lib/widgets/PromoOverlaySheet.dart`, `lib/widgets/ShareInsightCardSheet.dart`, `lib/widgets/SebiComplianceFooter.dart`, `lib/widgets/PipVideoPlayerScreen.dart`, `lib/components/home/MarketPage.dart`, `lib/components/home/market/FundamentalScansScreen.dart`, `lib/components/home/market/ScreenersScreen.dart`, `lib/components/home/AcademyPage.dart`, `lib/components/home/advisory/StockRecommendationScreen.dart`, `lib/components/home/advisory/StockRecommendationPage.dart`, `lib/components/home/profile/SubscriptionPlanScreen.dart`, `lib/screens/homeScreen.dart`, `lib/main.dart`, `android/app/src/main/kotlin/com/tidi/tidistockmobileapp/{MainActivity,TidiMorningPulseWidgetProvider}.kt`, `android/app/src/main/AndroidManifest.xml`, `ios/Runner/{AppDelegate.swift,Info.plist}` |
 | 2026-11-11 | **SDK mints carry the TidiStock session.** `AqSdkService._mintSession` now also sends the TidiStock `access_token` as `X-App-Session`. The mint proxy forwards it as `endUserAppSession`, and AlphaQuark verifies it with the TidiStock backend (`GET /api/user`, same check as app-session exchange) when there is no valid Firebase ID token. Phone (OTP) users, who never sign in to Firebase, become verified (`ok_app_session`), so they can keep write scopes once the proxy stops skipping tidi. Needs aq_backend_github #188 and aq-sdk-mint-server #3. | `lib/service/AqSdkService.dart` |
 | 2026-10-18 | **Release builds always use the latest SDK `develop`.** iOS CI: an empty `sdk_ref` now resolves the SDK `develop` head to an exact SHA (shown in the run summary) instead of the old 14 Sep pin. Android: new `scripts/build_android_release.sh` fast-forwards `../../alphaquark-mobile-sdk` to `origin/develop` before building and refuses to build if that checkout is dirty, off `develop`, or has unpushed commits; it prints the app/SDK commits and artifact SHA-256 for `docs/SDK_CHANGELOG.md`. | `../.github/workflows/ios-build.yml`, `scripts/build_android_release.sh`, `CLAUDE.md` |
 | 2026-10-09 | **Stock lifecycle notifications joined the durable inbox rail.** Creating or booking a stock recommendation, and adding or removing a portfolio stock, now snapshots the payment-independent reachable-device audience before queued direct-token Firebase delivery. Each send produces recipient-level accepted/failed/stale-token evidence; the completed stock mutation remains successful if notification setup fails and reports that state separately. Backend `b389f1a`. | Tidi backend stock/admin/controller services; §10 Durable Notification Inbox |
@@ -1011,3 +1012,42 @@ Repair re-fetch remains to be verified on a device.
 |---|---|---|
 | 2026-10-07 | 3.0.49+152 Angel One cautionary listing: pre-connect warning, Mark as placed on Trade Details + Repair, plan re-fetch after recording, banner copy fixes. | this commit; ports 2e4885e + 7c73a31 (rewritten for the current manual-placement contract) |
 | 2026-11-01 | Update gate actually blocks: below `minAppVersion*` the splash is replaced by a non-poppable `ForceUpdateScreen`; a stale `latest*` no longer hides the floor (`UpdateCheckService.decide`). | `lib/components/login/splash.dart`, `lib/service/UpdateCheckService.dart`, `lib/widgets/force_update_screen.dart`, `test/update_gate_test.dart` |
+
+---
+
+## 2026-12-20 — TIDI Wealth Phase 1 + Phase 2 Mobile Upgrades
+
+- **Server-Driven Config & Bilingual State (`lib/service/AppConfigService.dart`):**
+  Fetches `GET /api/app-config`, `GET /api/briefing/latest`, `GET /api/insight-cards/latest`,
+  `GET /api/fundamental-scans`, `GET /api/widget/morning-pulse`, and posts `POST /api/user/attribution`
+  using the user's existing Bearer token (zero embedded secrets). Persists config and EN/KN
+  (`languageNotifier`) preference in Hive box `tidi_app_config_v1` with safe defaults matching
+  current Home behavior when offline or before backend routes are deployed. All JSON responses
+  are explicitly UTF-8 decoded via `utf8.decode(resp.bodyBytes)` to preserve Kannada text.
+- **Server-Driven Home & SEBI Compliance (`MarketPage.dart`, `SebiComplianceFooter.dart`):**
+  Renders clickable remote banners (falling back to bundled `assets/images/tidi_banner1..3.png`),
+  orders sections from `homeSections`, pins blurred-preview teasers for Model Portfolios & Stock
+  Recommendations near the top, hides `IPO` / top Strategy Builder when disabled by server config,
+  adds a compact EN/KN toggle, Morning Briefing card, Fundamental Scans entry card, and renders a
+  persistent SEBI RA compliance footer across Home, Advisory, Academy, and Fundamental Scans.
+- **Floating Audio Mini-Player & Entitlement (`BriefingAudioController.dart`, `FloatingAudioMiniPlayer.dart`):**
+  Uses `just_audio` + `audio_service` + `audio_session` (`MainActivity` extends `AudioServiceActivity`;
+  iOS adds `UIBackgroundModes: audio`) mounted persistently inside `HomeScreen` above the bottom bar.
+  Enforces the server-driven 3-day free -> 30-second preview cutoff for non-subscribers (`evaluateBriefingAccess`
+  and `shouldTriggerPreviewCutoff`) and triggers `showSubscriptionBottomCurtain` when the cutoff fires.
+- **Promo Overlays & Shareable Insight Cards (`PromoOverlaySheet.dart`, `ShareInsightCardSheet.dart`):**
+  Frequency-capped (`frequencyHours`) and dismissible promo sheets route directly to Subscription
+  (with prefilled coupon redemption), Academy, Workshop, Fundamental Scans, or Model Portfolios.
+  Insight cards sanitize any flagged or target/SL-leaking paid picks (`ShareInsightCardHelper.sanitizeCardForSharing`),
+  embed a `qr_flutter` UTM/referral QR code + RA disclaimer, render via `RepaintBoundary` PNG, and share via `share_plus`.
+- **Morning Pulse Home Widget (`HomeWidgetService.dart`, `TidiMorningPulseWidgetProvider.kt`, `AppDelegate.swift`):**
+  Syncs localized title/subtitle/Nifty mood and `tidiwealth://morning-pulse/play` deep link to Android
+  `SharedPreferences` (`TidiMorningPulseWidgetPrefs`) + `AppWidgetProvider` and iOS App Group `UserDefaults`
+  + `WidgetKit` reload. Tapping Play launches `BriefingAudioController.playLatestBriefing()`.
+- **Picture-in-Picture Video (`PipVideoPlayerScreen.dart`, `AcademyPage.dart`):**
+  `video_player` backed explainer screen with Android `enterPictureInPictureMode` (`supportsPictureInPicture="true"`)
+  and iOS `AVPlayerViewController` PiP playback via `com.tidi.tidistockmobileapp/pip`.
+- **Native Fundamental Scans (`FundamentalScansScreen.dart`, `ScreenersScreen.dart`):**
+  Displays Manoj's 6 core scans (2 Free + 4 Pro blurred/locked for non-subscribers) with Bank/NBFC
+  criteria badges, qualification rationale, key risks, data-as-of date, and SEBI disclaimer.
+

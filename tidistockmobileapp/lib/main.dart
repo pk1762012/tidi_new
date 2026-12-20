@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:tidistockmobileapp/components/login/splash.dart';
 import 'package:tidistockmobileapp/service/AdvisorConfigService.dart';
+import 'package:tidistockmobileapp/service/AppConfigService.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:tidistockmobileapp/service/AqSdkService.dart';
 import 'package:tidistockmobileapp/service/AuthTokenHttpClient.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
+import 'package:tidistockmobileapp/service/HomeWidgetService.dart';
 import 'package:tidistockmobileapp/service/ScreenProtectionService.dart';
 import 'package:tidistockmobileapp/service/ApiService.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
@@ -91,6 +93,8 @@ Future<void> main() async {
     });
 
     await CacheService.instance.init();
+    await AppConfigService.instance.init();
+    HomeWidgetService.instance.attachDeepLinkListener();
 
     // Fail-open remote feature-flag + app-version-gate fetch (Task: mobile
     // rebalance-plan-freeze + backend-driven update gate). Bounded so a slow
@@ -104,6 +108,7 @@ Future<void> main() async {
             debugPrint('[main] AdvisorConfigService.ensureLoaded timed out'),
       ),
     );
+    unawaited(AppConfigService.instance.fetchAppConfig());
 
     runApp(const MyApp());
   });

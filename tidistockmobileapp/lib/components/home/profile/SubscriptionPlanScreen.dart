@@ -1,16 +1,23 @@
 import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
+import '../../../service/BriefingAudioController.dart';
 import '../../../service/RazorPayService.dart';
 
-void showSubscriptionBottomCurtain(BuildContext context) {
+void showSubscriptionBottomCurtain(
+  BuildContext context, {
+  String? prefilledCoupon,
+}) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (context) => const SubscriptionBottomCurtain(),
+    builder: (context) => SubscriptionBottomCurtain(
+      prefilledCoupon: prefilledCoupon,
+    ),
   );
 }
 
@@ -68,7 +75,9 @@ const List<SubscriptionTier> _fallbackTiers = [
 ];
 
 class SubscriptionBottomCurtain extends StatefulWidget {
-  const SubscriptionBottomCurtain({super.key});
+  final String? prefilledCoupon;
+
+  const SubscriptionBottomCurtain({super.key, this.prefilledCoupon});
 
   @override
   State<SubscriptionBottomCurtain> createState() =>
@@ -78,6 +87,10 @@ class SubscriptionBottomCurtain extends StatefulWidget {
 class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
   String selectedPlan = "";
   bool _loading = false;
+  late final TextEditingController _couponController;
+  bool _redeemingCoupon = false;
+  String? _couponError;
+  String? _couponSuccess;
 
   List<SubscriptionTier> _tiers = const [];
   bool _tiersLoading = true;
@@ -87,9 +100,21 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
   @override
   void initState() {
     super.initState();
+    _couponController = TextEditingController(
+      text: widget.prefilledCoupon?.trim() ?? '',
+    );
     razorpayService = RazorpayService(
       onResult: (success) {
         // Service handles navigation on success and SnackBar on failure
+        if (success) {
+          BriefingAudioController.instance.refreshEntitlementAfterUpgrade();
+        }
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            if (!success) selectedPlan = "";
+          });
+        }
       },
     );
     _loadTiers();
@@ -129,9 +154,68 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
 
   @override
   void dispose() {
+    _couponController.dispose();
     // Do NOT dispose razorpayService here — listeners must survive
     // after the bottom sheet closes so Razorpay callbacks still fire.
     super.dispose();
+  }
+
+  Future<void> _applyCoupon() async {
+    final code = _couponController.text.trim();
+    if (code.isEmpty) {
+      setState(() => _couponError = 'Enter a coupon or promo code');
+      return;
+    }
+    setState(() {
+      _redeemingCoupon = true;
+      _couponError = null;
+      _couponSuccess = null;
+    });
+    try {
+      final response = await ApiService().redeemPromoCode(code);
+      final body = jsonDecode(response.body);
+      if (response.statusCode == 200 && body['status'] == true) {
+        final data = body['data'];
+        const storage = FlutterSecureStorage();
+        await storage.write(
+          key: 'is_stock_analysis_trial_active',
+          value: data['isStockAnalysisTrialActive']?.toString() ?? 'false',
+        );
+        await storage.write(
+          key: 'subscription_end_date',
+          value: data['subscriptionEndDate']?.toString() ?? '',
+        );
+        await storage.write(
+          key: 'is_subscribed',
+          value: data['isSubscribed']?.toString() ?? 'false',
+        );
+        await storage.write(
+          key: 'is_paid',
+          value: data['isPaid']?.toString() ?? 'false',
+        );
+        await BriefingAudioController.instance.refreshEntitlementAfterUpgrade();
+        if (mounted) {
+          setState(() {
+            _redeemingCoupon = false;
+            _couponSuccess = 'Coupon $code applied successfully!';
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _redeemingCoupon = false;
+            _couponError = body['message']?.toString() ?? 'Invalid coupon code';
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _redeemingCoupon = false;
+          _couponError = 'Could not verify coupon right now. Please try again.';
+        });
+      }
+    }
   }
 
   @override
@@ -167,7 +251,82 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
                   ),
                 ),
 
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+
+                if (widget.prefilledCoupon != null &&
+                    widget.prefilledCoupon!.trim().isNotEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDF4),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFF86EFAC)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _couponController,
+                                textCapitalization: TextCapitalization.characters,
+                                decoration: const InputDecoration(
+                                  hintText: 'Coupon / Promo Code',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton(
+                              onPressed: _redeemingCoupon ? null : _applyCoupon,
+                              style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                              ),
+                              child: _redeemingCoupon
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text('Apply'),
+                            ),
+                          ],
+                        ),
+                        if (_couponError != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            _couponError!,
+                            style: const TextStyle(color: Colors.red, fontSize: 12),
+                          ),
+                        ],
+                        if (_couponSuccess != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            _couponSuccess!,
+                            style: const TextStyle(
+                              color: Color(0xFF15803D),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 // Plan Tiles — rendered from the backend tier list
                 if (_tiersLoading)

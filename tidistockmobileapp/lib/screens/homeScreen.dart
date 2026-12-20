@@ -10,12 +10,17 @@ import '../components/home/AcademyPage.dart';
 import '../components/home/advisory/StockRecommendationScreen.dart';
 import '../components/home/portfolio/ModelPortfolioListPage.dart';
 import '../config/app_config.dart';
+import '../service/AppConfigService.dart';
 import '../service/AqApiService.dart';
+import '../service/BriefingAudioController.dart';
+import '../service/HomeWidgetService.dart';
 import '../service/RebalanceStatusService.dart';
 import '../service/SubscriptionService.dart';
 import '../components/home/profile/SubscriptionPlanScreen.dart' show showSubscriptionBottomCurtain;
 import '../components/home/notifications/NotificationInboxScreen.dart';
 import '../service/NotificationInboxService.dart';
+import '../widgets/FloatingAudioMiniPlayer.dart';
+import '../widgets/PromoOverlaySheet.dart';
 
 class HomeScreen extends StatefulWidget {
   final int currentIndex;
@@ -55,9 +60,10 @@ class HomeScreenState extends State<HomeScreen> {
   List<PendingRebalance> _pendingRebalances = [];
   bool _alertDismissed = false;
 
-  // Trial banner state
+    // Trial banner state
   bool _isTrial = false;
   int _trialDaysLeft = 0;
+  bool _promoChecked = false;
 
   @override
   void initState() {
@@ -72,7 +78,59 @@ class HomeScreenState extends State<HomeScreen> {
     NotificationInboxService.refreshUnreadCount();
     NotificationInboxService.openRequested.addListener(_handleInboxOpenRequest);
     rebalanceStatusRefreshSignal.addListener(_showHomeTab);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _handleInboxOpenRequest());
+    BriefingAudioController.instance.onPreviewCutoffReached = _handleAudioPreviewCutoff;
+    HomeWidgetService.instance.attachDeepLinkListener();
+    HomeWidgetService.instance.pendingDeepLinkNotifier.addListener(_handleWidgetDeepLink);
+    AppConfigService.instance.languageNotifier.addListener(_onLanguageChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleInboxOpenRequest();
+      _bootstrapPhase1And2();
+    });
+  }
+
+  void _handleAudioPreviewCutoff() {
+    if (!mounted) return;
+    showSubscriptionBottomCurtain(context);
+  }
+
+  void _onLanguageChanged() {
+    HomeWidgetService.instance.syncMorningPulse();
+  }
+
+  Future<void> _bootstrapPhase1And2() async {
+    await AppConfigService.instance.fetchAppConfig();
+    await AppConfigService.instance.fetchLatestBriefing();
+    await HomeWidgetService.instance.syncMorningPulse();
+
+    // Handle cold-start deep link from Home-Screen Morning Pulse widget
+    final initialLink = await HomeWidgetService.instance.consumeInitialDeepLink();
+    if (initialLink != null && initialLink.contains('morning-pulse')) {
+      await BriefingAudioController.instance.playLatestBriefing();
+    }
+
+    // Check server-driven promotional bottom-sheet overlay once per launch
+    if (mounted && !_promoChecked) {
+      _promoChecked = true;
+      await PromoOverlaySheet.maybeShow(
+        context,
+        onOpenAcademyTab: () {
+          if (!mounted) return;
+          setState(() {
+            currentIndex = 2;
+            currentMenu = _menuMap[2];
+          });
+        },
+      );
+    }
+  }
+
+  void _handleWidgetDeepLink() {
+    final uri = HomeWidgetService.instance.pendingDeepLinkNotifier.value;
+    if (uri == null || uri.isEmpty) return;
+    HomeWidgetService.instance.pendingDeepLinkNotifier.value = null;
+    if (uri.contains('morning-pulse')) {
+      BriefingAudioController.instance.playLatestBriefing();
+    }
   }
 
   /// "Back to Home" from an execution screen pops to this shell, which kept
@@ -103,6 +161,11 @@ class HomeScreenState extends State<HomeScreen> {
   void dispose() {
     NotificationInboxService.openRequested.removeListener(_handleInboxOpenRequest);
     rebalanceStatusRefreshSignal.removeListener(_showHomeTab);
+    HomeWidgetService.instance.pendingDeepLinkNotifier.removeListener(_handleWidgetDeepLink);
+    AppConfigService.instance.languageNotifier.removeListener(_onLanguageChanged);
+    if (BriefingAudioController.instance.onPreviewCutoffReached == _handleAudioPreviewCutoff) {
+      BriefingAudioController.instance.onPreviewCutoffReached = null;
+    }
     super.dispose();
   }
 
@@ -184,7 +247,15 @@ class HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
-        bottomNavigationBar: _buildBottomBar(),
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FloatingAudioMiniPlayer(
+              onUpgradeTap: () => showSubscriptionBottomCurtain(context),
+            ),
+            _buildBottomBar(),
+          ],
+        ),
       ),
       ),
     );

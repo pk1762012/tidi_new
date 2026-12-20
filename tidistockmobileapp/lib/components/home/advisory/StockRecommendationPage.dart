@@ -15,6 +15,7 @@ import 'package:tidistockmobileapp/service/SubscriptionService.dart';
 
 import 'package:tidistockmobileapp/mixins/ScreenProtectionMixin.dart';
 
+import '../../../widgets/SebiComplianceFooter.dart';
 import '../../../widgets/SubscriptionPromptDialog.dart';
 
 class StockRecommendationsPage extends StatefulWidget {
@@ -300,7 +301,9 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
                                     padding: EdgeInsets.all(16),
                                     child: Center(child: CircularProgressIndicator()),
                                   )
-                                : const SizedBox();
+                                : const SebiComplianceFooter(
+                                    padding: EdgeInsets.only(top: 8, bottom: 20),
+                                  );
                           }
                           return _buildRecommendationCard(recommendations[index]);
                         },
