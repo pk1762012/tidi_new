@@ -1,5 +1,15 @@
 # Mobile SDK Consumer Changelog
 
+## 21 December 2026 — 3.0.67 (171): Phase 1–3 Growth, Stock Charts, 10 Live Scans & Engagement
+
+- Ships server-driven Home layout/banners/promo overlays (`AppConfigService`), Morning Voice Note floating mini-player + lock-screen audio (`just_audio`/`audio_service`, 3-day free -> 30s cutoff), 1-tap Shareable Kannada/English insight cards, Android/iOS Morning Pulse home-screen widget, and PiP Course/Chart-of-the-Day video player.
+- Adds Interactive Stock Chart & Quarterly XBRL Fundamentals sheet (`StockChartSheet`) across Model Portfolios, Recommendations, Stock Details, Watchlist, and Scans.
+- Adds all 10 live Manoj Fundamental Scans (2 Free + 8 Pro locked with real counts), Bank/NBFC-aware per-scan filters, uniform 3x2 metric card layout, 3-stock compare, Watchlist & Smart Alerts, Daily 1-Tap Market Pulse Poll + Streaks, and Ask Manoj Q&A — audited and aligned against live `https://api.growscan.in/tidistock/api/*` payloads.
+- App `6e2598f`, SDK `98f0d2fe569ba21987343777b46d78d9657f8076` (`develop`).
+- Android: `Tidi-Wealth-3.0.67-171-release.aab` (69.96 MB / 73.4 MB), AAB SHA-256
+  `0e222722b22d56fb46da23a4d61531c56ebf7d51a49d8a116d13e3270b1c1bff`.
+  Uploaded and committed to Play `production` (`status=completed`, edit `17593631249778125855`) on 2026-12-21 via `scripts/upload_play_store.py` using `ALPHAQUARK/ANDROID/play-publisher.json`.
+
 ## 1 November 2026 — 3.0.65 (169): update gate blocks below the floor
 
 - Below the server's `minAppVersion*` the splash is replaced by a screen with
