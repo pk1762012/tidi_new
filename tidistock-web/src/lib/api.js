@@ -690,7 +690,22 @@ export async function createSubscriptionOrder({
       currency: data.currency || 'INR',
       attributionAttached: attributionPayload.consent_granted,
     };
-  } catch {
+  } catch (err) {
+    // Never fake a successful checkout in production: a failed order used to
+    // fall back to a "preview" success that unlocked Pro with no payment.
+    // The preview path is kept for local development only.
+    if (!import.meta.env.DEV) {
+      if (err?.status === 401 || err?.status === 403) {
+        const e = new Error(
+          'Online Pro checkout needs your TIDI Wealth account. Please subscribe in the TIDI Wealth app.',
+        );
+        e.code = 'SIGN_IN_REQUIRED';
+        throw e;
+      }
+      throw new Error(err?.message && !/^HTTP \d+$/.test(err.message)
+        ? err.message
+        : 'Unable to start checkout right now. Please try again in a few minutes.');
+    }
     return {
       isPreview: true,
       orderId: `order_preview_${Date.now()}`,

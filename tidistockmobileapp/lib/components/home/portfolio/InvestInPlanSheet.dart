@@ -12,6 +12,7 @@ import '../../../service/ApiService.dart';
 import '../../../service/AqApiService.dart';
 import '../../../service/CacheService.dart';
 import '../../../service/RazorPayService.dart';
+import '../../mitc/MitcConsentSheet.dart';
 import '../../../service/SubscriptionService.dart';
 
 // ---------------------------------------------------------------------------
@@ -632,6 +633,9 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
 
   Future<void> _handlePay() async {
     if (_loading || _selectedTier == null) return;
+    // SEBI RA: the client accepts the MITC before paying for research.
+    if (!await ensureMitcSigned(context)) return;
+    if (!mounted) return;
     setState(() => _loading = true);
 
     // Save user details to secure storage before payment

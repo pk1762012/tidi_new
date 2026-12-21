@@ -2835,4 +2835,41 @@ class AqApiService {
         return 30;
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // MITC (Most Important Terms and Conditions) — WhatsApp OTP consent
+  // ---------------------------------------------------------------------------
+  // tidi signs MITC by WhatsApp OTP (advisor_config.mitc_signature_mode =
+  // whatsapp_otp). The consent is keyed `tidi:<email>:global` at the
+  // AlphaQuark consent service, with `email` = this app's AlphaQuark identity
+  // (AqApiService.userEmail: account email or the synthetic phone address),
+  // the same email the app-session token carries. Routes:
+  // aq_backend_github Routes/Mitc/MitcRouter.js /consent/guest/{start,status}.
+
+  /// Starts a consent request; the service sends the signing link on WhatsApp
+  /// and returns `{request_id, sign_url}`.
+  Future<http.Response> startMitcConsent({
+    required String email,
+    required String name,
+    required String phone,
+  }) async {
+    return http
+        .post(
+          Uri.parse('${baseUrl}api/mitc/consent/guest/start'),
+          headers: _headers(),
+          body: jsonEncode({'email': email, 'name': name, 'phone': phone}),
+        )
+        .timeout(const Duration(seconds: 20));
+  }
+
+  /// `{completed: bool}` for a request this app started.
+  Future<http.Response> getMitcConsentStatus({
+    required String email,
+    required String requestId,
+  }) async {
+    final uri = Uri.parse('${baseUrl}api/mitc/consent/guest/status').replace(
+      queryParameters: {'email': email, 'request_id': requestId},
+    );
+    return http.get(uri, headers: _headers()).timeout(const Duration(seconds: 15));
+  }
 }

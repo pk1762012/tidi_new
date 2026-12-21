@@ -38,9 +38,11 @@ export default function SubscriptionModal() {
   const [validatingCoupon, setValidatingCoupon] = useState(false);
 
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '' });
-  const [sebiConsent, setSebiConsent] = useState(true);
+  // Consent must be an explicit act: never pre-ticked.
+  const [sebiConsent, setSebiConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  const [checkoutNeedsApp, setCheckoutNeedsApp] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
 
   const selectedTier =
@@ -118,6 +120,7 @@ export default function SubscriptionModal() {
   const handleCheckout = async (e) => {
     e.preventDefault();
     setCheckoutError('');
+    setCheckoutNeedsApp(false);
     if (!customer.name.trim() || !customer.phone.trim()) {
       setCheckoutError('Please enter your full name and mobile number to proceed.');
       return;
@@ -154,6 +157,7 @@ export default function SubscriptionModal() {
       });
     } catch (err) {
       setCheckoutError(err.message || 'Unable to initiate Razorpay checkout.');
+      setCheckoutNeedsApp(err.code === 'SIGN_IN_REQUIRED');
     } finally {
       setSubmitting(false);
     }
@@ -410,6 +414,19 @@ export default function SubscriptionModal() {
                 {checkoutError && (
                   <p className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs font-semibold text-red-700">
                     {checkoutError}
+                    {checkoutNeedsApp && (
+                      <>
+                        {' '}
+                        <a
+                          href="https://play.google.com/store/apps/details?id=com.tidi.tidistockmobileapp"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                        >
+                          Get the app on Google Play
+                        </a>
+                      </>
+                    )}
                   </p>
                 )}
 

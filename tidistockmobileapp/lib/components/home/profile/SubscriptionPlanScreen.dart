@@ -6,6 +6,7 @@ import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
 import '../../../service/BriefingAudioController.dart';
 import '../../../service/RazorPayService.dart';
+import '../../mitc/MitcConsentSheet.dart';
 
 void showSubscriptionBottomCurtain(
   BuildContext context, {
@@ -381,6 +382,9 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
       onTap: _loading
           ? null
           : () async {
+              // SEBI RA: the client accepts the MITC before paying for research.
+              if (!await ensureMitcSigned(context)) return;
+              if (!mounted) return;
               setState(() {
                 selectedPlan = key;
                 _loading = true;
