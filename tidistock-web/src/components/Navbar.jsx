@@ -4,6 +4,7 @@ import {
   Bookmark,
   Crown,
   GraduationCap,
+  LogIn,
   Home,
   LineChart,
   Menu,
@@ -15,6 +16,11 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useApp } from '../context/AppContext';
+
+// The TIDI white-label platform (customer login, dashboards) shares this origin
+// on tidiwealth.in; /user is its customer sign-in. Full page load, not a router
+// link: it is a different app.
+const PLATFORM_LOGIN_URL = import.meta.env.VITE_PLATFORM_LOGIN_URL || '/user';
 
 export default function Navbar() {
   const { lang, setLang, t } = useLanguage();
@@ -121,6 +127,15 @@ export default function Navbar() {
             <Bookmark className="h-3.5 w-3.5 text-trust-600" />
             <span className="tabular-nums font-mono">{watchlist.length}</span>
           </Link>
+
+          {/* Login -> TIDI platform sign-in */}
+          <a
+            href={PLATFORM_LOGIN_URL}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-trust-500 hover:bg-trust-50/40 hover:text-navy-900 whitespace-nowrap"
+          >
+            <LogIn className="h-3.5 w-3.5 text-trust-600" />
+            <span className="hidden sm:inline">{t.cta.login}</span>
+          </a>
 
           {/* Pro CTA or Active Badge */}
           {isPro ? (

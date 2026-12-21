@@ -14,6 +14,7 @@ export const TRANSLATIONS = {
     },
     cta: {
       upgradePro: 'Upgrade to Pro',
+      login: 'Login',
       proMember: 'Pro Active',
       unlockPro: 'Unlock with Pro',
       listenAudio: 'Listen 60s Rationale',
@@ -131,6 +132,7 @@ export const TRANSLATIONS = {
     },
     cta: {
       upgradePro: 'Pro ಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ',
+      login: 'ಲಾಗಿನ್',
       proMember: 'Pro ಸಕ್ರಿಯ',
       unlockPro: 'Pro ಮೂಲಕ ಅನ್‌ಲಾಕ್ ಮಾಡಿ',
       listenAudio: '60 ಸೆ. ಆಡಿಯೋ ವಿವರಣೆ ಕೇಳಿ',
