@@ -844,14 +844,14 @@ class MarketPageState extends State<MarketPage>
     return ValueListenableBuilder<MorningBriefing?>(
       valueListenable: AppConfigService.instance.latestBriefingNotifier,
       builder: (context, fetchedBriefing, _) {
-        final briefing = fetchedBriefing ??
-            const MorningBriefing(
-              id: 'morning_default',
-              titleEn: '8:30 AM Morning Market Briefing',
-              titleKn: '8:30 AM ಮುಂಜಾನೆಯ ಮಾರುಕಟ್ಟೆ ಬ್ರೀಫಿಂಗ್',
-              summaryEn: 'Key global cues, Nifty levels & sector focus by Manoj Kumar.',
-              summaryKn: 'ಜಾಗತಿಕ ಸೂಚನೆಗಳು, ನಿಫ್ಟಿ ಮಟ್ಟಗಳು ಮತ್ತು ವಲಯದ ಗಮನ — ಮನೋಜ್ ಕುಮಾರ್.',
-            );
+        // Only a real, recent note: no placeholder card promising audio.
+        final published = fetchedBriefing?.publishedAt;
+        if (fetchedBriefing == null ||
+            (published != null &&
+                DateTime.now().difference(published) > const Duration(days: 3))) {
+          return const SizedBox.shrink();
+        }
+        final briefing = fetchedBriefing;
 
         return ValueListenableBuilder<BriefingPlaybackState>(
           valueListenable: BriefingAudioController.instance.stateNotifier,

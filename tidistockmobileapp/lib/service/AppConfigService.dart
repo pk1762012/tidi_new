@@ -966,7 +966,7 @@ class MorningBriefing {
       summaryEn: _str(json['summaryEn'] ?? json['summary_en'] ?? json['summary'] ?? json['description']),
       summaryKn: _optStr(json['summaryKn'] ?? json['summary_kn']),
       speaker: _str(json['speaker'] ?? json['author'], 'Manoj Kumar • TIDI Wealth'),
-      publishedAt: DateTime.tryParse(_str(json['publishedAt'] ?? json['published_at'] ?? json['createdAt'])),
+      publishedAt: DateTime.tryParse(_str(json['publishedAt'] ?? json['published_at'] ?? json['createdAt'] ?? json['date'])),
       durationSec: _intVal(json['durationSec'] ?? json['duration_sec'] ?? json['duration'], 180),
       audioUrl: _optStr(json['audioUrl'] ?? json['audio_url']),
       audioUrlEn: _optStr(json['audioUrlEn'] ?? json['audio_url_en']),
