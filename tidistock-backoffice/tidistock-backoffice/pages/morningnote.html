@@ -1,0 +1,143 @@
+<style>
+    .mn-card { border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; }
+    .mn-card + .mn-card { margin-top: 10px; }
+    .mn-meta { color: #64748b; font-size: .85rem; }
+</style>
+
+<h3 class="mb-1 fw-bold text-center">Morning note</h3>
+<p class="text-center text-muted mb-4">Upload Manoj's voice note. It shows on the app's Home screen at once; tick the box to also notify everyone. Educational only: no buy/sell calls, targets or return promises.</p>
+
+<div class="container-fluid shadow-sm p-3 rounded bg-white mb-4">
+    <form id="mnForm">
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Date</label>
+                <input type="date" id="mnDate" class="form-control" required>
+            </div>
+            <div class="col-md-9">
+                <label class="form-label fw-semibold">Title <span class="text-danger">*</span></label>
+                <input type="text" id="mnTitle" class="form-control" maxlength="160" placeholder="e.g. Nifty near 24,000: what to watch today" required>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Summary (one or two lines)</label>
+                <textarea id="mnSummary" class="form-control" rows="2" maxlength="1000"></textarea>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Title / summary in Kannada (optional)</label>
+                <input type="text" id="mnTitleKn" class="form-control mb-2" maxlength="160" placeholder="Kannada title">
+                <textarea id="mnSummaryKn" class="form-control" rows="1" maxlength="1000" placeholder="Kannada summary"></textarea>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Voice note (English)</label>
+                <input type="file" id="mnAudioEn" class="form-control" accept="audio/*">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Voice note (Kannada, optional)</label>
+                <input type="file" id="mnAudioKn" class="form-control" accept="audio/*">
+            </div>
+            <div class="col-12 form-check ms-2">
+                <input class="form-check-input" type="checkbox" id="mnPush" checked>
+                <label class="form-check-label" for="mnPush">Send a notification to all app users</label>
+            </div>
+        </div>
+        <div id="mnError" class="alert alert-danger mt-3 mb-0" style="display:none"></div>
+        <div id="mnOk" class="alert alert-success mt-3 mb-0" style="display:none"></div>
+        <div class="mt-3 text-end">
+            <button type="submit" class="btn btn-success" id="mnSubmit">Publish morning note</button>
+        </div>
+    </form>
+</div>
+
+<h5 class="fw-bold">Recent notes</h5>
+<div id="mnList"></div>
+
+<script>
+(function () {
+    var base = (localStorage.getItem("url") || "").replace(/\/$/, "") + "/api/admin/briefings";
+    function ist() { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }
+    $("#mnDate").val(ist());
+
+    function onAuthError(xhr) {
+        if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; return true; }
+        return false;
+    }
+
+    function durationOf(file) {
+        return new Promise(function (resolve) {
+            if (!file) return resolve(0);
+            var a = document.createElement("audio");
+            a.preload = "metadata";
+            a.onloadedmetadata = function () { resolve(isFinite(a.duration) ? Math.round(a.duration) : 0); URL.revokeObjectURL(a.src); };
+            a.onerror = function () { resolve(0); };
+            a.src = URL.createObjectURL(file);
+        });
+    }
+
+    function load() {
+        $.ajax({
+            url: base, method: "GET", headers: getAuthHeaders(),
+            success: function (res) {
+                var rows = res.data || [];
+                var $l = $("#mnList").empty();
+                if (!rows.length) { $l.append($('<p class="text-muted"></p>').text("No morning notes yet.")); return; }
+                rows.forEach(function (b) {
+                    var $c = $('<div class="mn-card p-3"></div>');
+                    $c.append($('<div class="fw-semibold"></div>').text(b.date + " · " + b.title));
+                    var meta = (b.durationSec ? Math.round(b.durationSec / 60 * 10) / 10 + " min" : "") + (b.isActive ? "" : " · hidden");
+                    $c.append($('<div class="mn-meta mb-2"></div>').text(meta));
+                    if (b.audioUrlEn) $c.append($('<audio controls preload="none" class="w-100 mb-2"></audio>').attr("src", b.audioUrlEn));
+                    $('<button class="btn btn-sm btn-outline-secondary"></button>')
+                        .text(b.isActive ? "Hide from app" : "Show again")
+                        .on("click", function () {
+                            $.ajax({
+                                url: base + "/" + encodeURIComponent(b.id) + "/active", method: "POST",
+                                contentType: "application/json", headers: getAuthHeaders(),
+                                data: JSON.stringify({ isActive: !b.isActive }), success: load,
+                                error: function (xhr) { onAuthError(xhr); }
+                            });
+                        }).appendTo($c);
+                    $l.append($c);
+                });
+            },
+            error: function (xhr) { if (!onAuthError(xhr)) $("#mnList").text("Could not load notes."); }
+        });
+    }
+
+    $("#mnForm").on("submit", async function (e) {
+        e.preventDefault();
+        $("#mnError, #mnOk").hide();
+        var en = $("#mnAudioEn")[0].files[0], kn = $("#mnAudioKn")[0].files[0];
+        if (!en && !kn) { $("#mnError").text("Attach the voice note first.").show(); return; }
+        var duration = await durationOf(en || kn);
+        var fd = new FormData();
+        fd.append("date", $("#mnDate").val());
+        fd.append("title", $("#mnTitle").val());
+        fd.append("titleKn", $("#mnTitleKn").val());
+        fd.append("summary", $("#mnSummary").val());
+        fd.append("summaryKn", $("#mnSummaryKn").val());
+        fd.append("durationSec", String(duration));
+        fd.append("sendPush", $("#mnPush").is(":checked") ? "true" : "false");
+        if (en) fd.append("audioEn", en);
+        if (kn) fd.append("audioKn", kn);
+        var $b = $("#mnSubmit").prop("disabled", true).text("Publishing…");
+        $.ajax({
+            url: base, method: "POST", data: fd, processData: false, contentType: false, headers: getAuthHeaders(),
+            success: function (res) {
+                var p = res.data && res.data.pushed;
+                var note = p && p.status === false ? " (notification could not be sent)" : (p ? " and notification sent" : "");
+                $("#mnOk").text("Published" + note + ".").show();
+                $("#mnForm")[0].reset(); $("#mnDate").val(ist()); $("#mnPush").prop("checked", true);
+                load();
+            },
+            error: function (xhr) {
+                if (onAuthError(xhr)) return;
+                var msg = xhr.status === 413 ? "File too large for the server." : ((xhr.responseJSON && xhr.responseJSON.message) || "Could not publish.");
+                $("#mnError").text(msg).show();
+            },
+            complete: function () { $b.prop("disabled", false).text("Publish morning note"); }
+        });
+    });
+
+    load();
+})();
+</script>
