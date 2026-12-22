@@ -11,7 +11,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/model_portfolio.dart';
 import '../../service/ApiService.dart';
@@ -131,10 +130,6 @@ final List<_Feature> _features = [
   _Feature('ask_manoj', 'Ask Manoj', 'Send a question, hear the answer in the Q&A',
       Icons.record_voice_over_outlined, const Color(0xFFEC4899),
       (c) => _push(c, const AskManojQaScreen())),
-  _Feature('community', 'Community', 'Discuss ideas with other TIDI investors',
-      Icons.forum_outlined, const Color(0xFF8B5CF6),
-      (c) => launchUrl(Uri.parse('https://tidiwealth.in/community'),
-          mode: LaunchMode.externalApplication)),
   _Feature('ipo', 'IPO Analysis', 'Upcoming and live IPOs', Icons.rocket_launch_outlined,
       const Color(0xFF0284C7), (c) => _push(c, const IpoListingPage()),
       isNew: false),
@@ -766,12 +761,75 @@ class _ScanOfTheDayCardState extends State<ScanOfTheDayCard> {
 // ─────────────────────────────────────────────────────────────────────────
 // 5. Explore grid
 // ─────────────────────────────────────────────────────────────────────────
+/// A tool tile supplied by the host page (pre-market, news, calculators…).
+class ExploreTile {
+  const ExploreTile(this.title, this.icon, this.color, this.onTap);
+  final String title;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+}
+
+/// Everything you can open from Home, in one grid: new features first
+/// (with NEW pills), then the everyday tools passed in as [tools].
 class ExploreGrid extends StatelessWidget {
-  const ExploreGrid({super.key});
+  const ExploreGrid({super.key, this.tools = const [], this.openCharts});
+  final List<ExploreTile> tools;
+
+  /// Opens Stock Charts with preloaded data when the host has it.
+  final VoidCallback? openCharts;
 
   @override
   Widget build(BuildContext context) {
-    final items = _features.where((f) => f.key != 'scans').toList();
+    // Scans live in their own tab; IPO and FII/DII come in via [tools].
+    const skip = {'scans', 'ipo', 'fii_dii'};
+    final items = _features.where((f) => !skip.contains(f.key)).toList();
+
+    Widget tile({
+      required String title,
+      required IconData icon,
+      required Color color,
+      required VoidCallback onTap,
+      bool showNew = false,
+    }) => InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 18, color: color),
+            ),
+            const Spacer(),
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _ink,
+              ),
+            ),
+            if (showNew) ...[const SizedBox(height: 4), _newPill(size: 8.5)],
+          ],
+        ),
+      ),
+    );
+
     return Column(
       children: [
         _sectionHead('Explore'),
@@ -788,39 +846,26 @@ class ExploreGrid extends StatelessWidget {
               childAspectRatio: 1.0,
               children: [
                 for (final f in items)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => _openFeature(context, f),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: _line),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                                color: f.color.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(9)),
-                            child: Icon(f.icon, size: 18, color: f.color),
-                          ),
-                          const Spacer(),
-                          Text(f.title,
-                              maxLines: 2,
-                              style: const TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w700, color: _ink)),
-                          if (f.isNew && NewBadges.isNew(f.key)) ...[
-                            const SizedBox(height: 4),
-                            _newPill(size: 8.5),
-                          ],
-                        ],
-                      ),
-                    ),
+                  tile(
+                    title: f.title,
+                    icon: f.icon,
+                    color: f.color,
+                    showNew: f.isNew && NewBadges.isNew(f.key),
+                    onTap: () {
+                      if (f.key == 'charts' && openCharts != null) {
+                        NewBadges.markSeen(f.key);
+                        openCharts!();
+                      } else {
+                        _openFeature(context, f);
+                      }
+                    },
+                  ),
+                for (final t in tools)
+                  tile(
+                    title: t.title,
+                    icon: t.icon,
+                    color: t.color,
+                    onTap: t.onTap,
                   ),
               ],
             ),

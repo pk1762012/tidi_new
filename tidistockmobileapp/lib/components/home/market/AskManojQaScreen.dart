@@ -111,7 +111,7 @@ class _AskManojQaScreenState extends State<AskManojQaScreen> {
                   Text(
                     isKn
                         ? 'ಹೆಚ್ಚು ಅಪ್‌ವೋಟ್ ಪಡೆದ ಪ್ರಶ್ನೆಗಳಿಗೆ ಮನೋಜ್ ವಾಯ್ಸ್ ನೋಟ್ ಮೂಲಕ ಉತ್ತರಿಸುತ್ತಾರೆ.'
-                        : 'Top upvoted questions get answered by Manoj with an educational voice reply.',
+                        : 'Manoj answers the most upvoted questions. Answers are educational, not buy/sell advice.',
                     style: const TextStyle(
                       fontSize: 12,
                       color: Color(0xFF64748B),
@@ -314,7 +314,7 @@ class _AskManojQaScreenState extends State<AskManojQaScreen> {
                       Text(
                         isKn
                             ? 'ಪ್ರಮುಖ ಹೂಡಿಕೆ ಪ್ರಶ್ನೆಗಳಿಗೆ ಕನ್ನಡ/ಇಂಗ್ಲಿಷ್ ಉತ್ತರ ಮತ್ತು ವಾಯ್ಸ್ ನೋಟ್ ಕೇಳಿ. Pro ಸದಸ್ಯರು ಹೊಸ ಪ್ರಶ್ನೆಗಳನ್ನು ಸಲ್ಲಿಸಬಹುದು ಮತ್ತು ಅಪ್‌ವೋಟ್ ಮಾಡಬಹುದು.'
-                            : 'Read answered investor questions and listen to voice replies. TIDI Pro members can submit questions and upvote the queue.',
+                            : 'Read answered investor questions. TIDI Pro members can ask their own and upvote others; Manoj answers the most upvoted.',
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 12.5,
@@ -364,6 +364,17 @@ class _AskManojQaScreenState extends State<AskManojQaScreen> {
                   )
                 else ...[
                   ...visible.map((item) => _buildQaCard(item, lang)),
+                  if (visible.isEmpty && lockedCount == 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 36),
+                      child: Text(
+                        isKn
+                            ? 'ಇನ್ನೂ ಪ್ರಶ್ನೆಗಳಿಲ್ಲ. ನಂತರ ಮತ್ತೆ ನೋಡಿ.'
+                            : 'No questions yet. Check back soon.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF64748B)),
+                      ),
+                    ),
                   if (lockedCount > 0)
                     Container(
                       margin: const EdgeInsets.only(top: 4, bottom: 12),
@@ -598,7 +609,7 @@ class _AskManojQaScreenState extends State<AskManojQaScreen> {
               ),
             ),
           ],
-          if (item.isAnswered) ...[
+          if (item.isAnswered && item.hasAudioReply) ...[
             const SizedBox(height: 10),
             ValueListenableBuilder<BriefingPlaybackState>(
               valueListenable: BriefingAudioController.instance.stateNotifier,
@@ -620,8 +631,8 @@ class _AskManojQaScreenState extends State<AskManojQaScreen> {
                     isPlayingThis
                         ? (isKn ? 'ವಾಯ್ಸ್ ಉತ್ತರ ನಿಲ್ಲಿಸಿ' : 'Pause Audio Reply')
                         : (isKn
-                            ? 'ಮನೋಜ್ ವಾಯ್ಸ್ ಉತ್ತರ ಕೇಳಿ (${item.audioDurationSec}s)'
-                            : 'Listen to Audio Reply (${item.audioDurationSec}s)'),
+                            ? 'ಮನೋಜ್ ವಾಯ್ಸ್ ಉತ್ತರ ಕೇಳಿ'
+                            : 'Listen to voice reply'),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,

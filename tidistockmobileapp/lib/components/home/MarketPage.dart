@@ -381,7 +381,8 @@ class MarketPageState extends State<MarketPage>
       for (final k in keys) if (!top.contains(k) && k != 'plans') k,
     ];
     if (keys.contains('plans')) {
-      final at = out.indexOf('quick_tools');
+      var at = out.indexOf('explore');
+      if (at < 0) at = out.indexOf('quick_tools');
       out.insert(at >= 0 ? at : out.length, 'plans');
     }
     return out;
@@ -408,7 +409,12 @@ class MarketPageState extends State<MarketPage>
         if (!config.features.showFundamentalScans) return const [];
         return [const ScanOfTheDayCard()];
       case 'explore':
-        return [const ExploreGrid()];
+        return [
+          ExploreGrid(
+            tools: _exploreTools(context, config.features, lang),
+            openCharts: () => _openStockAnalysis(context),
+          ),
+        ];
       case 'banners':
         return [_autoScrollingBanner(context, config.banners, lang)];
       case 'advisory_teasers':
@@ -449,6 +455,8 @@ class MarketPageState extends State<MarketPage>
       case 'chart_of_the_day':
         return [const ChartOfTheDayCard()];
       case 'quick_tools':
+        // Folded into Explore; kept for server layouts without 'explore'.
+        if (allOrderedSections.contains('explore')) return const [];
         return [_buildQuickToolsGrid(context, config.features, lang)];
       case 'sebi_footer':
         return [
@@ -1178,6 +1186,83 @@ class MarketPageState extends State<MarketPage>
         ),
       ),
     );
+  }
+
+  Future<void> _openStockAnalysis(BuildContext context) async {
+    if (stockData.isEmpty && !_stockDataLoading) {
+      await preloadStockData();
+    }
+    if (!context.mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StockAnalysisScreen(preloadedStocks: stockData),
+      ),
+    );
+  }
+
+  /// Everyday tools shown in the Explore grid after the new features.
+  /// Stock charts and scans are not repeated here (charts is a feature
+  /// tile; scans have their own tab).
+  List<ExploreTile> _exploreTools(
+    BuildContext context,
+    HomeFeatureFlags features,
+    String lang,
+  ) {
+    final isKn = lang == 'kn';
+    void go(Widget page) =>
+        Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    return [
+      ExploreTile(
+        isKn ? 'ಪ್ರೀ-ಮಾರ್ಕೆಟ್' : 'Pre-Market',
+        Icons.settings_input_antenna,
+        Colors.blue,
+        () => PreMarketDialog.show(context),
+      ),
+      ExploreTile(
+        isKn ? 'ತಾಜಾ ಸುದ್ದಿ' : 'Latest News',
+        Icons.live_tv,
+        Colors.deepPurple,
+        () => go(NewsScreen()),
+      ),
+      ExploreTile(
+        isKn ? 'ಕ್ಯಾಲೆಂಡರ್' : 'Calendar',
+        Icons.calendar_month_outlined,
+        Colors.orange,
+        () => go(const CalendarPage()),
+      ),
+      ExploreTile(
+        isKn ? 'ಕ್ಯಾಲ್ಕುಲೇಟರ್' : 'Calculators',
+        Icons.calculate_outlined,
+        Colors.teal,
+        () => go(const FinancialCalculatorsPage()),
+      ),
+      ExploreTile(
+        'IPO Analysis',
+        Icons.rocket_launch_outlined,
+        const Color(0xFF0284C7),
+        () => go(const IpoListingPage()),
+      ),
+      ExploreTile(
+        'FII / DII',
+        Icons.account_balance_outlined,
+        const Color(0xFF14B8A6),
+        () => go(const FiiDiiDataPage()),
+      ),
+      ExploreTile(
+        isKn ? 'ಅತ್ಯುತ್ತಮ ETF' : 'Best ETFs',
+        Icons.pie_chart_outline,
+        Colors.teal.shade700,
+        () => go(const BestEtfPage()),
+      ),
+      if (features.showInsightShare)
+        ExploreTile(
+          isKn ? 'ಒಳನೋಟ ಹಂಚಿ' : 'Share Insight',
+          Icons.qr_code_2_rounded,
+          const Color(0xFF0F172A),
+          () => ShareInsightCardSheet.show(context),
+        ),
+    ];
   }
 
   Widget _buildQuickToolsGrid(

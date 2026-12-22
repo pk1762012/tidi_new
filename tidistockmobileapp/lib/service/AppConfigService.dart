@@ -746,10 +746,9 @@ class AppRemoteConfig {
     HomeSectionConfig(key: 'banners', visible: true, order: 4),
     HomeSectionConfig(key: 'morning_briefing', visible: true, order: 5),
     HomeSectionConfig(key: 'scan_of_day', visible: true, order: 6),
-    HomeSectionConfig(key: 'explore', visible: true, order: 7),
-    HomeSectionConfig(key: 'chart_of_the_day', visible: true, order: 8),
+    HomeSectionConfig(key: 'chart_of_the_day', visible: true, order: 7),
+    HomeSectionConfig(key: 'explore', visible: true, order: 8),
     HomeSectionConfig(key: 'portfolio_summary', visible: true, order: 10),
-    HomeSectionConfig(key: 'quick_tools', visible: true, order: 11),
     HomeSectionConfig(key: 'sebi_footer', visible: true, order: 12),
   ];
 
@@ -2712,7 +2711,13 @@ class CommunityQaItem {
       status: rawStatus,
       answerEn: answerEn,
       answerKn: answerKn,
-      answeredBy: _str(json['answeredBy'] ?? json['answered_by'], 'Manoj Kumar • TIDI Wealth'),
+      // Starter samples were written by the TIDI team, not answered by Manoj.
+      answeredBy: _str(
+        json['answeredBy'] ?? json['answered_by'],
+        _str(json['authorName'] ?? json['author_name'], '').startsWith('Sample question')
+            ? 'TIDI team'
+            : 'Manoj Kumar • TIDI Wealth',
+      ),
       answeredAt: DateTime.tryParse(_str(json['answeredAt'] ?? json['answered_at'])),
       audioUrl: audioUrl,
       audioUrlEn: _optStr(json['audioUrlEn'] ?? json['audio_url_en']),
@@ -2753,6 +2758,8 @@ class CommunityQaResponse {
     this.totalCount = 0,
   });
 
+  /// Fixture data for tests only; the app never shows it to users.
+  @visibleForTesting
   static List<CommunityQaItem> fallbackItems() {
     final now = DateTime.now();
     return [
@@ -3793,11 +3800,11 @@ class AppConfigService {
       } catch (_) {}
     }
 
-    final fallback = CommunityQaResponse.fallbackItems();
-    return CommunityQaResponse(
-      items: fallback,
+    // Offline with nothing cached: show an empty list, never invented Q&A.
+    return const CommunityQaResponse(
+      items: [],
       freeVisibleLimit: AskManojQaGate.defaultFreeAnsweredLimit,
-      totalCount: fallback.length,
+      totalCount: 0,
     );
   }
 
@@ -3915,7 +3922,7 @@ class AppConfigService {
             .toList();
       } catch (_) {}
     }
-    return CommunityQaResponse.fallbackItems();
+    return const [];
   }
 
   // ---------------------------------------------------------------------------
