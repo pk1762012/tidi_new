@@ -7,6 +7,50 @@
 <h3 class="mb-1 fw-bold text-center">Morning note</h3>
 <p class="text-center text-muted mb-4">Upload Manoj's voice note. It shows on the app's Home screen at once; tick the box to also notify everyone. Educational only: no buy/sell calls, targets or return promises.</p>
 
+<div id="mnDraft" class="container-fluid shadow-sm p-3 rounded mb-4" style="display:none;background:#f5f3ff;border:1px solid #ddd6fe">
+    <div class="d-flex justify-content-between align-items-start mb-2">
+        <div>
+            <div class="fw-bold">AI draft for <span id="mnDraftDate"></span></div>
+            <div class="mn-meta">Written at 7:45 AM from market data. Check every number and line before recording; edit freely. Nothing is published until you press Publish.</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" id="mnUseDraft">Use title &amp; summary</button>
+    </div>
+    <div class="fw-semibold" id="mnDraftTitle"></div>
+    <ul id="mnDraftPoints" class="mb-2"></ul>
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label class="form-label fw-semibold mb-1">English script (read aloud)</label>
+            <textarea id="mnDraftEn" class="form-control" rows="9"></textarea>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold mb-1">Kannada script</label>
+            <textarea id="mnDraftKn" class="form-control" rows="9"></textarea>
+        </div>
+    </div>
+    <div class="mn-meta mt-2" id="mnDraftData"></div>
+</div>
+<div id="mnDraft" class="container-fluid shadow-sm p-3 rounded mb-4" style="display:none;background:#f5f3ff;border:1px solid #ddd6fe">
+    <div class="d-flex justify-content-between align-items-start mb-2">
+        <div>
+            <div class="fw-bold">AI draft for <span id="mnDraftDate"></span></div>
+            <div class="mn-meta">Written at 7:45 AM from market data. Check every number and line before recording; edit freely. Nothing is published until you press Publish.</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" id="mnUseDraft">Use title &amp; summary</button>
+    </div>
+    <div class="fw-semibold" id="mnDraftTitle"></div>
+    <ul id="mnDraftPoints" class="mb-2"></ul>
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label class="form-label fw-semibold mb-1">English script (read aloud)</label>
+            <textarea id="mnDraftEn" class="form-control" rows="9"></textarea>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold mb-1">Kannada script</label>
+            <textarea id="mnDraftKn" class="form-control" rows="9"></textarea>
+        </div>
+    </div>
+    <div class="mn-meta mt-2" id="mnDraftData"></div>
+</div>
 <div class="container-fluid shadow-sm p-3 rounded bg-white mb-4">
     <form id="mnForm">
         <div class="row g-3">
@@ -56,6 +100,35 @@
     var base = (localStorage.getItem("url") || "").replace(/\/$/, "") + "/api/admin/briefings";
     function ist() { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }
     $("#mnDate").val(ist());
+
+    var draft = null;
+    function loadDraft() {
+        $.ajax({
+            url: base + "/draft?date=" + encodeURIComponent($("#mnDate").val() || ist()),
+            method: "GET", headers: getAuthHeaders(),
+            success: function (res) {
+                draft = res.data;
+                if (!draft) { $("#mnDraft").hide(); return; }
+                $("#mnDraftDate").text(draft.date);
+                $("#mnDraftTitle").text(draft.title || "");
+                var $p = $("#mnDraftPoints").empty();
+                (draft.points || []).forEach(function (t) { $p.append($("<li></li>").text(t)); });
+                $("#mnDraftEn").val(draft.scriptEn || "");
+                $("#mnDraftKn").val(draft.scriptKn || "");
+                $("#mnDraftData").text(draft.dataNote ? "Data used: " + draft.dataNote : "");
+                $("#mnDraft").show();
+            },
+            error: function (xhr) { if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; } $("#mnDraft").hide(); }
+        });
+    }
+    $("#mnUseDraft").on("click", function () {
+        if (!draft) return;
+        $("#mnTitle").val(draft.title || "");
+        $("#mnSummary").val(draft.summary || "");
+        $("#mnTitleKn").val(draft.titleKn || "");
+        $("#mnSummaryKn").val(draft.summaryKn || "");
+    });
+    $("#mnDate").on("change", loadDraft);
 
     function onAuthError(xhr) {
         if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; return true; }
@@ -139,5 +212,6 @@
     });
 
     load();
+    loadDraft();
 })();
 </script>
