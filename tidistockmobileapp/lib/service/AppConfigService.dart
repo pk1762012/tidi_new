@@ -649,12 +649,12 @@ class ChartOfTheDayConfig {
       ),
       scheduleLabelKn: _optStr(json['scheduleLabelKn'] ?? json['schedule_label_kn']) ??
           '4:00 PM IST • ಶೈಕ್ಷಣಿಕ',
+      // No generic fallback: a takeaway must match the chart the server sent,
+      // and the card hides the takeaway box when it is empty.
       takeawayEn: _str(
         json['takeawayEn'] ?? json['takeaway_en'] ?? json['takeaway'] ?? json['description'],
-        'Learn how institutional support zones, volume confirmation, and risk sizing work together.',
       ),
-      takeawayKn: _optStr(json['takeawayKn'] ?? json['takeaway_kn']) ??
-          'ಸಪೋರ್ಟ್ ವಲಯಗಳು, ವಾಲ್ಯೂಮ್ ದೃಢೀಕರಣ ಮತ್ತು ರಿಸ್ಕ್ ಮ್ಯಾನೇಜ್‌ಮೆಂಟ್ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತವೆ ಎಂಬುದನ್ನು ಕಲಿಯಿರಿ.',
+      takeawayKn: _optStr(json['takeawayKn'] ?? json['takeaway_kn']),
       videoUrl: _optStr(
             json['videoUrl'] ?? json['video_url'] ?? json['pipVideoUrl'] ?? json['pip_video_url'],
           ) ??
