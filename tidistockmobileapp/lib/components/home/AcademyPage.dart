@@ -232,8 +232,8 @@ class _AcademyPageState extends State<AcademyPage>
 
           _freeWorkshopInfoCard(context),
 
-          const SizedBox(height: 18),
-          _pipExplainerVideosSection(context),
+          // The video explainers card is gone until real TIDI videos exist:
+          // its two tiles only played sample clips.
           const SizedBox(height: 18),
 
 
@@ -382,174 +382,6 @@ class _AcademyPageState extends State<AcademyPage>
     );
   }
 
-  Widget _pipExplainerVideosSection(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: AppConfigService.instance.languageNotifier,
-      builder: (context, lang, _) {
-        final isKn = lang == 'kn';
-        final remote = AppConfigService.instance.config;
-        final latestBriefing = AppConfigService.instance.latestBriefingNotifier.value;
-        final courseVideoUrl = remote.featuredCourseVideoUrl ??
-            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
-        final chartVideoUrl = latestBriefing?.videoUrl ??
-            remote.chartOfTheDayVideoUrl ??
-            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4';
-
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F172A),
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.12),
-                blurRadius: 12,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.picture_in_picture_alt_rounded,
-                    color: Color(0xFF34D399),
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isKn
-                          ? 'ಮನೋಜ್ ಅವರ PiP ವೀಡಿಯೊ ಪಾಠಗಳು'
-                          : 'Watch Manoj’s Video Explainers (PiP)',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                isKn
-                    ? 'ಬ್ರೋಕರ್ ಆ್ಯಪ್ ಮೇಲೆ ವೀಡಿಯೊ ತೇಲಿಸಿ ವೀಕ್ಷಿಸಿ'
-                    : 'Float course lessons & daily chart explainers over your broker app.',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _pipExplainerTile(
-                      context,
-                      icon: Icons.school_rounded,
-                      title: isKn ? 'ಹಣಕಾಸು ಯೋಜನೆ ಕೋರ್ಸ್' : 'Financial Planning',
-                      subtitle: isKn ? 'ಪರಿಚಯ ಪಾಠ • PiP' : 'Course Preview • PiP',
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => PipVideoPlayerScreen(
-                            title: 'Financial Planning Course — Manoj Kumar',
-                            titleKn: 'ಹಣಕಾಸು ಯೋಜನೆ ಕೋರ್ಸ್ — ಮನೋಜ್ ಕುಮಾರ್',
-                            subtitle:
-                                'Step-by-step asset allocation, goal planning, and long-term compounding.',
-                            subtitleKn:
-                                'ಆಸ್ತಿ ಹಂಚಿಕೆ, ಗುರಿ ಯೋಜನೆ ಮತ್ತು ದೀರ್ಘಾವಧಿಯ ಸಂಪತ್ತು ನಿರ್ಮಾಣ.',
-                            videoUrl: courseVideoUrl,
-                            categoryLabel: 'FINANCIAL PLANNING • PiP',
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _pipExplainerTile(
-                      context,
-                      icon: Icons.candlestick_chart_rounded,
-                      title: isKn ? '2-ನಿಮಿಷದ ಚಾರ್ಟ್' : '2-Min Chart of Day',
-                      subtitle: isKn ? 'ಇಂದಿನ ವಿಶ್ಲೇಷಣೆ • PiP' : 'Daily Explainer • PiP',
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => PipVideoPlayerScreen(
-                            title: '2-Min Chart of the Day',
-                            titleKn: 'ಇಂದಿನ 2-ನಿಮಿಷದ ಚಾರ್ಟ್ ವಿಶ್ಲೇಷಣೆ',
-                            subtitle:
-                                'Quick technical & price-action breakdown you can float while reviewing charts.',
-                            subtitleKn:
-                                'ಚಾರ್ಟ್ ಪರಿಶೀಲಿಸುವಾಗ PiP ನಲ್ಲಿ ವೀಕ್ಷಿಸಬಹುದಾದ ತ್ವರಿತ ವಿಶ್ಲೇಷಣೆ.',
-                            videoUrl: chartVideoUrl,
-                            categoryLabel: 'CHART OF THE DAY • PiP',
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _pipExplainerTile(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: const Color(0xFF34D399), size: 20),
-                const Spacer(),
-                const Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white60, fontSize: 10.5),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   String formatStatus(String status) {
     return status.replaceAll('_', '-');
   }
@@ -631,7 +463,24 @@ class _AcademyPageState extends State<AcademyPage>
 
 
 
+  static String? _realCourseVideo(dynamic raw) {
+    final u = raw?.toString().trim();
+    if (u == null || u.isEmpty) return null;
+    final uri = Uri.tryParse(u);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+    const notReal = {
+      'cdn.tidiwealth.in',
+      'cdn.tidiwealth.com',
+      'commondatastorage.googleapis.com',
+      'interactive-examples.mdn.mozilla.net',
+    };
+    return notReal.contains(uri.host) ? null : u;
+  }
+
   Widget _courseCard(BuildContext context, dynamic c) {
+    // Only a real TIDI preview video gets a button; no sample clips.
+    final realPreviewUrl = _realCourseVideo(c['videoUrl'] ?? c['previewVideoUrl']) ??
+        _realCourseVideo(AppConfigService.instance.config.featuredCourseVideoUrl);
     final bool isGoldCourse =
         (c['name'] ?? '').toString().toLowerCase() == 'gold';
 
@@ -724,28 +573,25 @@ class _AcademyPageState extends State<AcademyPage>
             style: const TextStyle(fontSize: 14, color: Colors.black87),
           ),
 
+          if (realPreviewUrl != null) ...[
           const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: () {
-              final videoUrl = (c['videoUrl'] ??
-                      c['previewVideoUrl'] ??
-                      AppConfigService.instance.config.featuredCourseVideoUrl ??
-                      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4')
-                  .toString();
+              final videoUrl = realPreviewUrl;
               Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => PipVideoPlayerScreen(
                     title: "${c['name'] ?? 'TIDI'} Course Preview",
-                    subtitle: "Watch in Picture-in-Picture over your broker app.",
+                    subtitle: "Keep watching in a small window while you use other apps.",
                     videoUrl: videoUrl,
-                    categoryLabel: 'COURSE PREVIEW • PiP',
+                    categoryLabel: 'COURSE PREVIEW',
                   ),
                 ),
               );
             },
-            icon: const Icon(Icons.picture_in_picture_alt_rounded, size: 16),
-            label: const Text('Watch Preview (PiP)'),
+            icon: const Icon(Icons.play_circle_outline_rounded, size: 16),
+            label: const Text('Watch Preview'),
             style: OutlinedButton.styleFrom(
               foregroundColor: const Color(0xFF0F172A),
               side: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -754,6 +600,7 @@ class _AcademyPageState extends State<AcademyPage>
               ),
             ),
           ),
+          ],
 
           if (isGoldCourse) ...[
             const SizedBox(height: 14),

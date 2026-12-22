@@ -788,39 +788,58 @@ class ExploreGrid extends StatelessWidget {
       required VoidCallback onTap,
       bool showNew = false,
     }) => InkWell(
-      borderRadius: BorderRadius.circular(14),
+      // Same look as the original quick tools: round icon, centred label.
+      borderRadius: BorderRadius.circular(20),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _line),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 6),
+            ),
+          ],
+          border: Border.all(color: Colors.grey.shade200),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
+          clipBehavior: Clip.none,
           children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(9),
+            Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    flex: 2,
+                    child: CircleAvatar(
+                      radius: 26,
+                      backgroundColor: color.withValues(alpha: 0.12),
+                      child: Icon(icon, size: 26, color: color),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              child: Icon(icon, size: 18, color: color),
             ),
-            const Spacer(),
-            Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: _ink,
-              ),
-            ),
-            if (showNew) ...[const SizedBox(height: 4), _newPill(size: 8.5)],
+            if (showNew)
+              Positioned(top: -4, right: -2, child: _newPill(size: 8.5)),
           ],
         ),
       ),
@@ -830,16 +849,16 @@ class ExploreGrid extends StatelessWidget {
       children: [
         _sectionHead('Explore'),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           child: ValueListenableBuilder(
             valueListenable: NewBadges.seen,
             builder: (context, _, __) => GridView.count(
               crossAxisCount: 3,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1.0,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 14,
+              childAspectRatio: 0.95,
               children: [
                 for (final f in items)
                   tile(

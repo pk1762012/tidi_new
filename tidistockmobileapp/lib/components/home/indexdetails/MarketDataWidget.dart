@@ -257,6 +257,16 @@ class MarketDataWidgetState extends State<MarketDataWidget>
         // The REST endpoint has the authoritative value — don't overwrite it.
         if (prevClose > 0 && (price - prevClose).abs() < 0.01) continue;
 
+        // Skip WS data from an older session: after hours the feed can keep
+        // serving yesterday's snapshot (22 Dec 2026 it showed Monday's close
+        // on Tuesday evening). Its prev_close then differs from the one we
+        // already hold for today, so it must not overwrite today's value.
+        if (wsPrevClose > 0 &&
+            prevClose > 0 &&
+            (wsPrevClose - prevClose).abs() > prevClose * 0.0005) {
+          continue;
+        }
+
         final change = prevClose > 0
             ? double.parse((price - prevClose).toStringAsFixed(2))
             : 0.0;

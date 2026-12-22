@@ -76,7 +76,7 @@ class PipVideoPlayerScreen extends StatefulWidget {
     this.titleKn,
     this.subtitle,
     this.subtitleKn,
-    this.categoryLabel = 'TIDI ACADEMY • PiP READY',
+    this.categoryLabel = 'TIDI ACADEMY',
   });
 
   @override
@@ -263,7 +263,7 @@ class _PipVideoPlayerScreenState extends State<PipVideoPlayerScreen>
                     size: 18,
                   ),
                   label: Text(
-                    isKn ? 'PiP' : 'Float PiP',
+                    isKn ? 'ಸಣ್ಣ ವಿಂಡೋ' : 'Mini player',
                     style: const TextStyle(
                       color: Color(0xFF34D399),
                       fontWeight: FontWeight.w700,
@@ -419,8 +419,8 @@ class _PipVideoPlayerScreenState extends State<PipVideoPlayerScreen>
                             Expanded(
                               child: Text(
                                 isKn
-                                    ? 'ನಿಮ್ಮ ಬ್ರೋಕರ್ ಆ್ಯಪ್ ಬಳಸುವಾಗಲೂ ಈ ವೀಡಿಯೊವನ್ನು PiP ನಲ್ಲಿ ತೇಲಿಸಿ ವೀಕ್ಷಿಸಿ.'
-                                    : 'Float this explainer in Picture-in-Picture while checking charts or placing orders in your broker app.',
+                                    ? 'ನಿಮ್ಮ ಬ್ರೋಕರ್ ಆ್ಯಪ್ ಬಳಸುವಾಗಲೂ ಈ ವೀಡಿಯೊವನ್ನು ಸಣ್ಣ ವಿಂಡೋದಲ್ಲಿ ನೋಡಿ.'
+                                    : 'Keep this video playing in a small window while you check charts or place orders in your broker app.',
                                 style: const TextStyle(
                                   color: Color(0xFFE2E8F0),
                                   fontSize: 12.5,
@@ -439,7 +439,7 @@ class _PipVideoPlayerScreenState extends State<PipVideoPlayerScreen>
                                     vertical: 8,
                                   ),
                                 ),
-                                child: Text(isKn ? 'PiP ತೆರೆಯಿರಿ' : 'Float'),
+                                child: Text(isKn ? 'ಸಣ್ಣ ವಿಂಡೋ' : 'Mini player'),
                               ),
                           ],
                         ),
