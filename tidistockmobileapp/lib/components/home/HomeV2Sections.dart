@@ -663,12 +663,8 @@ class _ScanOfTheDayCardState extends State<ScanOfTheDayCard> {
     try {
       final scans = await AppConfigService.instance.fetchFundamentalScans();
       if (!mounted || scans.isEmpty) return;
-      // Prefer free scans so everyone can open today's pick; rotate daily.
-      final pool = scans.where((s) => s.isFree).toList();
-      final list = pool.isNotEmpty ? pool : scans;
-      final day = DateTime.now().difference(DateTime(2026, 1, 1)).inDays;
       setState(() {
-        _scan = list[day % list.length];
+        _scan = FundamentalScanItem.ofTheDay(scans);
         _total = scans.length;
       });
     } catch (_) {}

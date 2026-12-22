@@ -1664,6 +1664,19 @@ List<FundamentalScanStock> applyFundamentalScanFilters(
 }
 
 class FundamentalScanItem {
+  /// Today's scan for Home: free scans first, so everyone can open it,
+  /// rotating daily. Shared by "Scan of the day" and "Today's charts".
+  static FundamentalScanItem? ofTheDay(
+    List<FundamentalScanItem> scans, [
+    DateTime? now,
+  ]) {
+    if (scans.isEmpty) return null;
+    final pool = scans.where((s) => s.isFree).toList();
+    final list = pool.isNotEmpty ? pool : scans;
+    final day = (now ?? DateTime.now()).difference(DateTime(2026, 1, 1)).inDays;
+    return list[day % list.length];
+  }
+
   final String id;
   final String slug;
   final String titleEn;

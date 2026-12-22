@@ -871,8 +871,8 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                             const SizedBox(height: 10),
                             Text(
                               isKn
-                                  ? 'ಮನೋಜ್ ಅವರ 10 ಲೈವ್ ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು'
-                                  : 'Manoj’s 10 Live Fundamental Scans',
+                                  ? 'TIDI ಯ ಟಾಪ್ 10 ಸ್ಕ್ಯಾನ್‌ಗಳು'
+                                  : 'TIDI’s Top 10 Scans',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 18.5,
