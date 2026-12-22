@@ -1,0 +1,172 @@
+<style>
+    .qa-card { border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; }
+    .qa-card + .qa-card { margin-top: 12px; }
+    .qa-q { font-weight: 600; font-size: 1.02rem; white-space: pre-wrap; }
+    .qa-meta { color: #64748b; font-size: .85rem; }
+    .qa-answer { white-space: pre-wrap; background: #f8fafc; border-radius: 8px; padding: 10px 12px; }
+    #qaTabs .nav-link { cursor: pointer; }
+</style>
+
+<h3 class="mb-1 fw-bold text-center">Ask Manoj</h3>
+<p class="text-center text-muted mb-4">Members' questions, most upvoted first. Answers are educational only: no buy/sell calls, targets or return promises.</p>
+
+<div class="container-fluid shadow-sm p-3 rounded bg-white">
+    <ul class="nav nav-pills mb-3" id="qaTabs">
+        <li class="nav-item"><a class="nav-link active" data-status="unanswered">Waiting <span class="badge bg-danger ms-1" data-count="unanswered">0</span></a></li>
+        <li class="nav-item"><a class="nav-link" data-status="answered">Answered <span class="badge bg-secondary ms-1" data-count="answered">0</span></a></li>
+        <li class="nav-item"><a class="nav-link" data-status="hidden">Hidden <span class="badge bg-secondary ms-1" data-count="hidden">0</span></a></li>
+    </ul>
+    <div id="qaList"></div>
+    <p id="qaEmpty" class="text-muted text-center my-4" style="display:none">Nothing here.</p>
+</div>
+
+<!-- Answer modal -->
+<div class="modal fade" id="qaAnswerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Answer question</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="qa-q mb-1" id="qaModalQuestion"></p>
+                <p class="qa-meta mb-3" id="qaModalMeta"></p>
+                <label class="form-label fw-semibold">Answer (English) <span class="text-danger">*</span></label>
+                <textarea id="qaAnswerText" class="form-control mb-3" rows="7" maxlength="4000"></textarea>
+                <label class="form-label fw-semibold">Answer (Kannada, optional)</label>
+                <textarea id="qaAnswerTextKn" class="form-control mb-3" rows="4" maxlength="4000"></textarea>
+                <label class="form-label fw-semibold">Voice reply link (optional)</label>
+                <input id="qaAudioUrl" class="form-control" type="url" placeholder="https://… (mp3/m4a link)">
+                <div class="form-text">Paste a public https link to Manoj's voice note. Leave empty for a text-only answer.</div>
+                <div id="qaError" class="alert alert-danger mt-3 mb-0" style="display:none"></div>
+            </div>
+            <div class="modal-footer">
+                <span class="me-auto text-muted small" id="qaNotifyHint">The member gets an app notification when it is published.</span>
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-success" id="qaSaveBtn">Publish answer</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    var base = (localStorage.getItem("url") || "").replace(/\/$/, "") + "/api/admin/qa";
+    var status = "unanswered";
+    var current = null;
+    var modal = new bootstrap.Modal(document.getElementById("qaAnswerModal"));
+
+    function onAuthError(xhr) {
+        if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; return true; }
+        return false;
+    }
+
+    function fmt(iso) { return iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : ""; }
+
+    function card(q) {
+        var $c = $('<div class="qa-card p-3"></div>');
+        $c.append($('<div class="qa-q"></div>').text(q.question));
+        if (q.questionKn) $c.append($('<div class="qa-meta mt-1"></div>').text(q.questionKn));
+        var meta = q.authorName + " · " + q.category + " · " + q.upvoteCount + " upvote" + (q.upvoteCount === 1 ? "" : "s") + " · asked " + fmt(q.dateCreated);
+        if (q.isSample) meta += " · sample";
+        $c.append($('<div class="qa-meta mt-1 mb-2"></div>').text(meta));
+        if (q.answerText) {
+            $c.append($('<div class="qa-answer mb-2"></div>').text(q.answerText));
+            var am = "Answered " + fmt(q.answeredAt);
+            if (q.answerAudioUrl) am += " · has voice reply";
+            $c.append($('<div class="qa-meta mb-2"></div>').text(am));
+        }
+        var $btns = $('<div class="d-flex gap-2"></div>');
+        $('<button class="btn btn-sm btn-success"></button>')
+            .text(q.answerText ? "Edit answer" : "Answer")
+            .on("click", function () { openAnswer(q); })
+            .appendTo($btns);
+        $('<button class="btn btn-sm btn-outline-secondary"></button>')
+            .text(q.isPublished ? "Hide" : "Show again")
+            .on("click", function () { setPublished(q, !q.isPublished); })
+            .appendTo($btns);
+        $c.append($btns);
+        return $c;
+    }
+
+    function load() {
+        showLoading();
+        $.ajax({
+            url: base + "?status=" + encodeURIComponent(status),
+            method: "GET",
+            headers: getAuthHeaders(),
+            success: function (res) {
+                var d = res.data || res;
+                Object.keys(d.counts || {}).forEach(function (k) { $('[data-count="' + k + '"]').text(d.counts[k]); });
+                var $list = $("#qaList").empty();
+                (d.questions || []).forEach(function (q) { $list.append(card(q)); });
+                $("#qaEmpty").toggle(!(d.questions || []).length);
+            },
+            error: function (xhr) { if (!onAuthError(xhr)) alertBox("Could not load questions."); },
+            complete: function () { setTimeout(hideLoading, 150); }
+        });
+    }
+
+    function alertBox(msg) {
+        $("#qaList").empty().append($('<div class="alert alert-danger"></div>').text(msg));
+    }
+
+    function openAnswer(q) {
+        current = q;
+        $("#qaModalQuestion").text(q.question);
+        $("#qaModalMeta").text(q.authorName + " · " + q.upvoteCount + " upvotes");
+        $("#qaAnswerText").val(q.answerText || "");
+        $("#qaAnswerTextKn").val(q.answerTextKn || "");
+        $("#qaAudioUrl").val(q.answerAudioUrl || "");
+        $("#qaNotifyHint").text(q.answerText || !q.userId
+            ? "Saving updates the published answer."
+            : "The member gets an app notification when it is published.");
+        $("#qaError").hide();
+        modal.show();
+    }
+
+    $("#qaSaveBtn").on("click", function () {
+        if (!current) return;
+        var $b = $(this).prop("disabled", true);
+        $.ajax({
+            url: base + "/" + encodeURIComponent(current.id) + "/answer",
+            method: "POST",
+            contentType: "application/json",
+            headers: getAuthHeaders(),
+            data: JSON.stringify({
+                answerText: $("#qaAnswerText").val(),
+                answerTextKn: $("#qaAnswerTextKn").val(),
+                answerAudioUrl: $("#qaAudioUrl").val()
+            }),
+            success: function () { modal.hide(); load(); },
+            error: function (xhr) {
+                if (onAuthError(xhr)) return;
+                var msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not save the answer.";
+                $("#qaError").text(msg).show();
+            },
+            complete: function () { $b.prop("disabled", false); }
+        });
+    });
+
+    function setPublished(q, isPublished) {
+        $.ajax({
+            url: base + "/" + encodeURIComponent(q.id) + "/publish",
+            method: "POST",
+            contentType: "application/json",
+            headers: getAuthHeaders(),
+            data: JSON.stringify({ isPublished: isPublished }),
+            success: load,
+            error: function (xhr) { if (!onAuthError(xhr)) alertBox("Could not update the question."); }
+        });
+    }
+
+    $("#qaTabs .nav-link").on("click", function () {
+        $("#qaTabs .nav-link").removeClass("active");
+        $(this).addClass("active");
+        status = $(this).data("status");
+        load();
+    });
+
+    load();
+})();
+</script>

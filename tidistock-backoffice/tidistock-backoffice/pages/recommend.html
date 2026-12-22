@@ -286,7 +286,7 @@
             </div>
 
             <div class="mt-3 d-flex justify-content-between">
-                <a href="https://www.tradingview.com/chart/?symbol=NSE%3A${item.stockSymbol}"
+                <a href="https://www.tradingview.com/chart/?symbol=${item.exchange === 'BSE' ? 'BSE' : 'NSE'}%3A${item.stockSymbol}"
                    target="_blank"
                    class="btn btn-sm btn-outline-primary">Chart</a>
 

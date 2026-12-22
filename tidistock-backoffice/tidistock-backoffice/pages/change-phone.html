@@ -1,0 +1,175 @@
+<h3 class="mb-3 fw-bold text-center">Change Phone Number</h3>
+<div class="container-fluid shadow-sm p-3 rounded bg-white" style="max-width: 900px; margin: 0 auto;">
+
+    <form id="phoneLookupForm" class="row g-3 align-items-end mb-2">
+        <div class="col-md-5">
+            <label for="oldPhoneInput" class="form-label">Old Phone Number</label>
+            <input type="text" id="oldPhoneInput" class="form-control" placeholder="e.g. 8095537555" maxlength="13" required>
+        </div>
+        <div class="col-md-5">
+            <label for="newPhoneInput" class="form-label">New Phone Number</label>
+            <input type="text" id="newPhoneInput" class="form-control" placeholder="e.g. 9008101400" maxlength="13" required>
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-primary w-100">Check</button>
+        </div>
+    </form>
+
+    <div id="changePhoneResult" class="mt-4"></div>
+</div>
+
+<style>
+    .account-card {
+        border: 1px solid #dee2e6;
+        border-radius: 10px;
+        padding: 1rem;
+        height: 100%;
+    }
+    .account-card h6 {
+        font-weight: 700;
+        margin-bottom: 0.75rem;
+    }
+    .account-card .row-line {
+        display: flex;
+        justify-content: space-between;
+        padding: 3px 0;
+        border-bottom: 1px dashed #eee;
+        font-size: 0.9rem;
+    }
+    .account-card .row-line span:first-child {
+        color: #6c757d;
+    }
+</style>
+
+<script>
+    $(document).ready(function () {
+        let lastOldPhone = null;
+        let lastNewPhone = null;
+        let lastHasCollision = false;
+
+        function accountCardHtml(account, label, badgeClass) {
+            if (!account) {
+                return `<div class="account-card text-center text-muted">No account</div>`;
+            }
+            const sub = account.isSubscribed
+                ? `${account.subscriptionType || '-'} (active till ${account.expirationDate ? new Date(account.expirationDate).toLocaleDateString() : '-'})`
+                : 'Not subscribed';
+            const activityTotal = account.activity
+                ? Object.values(account.activity).reduce((a, b) => a + b, 0)
+                : 0;
+
+            return `
+                <div class="account-card">
+                    <h6><span class="badge ${badgeClass}">${label}</span> ${account.firstName || ''} ${account.lastName || ''}</h6>
+                    <div class="row-line"><span>Phone</span><span>${account.username}</span></div>
+                    <div class="row-line"><span>Email</span><span>${account.email || '-'}</span></div>
+                    <div class="row-line"><span>Signed up</span><span>${new Date(account.dateCreated).toLocaleDateString()}</span></div>
+                    <div class="row-line"><span>Wallet Balance</span><span>&#8377;${account.walletBalance ?? '-'}</span></div>
+                    <div class="row-line"><span>Subscription</span><span>${sub}</span></div>
+                    <div class="row-line"><span>Activity (orders/redemptions/comments)</span><span>${activityTotal}</span></div>
+                </div>
+            `;
+        }
+
+        $('#phoneLookupForm').on('submit', function (e) {
+            e.preventDefault();
+            const oldPhone = $('#oldPhoneInput').val().trim();
+            const newPhone = $('#newPhoneInput').val().trim();
+            if (!oldPhone || !newPhone) return;
+
+            lastOldPhone = oldPhone;
+            lastNewPhone = newPhone;
+
+            showLoading();
+            $.ajax({
+                url: localStorage.getItem("url").replace(/\/$/, "") + "/api/admin/change_phone_number",
+                method: "POST",
+                contentType: "application/json",
+                headers: getAuthHeaders(),
+                data: JSON.stringify({oldPhone: oldPhone, newPhone: newPhone}),
+                success: function (res) {
+                    renderPreview(res.data);
+                },
+                error: function (xhr) {
+                    if (xhr.status === 401) {
+                        localStorage.clear();
+                        window.location.href = "login.html";
+                        return;
+                    }
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not look up these numbers.";
+                    $('#changePhoneResult').html(`<div class="alert alert-danger">${msg}</div>`);
+                },
+                complete: function () {
+                    setTimeout(hideLoading, 200);
+                }
+            });
+        });
+
+        function renderPreview(data) {
+            lastHasCollision = !!data.hasCollision;
+
+            let html = `<div class="row g-3">`;
+            html += `<div class="col-md-6">${accountCardHtml(data.oldAccount, 'Current account', 'bg-secondary')}</div>`;
+
+            if (lastHasCollision) {
+                html += `<div class="col-md-6">${accountCardHtml(data.collidingAccount, 'Already using new number', 'bg-warning text-dark')}</div>`;
+                html += `</div>`;
+                html += `
+                    <div class="alert alert-warning mt-3">
+                        <strong>${lastNewPhone}</strong> already belongs to a different account. Review both accounts above.
+                        Confirming will <strong>swap</strong> the numbers: the account above using ${lastNewPhone} will be
+                        moved to the freed-up ${lastOldPhone}, and the current account will take ${lastNewPhone}.
+                        Nothing is deleted.
+                    </div>
+                    <div class="text-end">
+                        <button id="confirmSwapBtn" class="btn btn-warning">Confirm Swap</button>
+                    </div>
+                `;
+            } else {
+                html += `</div>`;
+                html += `
+                    <div class="alert alert-success mt-3"><strong>${lastNewPhone}</strong> is available.</div>
+                    <div class="text-end">
+                        <button id="confirmUpdateBtn" class="btn btn-primary">Confirm Update</button>
+                    </div>
+                `;
+            }
+
+            $('#changePhoneResult').html(html);
+        }
+
+        $('#changePhoneResult').on('click', '#confirmUpdateBtn, #confirmSwapBtn', function () {
+            const isSwap = $(this).attr('id') === 'confirmSwapBtn';
+            showLoading();
+            $.ajax({
+                url: localStorage.getItem("url").replace(/\/$/, "") + "/api/admin/change_phone_number",
+                method: "POST",
+                contentType: "application/json",
+                headers: getAuthHeaders(),
+                data: JSON.stringify({
+                    oldPhone: lastOldPhone,
+                    newPhone: lastNewPhone,
+                    execute: true,
+                    resolution: isSwap ? 'swap' : undefined
+                }),
+                success: function () {
+                    toastr.success("Phone number updated successfully.");
+                    $('#changePhoneResult').html('');
+                    $('#phoneLookupForm')[0].reset();
+                },
+                error: function (xhr) {
+                    if (xhr.status === 401) {
+                        localStorage.clear();
+                        window.location.href = "login.html";
+                        return;
+                    }
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not update phone number.";
+                    toastr.error(msg);
+                },
+                complete: function () {
+                    setTimeout(hideLoading, 200);
+                }
+            });
+        });
+    });
+</script>

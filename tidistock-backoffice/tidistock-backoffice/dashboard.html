@@ -149,7 +149,9 @@
 
         $(document).ready(function(){
             checkAuth();
-            loadPage('home');
+            // Deep links such as dashboard.html?page=askmanoj (from the Ask Manoj email)
+            var wanted = new URLSearchParams(window.location.search).get('page');
+            loadPage(/^[a-z-]+$/.test(wanted || '') ? wanted : 'home');
 
             $("#logoutBtn").click(function(){
                 localStorage.removeItem("token");
@@ -195,6 +197,9 @@
                     <a class="nav-link" href="#" onclick="loadPage('users')">Users</a>
                 </li>
                 <li class="nav-item">
+                    <a class="nav-link" href="#" onclick="loadPage('change-phone')">Change Phone Number</a>
+                </li>
+                <li class="nav-item">
                     <a class="nav-link" href="#" onclick="loadPage('recommend')">Stock Recommendation</a>
                 </li>
                 <li class="nav-item">
@@ -214,6 +219,9 @@
                 </li>
                 <li class="nav-item">
                     <a class="nav-link" href="#" onclick="loadPage('demat')">Demat Bazaar</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link" href="#" onclick="loadPage('askmanoj')">Ask Manoj</a>
                 </li>
             </ul>
             <button id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
