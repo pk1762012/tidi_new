@@ -60,7 +60,7 @@ class MarketPageState extends State<MarketPage>
   static const List<String> _fallbackBannerAssets = [
     "assets/images/tidi_banner1.png",
     "assets/images/tidi_banner2.png",
-    "assets/images/tidi_banner3.png",
+    // tidi_banner3 ("Enjoy Free Strategy Builder") removed: not launched yet.
   ];
 
   final FlutterSecureStorage secureStorage = const FlutterSecureStorage();
