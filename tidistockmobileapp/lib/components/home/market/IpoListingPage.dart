@@ -828,7 +828,6 @@ class _IpoListingPageState extends State<IpoListingPage>
                       Expanded(
                         child: _infoBox("Price", ipo['priceRange'] ?? "-"),
                       ),
-                      Expanded(child: _gmpBox(ipo)),
                     ],
                   ),
 
@@ -871,12 +870,6 @@ class _IpoListingPageState extends State<IpoListingPage>
   // ==========================================================
   // GMP WIDGET
   // ==========================================================
-
-  Widget _gmpBox(dynamic ipo) {
-    final gmpDisplay = _getGmpDisplay(ipo);
-    // Show as "Est. Listing" (expected listing price) instead of raw GMP value
-    return _infoBox("Est. Listing", gmpDisplay == "-" ? "N/A" : gmpDisplay);
-  }
 
   // ==========================================================
   // BOTTOM SHEET
@@ -942,9 +935,8 @@ class _IpoListingPageState extends State<IpoListingPage>
                           _infoRow("Symbol", ipo['symbol']),
                         _infoRow("Price Range", ipo['priceRange'] ?? "-"),
 
-                        // Expected Listing Price & GMP
+                        // GMP only; no estimated listing price is shown.
                         if (gmpDisplay != "-") ...[
-                          _infoRow("Est. Listing Price", gmpDisplay),
                           Builder(
                             builder: (_) {
                               final gmpVal = _getGmpValue(ipo);
