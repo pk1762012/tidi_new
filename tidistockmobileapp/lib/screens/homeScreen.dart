@@ -7,6 +7,8 @@ import 'package:tidistockmobileapp/theme/theme.dart';
 import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import '../components/home/AcademyPage.dart';
+import '../components/home/HomeV2Sections.dart';
+import '../components/home/market/FundamentalScansScreen.dart';
 import '../components/home/advisory/StockRecommendationScreen.dart';
 import '../components/home/portfolio/ModelPortfolioListPage.dart';
 import '../config/app_config.dart';
@@ -44,16 +46,22 @@ class HomeScreenState extends State<HomeScreen> {
   final List<Widget> pages = const [
     MarketPage(),
     StockRecommendationScreen(),
+    FundamentalScansScreen(embedded: true),
     AcademyPage(),
     ProfilePage(),
   ];
 
+  static const int _scansTab = 2;
+  static const int _learnTab = 3;
+  static const int _profileTab = 4;
+
   // Mapping for menu text based on page
   final Map<int, String> _menuMap = {
-    0: 'Market',
-    1: 'Recommendations',
-    2: 'Academy',
-    3: 'Profile',
+    0: 'Home',
+    1: 'Invest',
+    2: 'Scans',
+    3: 'Learn',
+    4: 'Profile',
   };
 
   // Floating rebalance alert state
@@ -109,6 +117,11 @@ class HomeScreenState extends State<HomeScreen> {
     }
 
     // Check server-driven promotional bottom-sheet overlay once per launch
+    // One-time "What's new" sheet after an update; skip the promo that launch.
+    if (mounted && !_promoChecked) {
+      await NewBadges.load();
+      if (mounted && await showWhatsNewSheet(context)) _promoChecked = true;
+    }
     if (mounted && !_promoChecked) {
       _promoChecked = true;
       await PromoOverlaySheet.maybeShow(
@@ -116,8 +129,8 @@ class HomeScreenState extends State<HomeScreen> {
         onOpenAcademyTab: () {
           if (!mounted) return;
           setState(() {
-            currentIndex = 2;
-            currentMenu = _menuMap[2];
+            currentIndex = _learnTab;
+            currentMenu = _menuMap[_learnTab];
           });
         },
       );
@@ -211,14 +224,14 @@ class HomeScreenState extends State<HomeScreen> {
         NotificationInboxService.refreshUnreadCount();
       },
       onProfileTap: () => setState(() {
-        if (currentIndex == 3) {
+        if (currentIndex == _profileTab) {
           // Toggle back to previous tab
           currentIndex = _previousIndex;
           currentMenu = _menuMap[_previousIndex];
         } else {
           _previousIndex = currentIndex;
-          currentIndex = 3;
-          currentMenu = _menuMap[3];
+          currentIndex = _profileTab;
+          currentMenu = _menuMap[_profileTab];
         }
       }),
       child: Scaffold(
@@ -413,9 +426,10 @@ class HomeScreenState extends State<HomeScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          _navItem(FeatherIcons.activity, 'Market', 0),
-          _navItem(FeatherIcons.target, 'Recommendations', 1),
-          _navItem(FeatherIcons.bookOpen, 'Academy', 2),
+          _navItem(FeatherIcons.home, 'Home', 0),
+          _navItem(FeatherIcons.target, 'Invest', 1),
+          _navItem(FeatherIcons.search, 'Scans', _scansTab),
+          _navItem(FeatherIcons.bookOpen, 'Learn', _learnTab),
         ],
       ),
     );
@@ -431,6 +445,7 @@ class HomeScreenState extends State<HomeScreen> {
           borderRadius: BorderRadius.circular(12),
           onTap: () {
             HapticFeedback.selectionClick();
+            if (index == _scansTab) NewBadges.markSeen('scans');
             setState(() {
               currentIndex = index;
               currentMenu = _menuMap[index]; // update menu text
@@ -441,13 +456,36 @@ class HomeScreenState extends State<HomeScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  child: Icon(
-                    icon,
-                    size: active ? 26 : 22,
-                    color: active ? lightColorScheme.primary : Colors.black,
-                  ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(
+                        icon,
+                        size: active ? 26 : 22,
+                        color: active ? lightColorScheme.primary : Colors.black,
+                      ),
+                    ),
+                    if (index == _scansTab)
+                      Positioned(
+                        right: -4,
+                        top: -2,
+                        child: ValueListenableBuilder<Set<String>>(
+                          valueListenable: NewBadges.seen,
+                          builder: (_, seen, __) => seen.contains('scans')
+                              ? const SizedBox.shrink()
+                              : Container(
+                                  width: 9,
+                                  height: 9,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF16A34A),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(

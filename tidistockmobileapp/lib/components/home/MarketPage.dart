@@ -36,6 +36,7 @@ import 'market/WatchlistAlertsScreen.dart';
 import 'market/calculators/FinancialCalculatorsPage.dart';
 import 'news/NewsScreen.dart';
 import 'portfolio/ModelPortfolioListPage.dart';
+import 'HomeV2Sections.dart';
 import 'profile/SubscriptionPlanScreen.dart';
 
 class MarketPage extends StatefulWidget {
@@ -78,6 +79,7 @@ class MarketPageState extends State<MarketPage>
   @override
   void initState() {
     super.initState();
+    NewBadges.load();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       verifyDeviceFcmIfNeeded(context);
@@ -321,7 +323,7 @@ class MarketPageState extends State<MarketPage>
         return ValueListenableBuilder<AppRemoteConfig>(
           valueListenable: AppConfigService.instance.configNotifier,
           builder: (context, remoteConfig, _) {
-            final orderedSections = remoteConfig.orderedVisibleSectionKeys();
+            final orderedSections = _orderForMember(remoteConfig.orderedVisibleSectionKeys());
 
             return Scaffold(
               backgroundColor: Colors.transparent,
@@ -369,6 +371,22 @@ class MarketPageState extends State<MarketPage>
     );
   }
 
+  /// Subscribers see their portfolio and today's picks first; the plans
+  /// card drops below (as "Explore TIDI model portfolios").
+  List<String> _orderForMember(List<String> keys) {
+    if (!isPaidMember) return keys;
+    const top = ['portfolio_summary', 'picks', 'whats_new'];
+    final out = <String>[
+      for (final k in top) if (keys.contains(k)) k,
+      for (final k in keys) if (!top.contains(k) && k != 'plans') k,
+    ];
+    if (keys.contains('plans')) {
+      final at = out.indexOf('market_pulse');
+      out.insert(at >= 0 ? at : out.length, 'plans');
+    }
+    return out;
+  }
+
   List<Widget> _buildSection(
     String key,
     AppRemoteConfig config,
@@ -380,6 +398,17 @@ class MarketPageState extends State<MarketPage>
     final hasExplicitEngagement = allOrderedSections.contains('community_engagement');
 
     switch (key) {
+      case 'whats_new':
+        return [WhatsNewSpotlight(key: ValueKey('wn$isPaidMember'), compact: isPaidMember)];
+      case 'plans':
+        return [HomePlansCard(key: ValueKey('pl$isPaidMember'), subscriber: isPaidMember)];
+      case 'picks':
+        return [HomePicksCard(key: ValueKey('pk$isPaidMember'), isPaid: isPaidMember)];
+      case 'scan_of_day':
+        if (!config.features.showFundamentalScans) return const [];
+        return [const ScanOfTheDayCard()];
+      case 'explore':
+        return [const ExploreGrid()];
       case 'banners':
         return [_autoScrollingBanner(context, config.banners, lang)];
       case 'advisory_teasers':
@@ -388,6 +417,7 @@ class MarketPageState extends State<MarketPage>
       case 'morning_briefing':
         if (!config.features.showMorningBriefing) return const [];
         return [
+          if (allOrderedSections.contains('scan_of_day')) todayHeader(),
           _buildMorningBriefingCard(context, lang, config.features.showInsightShare),
           if (!hasExplicitPoll) const MarketPulsePollCard(),
         ];

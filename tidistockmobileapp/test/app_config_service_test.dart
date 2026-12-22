@@ -18,10 +18,12 @@ void main() {
       expect(cfg.banners, isEmpty);
       expect(cfg.features.showIpo, isTrue);
       expect(cfg.features.showStrategyBuilder, isFalse);
-      expect(cfg.orderedVisibleSectionKeys(), contains('banners'));
-      expect(cfg.orderedVisibleSectionKeys(), contains('advisory_teasers'));
+      // Home v2: what's new, plans and picks lead; footer stays last.
+      expect(cfg.orderedVisibleSectionKeys().take(4).toList(),
+          ['whats_new', 'plans', 'picks', 'banners']);
       expect(cfg.orderedVisibleSectionKeys(), contains('morning_briefing'));
-      expect(cfg.orderedVisibleSectionKeys(), contains('fundamental_scans'));
+      expect(cfg.orderedVisibleSectionKeys(), contains('scan_of_day'));
+      expect(cfg.orderedVisibleSectionKeys(), contains('explore'));
       expect(cfg.orderedVisibleSectionKeys().last, 'sebi_footer');
     });
 

@@ -15,7 +15,14 @@ import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 /// dynamic `filterSpecs` sliders, sort), 1-tap Watchlist bookmark, 1-tap
 /// Stock Chart, and side-by-side Compare (up to 3 stocks).
 class FundamentalScansScreen extends StatefulWidget {
-  const FundamentalScansScreen({super.key});
+  const FundamentalScansScreen({super.key, this.initialScanId, this.embedded = false});
+
+  /// Scan to open expanded (e.g. "Scan of the day" on Home).
+  final String? initialScanId;
+
+  /// True when shown as the Scans tab inside HomeScreen, which already
+  /// provides the app bar: render the body without CustomScaffold.
+  final bool embedded;
 
   @override
   State<FundamentalScansScreen> createState() => _FundamentalScansScreenState();
@@ -60,6 +67,11 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
       _scans = scans;
       _isPro = isPro;
       _loading = false;
+      if (_expandedScanId == null &&
+          widget.initialScanId != null &&
+          scans.any((s) => s.id == widget.initialScanId)) {
+        _expandedScanId = widget.initialScanId;
+      }
       if (_expandedScanId == null && scans.isNotEmpty) {
         final firstFree = scans.firstWhere(
           (s) => s.isFree,
@@ -787,12 +799,7 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
         final proCount = _scans.where((s) => !s.isFree).length;
         final badgeCount = _filterState.activeFilterCount;
 
-        return CustomScaffold(
-          allowBackNavigation: true,
-          displayActions: false,
-          imageUrl: null,
-          menu: isKn ? 'ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು' : 'Fundamental Scans',
-          child: Column(
+        final content = Column(
             children: [
               Expanded(
                 child: RefreshIndicator(
@@ -1218,7 +1225,14 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                   ),
                 ),
             ],
-          ),
+          );
+        if (widget.embedded) return content;
+        return CustomScaffold(
+          allowBackNavigation: true,
+          displayActions: false,
+          imageUrl: null,
+          menu: isKn ? 'ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್‌ಗಳು' : 'Fundamental Scans',
+          child: content,
         );
       },
     );
