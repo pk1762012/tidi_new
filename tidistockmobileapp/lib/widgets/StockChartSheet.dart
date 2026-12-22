@@ -26,7 +26,7 @@ class StockChartSheet extends StatefulWidget {
     this.title,
   });
 
-  /// Opens the interactive Stock Chart & XBRL Fundamentals modal sheet.
+  /// Opens the interactive Stock Chart & Fundamentals modal sheet.
   ///
   /// Pass either a single [symbol] (with optional [exchange] and [lastPrice])
   /// or a multi-stock [stocks] list (e.g. from a Model Portfolio) to show
@@ -927,7 +927,7 @@ class _StockChartSheetState extends State<StockChartSheet> {
                       label: 'Results Filed',
                       value: stats.filingDate ?? '—',
                       subtitle: stats.consolidated == null
-                          ? 'XBRL Filing'
+                          ? 'Exchange filing'
                           : (stats.consolidated!
                               ? 'Consolidated'
                               : 'Standalone'),
@@ -1410,19 +1410,19 @@ class _StockChartSheetState extends State<StockChartSheet> {
       case 'unknown_symbol':
         return isCandles
             ? 'Price history is not mapped for this symbol.'
-            : 'XBRL filings are not mapped for this symbol.';
+            : 'Fundamentals are not available for this symbol yet.';
       case 'provider_unreachable':
         return 'Unable to reach market data service. Check your connection and retry.';
       case 'store_unavailable':
-        return 'Quarterly XBRL results are temporarily unavailable.';
+        return 'Quarterly fundamentals are temporarily unavailable.';
       case 'no_filings':
-        return 'No quarterly XBRL filings available for this stock yet.';
+        return 'No quarterly fundamentals available for this stock yet.';
       case 'no_data':
         return 'No candle history available for the selected interval.';
       default:
         return isCandles
             ? 'Price chart data is currently unavailable.'
-            : 'Quarterly XBRL results are not available for this stock.';
+            : 'Quarterly fundamentals are not available for this stock.';
     }
   }
 }

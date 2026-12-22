@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:ui';
@@ -124,16 +125,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
       color: Colors.transparent,
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 1),
-            child: Text(
-              "As on: $_cachedLatestDate",
-              style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.black),
-            ),
-          ),
           _buildTrendDashboard(),
           const SizedBox(height: 16),
           _buildUnifiedTechnicalSections(),
@@ -197,8 +188,10 @@ class _StockScannerSectionState extends State<StockScannerSection>
           ),
         ),
         const SizedBox(height: 4),
-        const Text(
-          "Based on F&O stocks EOD data",
+        Text(
+          _cachedLatestDate.toString().isEmpty
+              ? "Based on F&O stocks EOD data"
+              : "Based on F&O stocks EOD data · As on $_cachedLatestDate",
           style: TextStyle(
             color: Colors.black54,
             fontSize: 11,
@@ -682,7 +675,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
       }
     }
 
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -940,7 +933,7 @@ class _StockScannerSectionState extends State<StockScannerSection>
     s['Patterns'] != null &&
         (s['Patterns'] as Map<String, dynamic>).containsKey(pattern)).toList();
 
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,

@@ -1016,22 +1016,6 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                   children: [
                     Expanded(child: Text(_stockSummary!['stock_name'] ?? 'N/A',
                         style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.black))),
-                    if (!isIndexSymbol(widget.symbol))
-                      IconButton(
-                        tooltip: 'Candlestick Chart & XBRL Results',
-                        icon: const Icon(
-                          Icons.candlestick_chart_rounded,
-                          color: Color(0xFF1D4ED8),
-                        ),
-                        onPressed: () {
-                          StockChartSheet.open(
-                            context,
-                            symbol: widget.symbol,
-                            exchange: 'NSE',
-                            lastPrice: (_technicalData?['last_close'] as num?)?.toDouble(),
-                          );
-                        },
-                      ),
                     IconButton(
                       icon: const Icon(Icons.info_outline, color: Colors.black54),
                       onPressed: () {
@@ -1156,7 +1140,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                                   ),
                                   SizedBox(width: 6),
                                   Text(
-                                    'Chart & XBRL',
+                                    'Chart & Fundamentals',
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,
@@ -1167,37 +1151,29 @@ class _StockDetailScreenState extends State<StockDetailScreen> with SingleTicker
                               ),
                             ),
                           ),
-                        const SizedBox(height: 6),
-                        GestureDetector(
-                          onTap: () {
-                            Navigator.push(
+                        // Indices have no fundamentals: one plain chart link.
+                        if (isIndexSymbol(widget.symbol))
+                          GestureDetector(
+                            onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (_) =>
-                                    StockChartPage(symbol: widget.symbol),
+                                builder: (_) => StockChartPage(symbol: widget.symbol),
                               ),
-                            );
-                          },
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.bar_chart,
-                                size: 17,
-                                color: Colors.black54,
-                              ),
-                              SizedBox(width: 5),
-                              Text(
-                                'TradingView',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ],
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.candlestick_chart_rounded,
+                                    size: 16, color: Color(0xFF1D4ED8)),
+                                SizedBox(width: 6),
+                                Text('Chart',
+                                    style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF1D4ED8))),
+                              ],
+                            ),
                           ),
-                        ),
                       ],
                     ),
                     /// LEFT: Badges

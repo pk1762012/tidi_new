@@ -786,3 +786,262 @@ class _RangeBar extends StatelessWidget {
     );
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// Technical scanner: same row facts and details sheet style
+// ─────────────────────────────────────────────────────────────────────────
+double? techNum(dynamic v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+
+Color trendColor(String trend) {
+  final t = trend.toLowerCase();
+  if (t.contains('bull')) return _up;
+  if (t.contains('bear')) return _down;
+  return _muted;
+}
+
+/// Short facts for a technical-scanner row.
+List<String> technicalRowFacts(Map stock) {
+  final rsi = techNum(stock['RSI_14']);
+  final hi = techNum(stock['52_Week_High']);
+  final px = techNum(stock['Last_Close']);
+  final patterns = stock['Patterns'] is Map ? (stock['Patterns'] as Map).length : 0;
+  return [
+    if ((stock['Trend'] ?? '').toString().isNotEmpty) stock['Trend'].toString(),
+    if (rsi != null) 'RSI ${rsi.toStringAsFixed(0)}',
+    if (hi != null && px != null && hi > 0)
+      (hi - px) / hi * 100 <= 0.5
+          ? 'Near 52W high'
+          : '${((hi - px) / hi * 100).toStringAsFixed(0)}% below 52W high',
+    if (patterns > 0) '$patterns pattern${patterns == 1 ? '' : 's'}',
+  ];
+}
+
+Future<void> showTechnicalStockSheet(BuildContext context, Map stock) {
+  final isKn = AppConfigService.instance.languageNotifier.value == 'kn';
+  final symbol = (stock['Symbol'] ?? '').toString();
+  final name = (stock['name'] ?? '').toString();
+  final trend = (stock['Trend'] ?? '').toString();
+  final px = techNum(stock['Last_Close']);
+  final chg = techNum(stock['percentage_change']);
+  final lo = techNum(stock['52_Week_Low']);
+  final hi = techNum(stock['52_Week_High']);
+  final rsi = techNum(stock['RSI_14']);
+  final macd = techNum(stock['MACD']);
+  final vol = techNum(stock['Volume']);
+  String n(dynamic v, [int dec = 2]) => techNum(v) == null ? '—' : techNum(v)!.toStringAsFixed(dec);
+  String vols(double? v) => v == null
+      ? '—'
+      : v >= 1e7
+          ? '${(v / 1e7).toStringAsFixed(2)} Cr'
+          : v >= 1e5
+              ? '${(v / 1e5).toStringAsFixed(2)} L'
+              : v.toStringAsFixed(0);
+
+  final metrics = <(String, String, String)>[
+    ('RSI 14', n(rsi, 1),
+        rsi == null ? '' : rsi > 70 ? 'Above 70: overbought zone' : rsi < 30 ? 'Below 30: oversold zone' : 'Between 30 and 70'),
+    ('MACD', n(macd), macd == null ? '' : macd >= 0 ? 'Above zero: upward momentum' : 'Below zero: downward momentum'),
+    ('EMA 20', n(stock['EMA_20']), '20-day exponential average'),
+    ('SMA 20', n(stock['SMA_20']), '20-day simple average'),
+    ('SMA 50', n(stock['SMA_50']), '50-day simple average'),
+    ('Pivot', n(stock['Pivot']), 'Reference level for today'),
+    ('R1', n(stock['R1']), 'First resistance level'),
+    ('S1', n(stock['S1']), 'First support level'),
+    ('BB upper', n(stock['BB_upper']), 'Upper Bollinger band'),
+    ('Volume', vols(vol), 'Shares traded last session'),
+  ];
+  final patterns = stock['Patterns'] is Map
+      ? Map<String, dynamic>.from(stock['Patterns'] as Map)
+      : <String, dynamic>{};
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (ctx) => DraggableScrollableSheet(
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (_, controller) => ListView(
+        controller: controller,
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                  color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(4)),
+            ),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(cleanSymbol(symbol),
+                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: _ink)),
+                    if (name.isNotEmpty)
+                      Text(name, style: const TextStyle(fontSize: 12, color: _muted)),
+                    if (trend.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('Trend: $trend',
+                            style: TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w700, color: trendColor(trend))),
+                      ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(fmtPrice(px),
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _ink)),
+                  if (chg != null)
+                    Text('${chg >= 0 ? '+' : ''}${chg.toStringAsFixed(2)}%',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700, color: chg >= 0 ? _up : _down)),
+                ],
+              ),
+            ],
+          ),
+          if (lo != null && hi != null && px != null) ...[
+            const SizedBox(height: 14),
+            _RangeBar(low: lo, high: hi, value: px, isKn: isKn),
+          ],
+          if (patterns.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(isKn ? 'ಕ್ಯಾಂಡಲ್‌ಸ್ಟಿಕ್ ಪ್ಯಾಟರ್ನ್‌ಗಳು' : 'Candlestick patterns',
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _ink)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final e in patterns.entries)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: trendColor('${e.value}').withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text('${e.key} · ${e.value}',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: trendColor('${e.value}'))),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
+          Text(isKn ? 'ಮುಖ್ಯ ಅಂಕಿಅಂಶಗಳು' : 'Key numbers',
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _ink)),
+          const SizedBox(height: 8),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 2.5,
+            children: [
+              for (final m in metrics)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(m.$1,
+                                style: const TextStyle(
+                                    fontSize: 10.5, fontWeight: FontWeight.w700, color: _muted)),
+                          ),
+                          Text(m.$2,
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w800, color: _ink)),
+                        ],
+                      ),
+                      Text(m.$3,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8))),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: symbol.isEmpty
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          StockChartSheet.open(context,
+                              symbol: symbol, exchange: 'NSE', lastPrice: px);
+                        },
+                  icon: const Icon(Icons.candlestick_chart_rounded, size: 16),
+                  label: Text(isKn ? 'ಚಾರ್ಟ್' : 'Chart'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _ink,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ValueListenableBuilder<List<WatchlistItem>>(
+                  valueListenable: AppConfigService.instance.watchlistNotifier,
+                  builder: (_, __, ___) {
+                    final saved = AppConfigService.instance.isWatchlisted(symbol);
+                    return OutlinedButton.icon(
+                      onPressed: () => AppConfigService.instance.toggleWatchlistSymbol(
+                        symbol,
+                        exchange: 'NSE',
+                        companyName: name,
+                        sector: '',
+                        ltp: px,
+                      ),
+                      icon: Icon(saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                          size: 16),
+                      label: Text(saved
+                          ? (isKn ? 'ಸೇವ್ ಆಗಿದೆ' : 'Saved')
+                          : (isKn ? 'ವಾಚ್‌ಲಿಸ್ಟ್' : 'Watchlist')),
+                      style: _outlined(),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Technical readings as of ${stock['date'] ?? 'the last session'}. Educational information, not a recommendation.',
+            style: const TextStyle(fontSize: 10.5, fontStyle: FontStyle.italic, color: _muted),
+          ),
+        ],
+      ),
+    ),
+  );
+}

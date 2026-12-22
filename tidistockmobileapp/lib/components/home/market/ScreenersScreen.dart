@@ -43,7 +43,7 @@ class _ScreenersScreenState extends State<ScreenersScreen>
 
     screenerOptions.addAll([
       {
-        'title': 'TIDI’s Top 10 Scans',
+        'title': 'Top 10 TIDI Screeners',
         'description': 'Fundamental scans: see which stocks pass, tap for details, compare up to 4',
         'icon': Icons.fact_check_outlined,
         'color': const Color(0xFF15803D),

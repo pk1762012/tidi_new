@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,6 +16,9 @@ class MarketIndexBar extends StatefulWidget {
   final bool hasError;
   final VoidCallback? onRetry;
 
+  /// Kyzen-style strip of see-through cards for a dark/gradient header.
+  final bool strip;
+
   const MarketIndexBar({
     super.key,
     required this.nifty,
@@ -27,6 +31,7 @@ class MarketIndexBar extends StatefulWidget {
     this.isLoading = false,
     this.hasError = false,
     this.onRetry,
+    this.strip = false,
   });
 
   @override
@@ -86,7 +91,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
   // ================= Bottom Sheet for Other Indices =================
   void _openOtherIndicesSheet() {
     HapticFeedback.selectionClick();
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -312,6 +317,7 @@ class _MarketIndexBarState extends State<MarketIndexBar>
   @override
   Widget build(BuildContext context) {
     final bool showData = !widget.isLoading && !widget.hasError;
+    if (widget.strip) return _buildStrip(showData);
 
     return Column(
       children: [
@@ -404,6 +410,53 @@ class _MarketIndexBarState extends State<MarketIndexBar>
             ),
           ),
       ],
+    );
+  }
+
+  // ================= Header strip (on the blue home header) =================
+  Widget _buildStrip(bool showData) {
+    final cards = <(String, String, double, double)>[
+      ('Nifty 50', 'NIFTY', widget.nifty, widget.niftyChange),
+      ('Bank Nifty', 'BANKNIFTY', widget.bankNifty, widget.bankNiftyChange),
+      if (widget.sensex > 0) ('Sensex', 'SENSEX', widget.sensex, widget.sensexChange),
+      for (final e in widget.otherIndices.entries)
+        if (e.key != 'SENSEX') (e.key, e.key, e.value['cmp'] ?? 0, e.value['change'] ?? 0),
+    ];
+    // Original TIDI look (white cards, black figures, tinted change pill),
+    // laid out left to right so every index is one swipe away.
+    return SizedBox(
+      height: 112,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(2, 4, 2, 10),
+        itemCount: cards.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (_, i) {
+          final c = cards[i];
+          final loading = c.$3 == 0;
+          return InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: showData && !loading ? () => _openTradingView(c.$2) : null,
+            child: Container(
+              width: 158,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 4)),
+                ],
+              ),
+              child: _buildIndexCard(
+                title: c.$1.toUpperCase(),
+                value: c.$3,
+                change: c.$4,
+                loading: loading,
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 

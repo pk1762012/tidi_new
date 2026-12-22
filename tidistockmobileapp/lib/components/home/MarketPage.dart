@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'market/ScansHub.dart' show ScansNav;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -12,7 +13,6 @@ import 'package:tidistockmobileapp/service/AppConfigService.dart';
 import 'package:tidistockmobileapp/service/BriefingAudioController.dart';
 import 'package:tidistockmobileapp/service/CacheService.dart';
 import 'package:tidistockmobileapp/service/SubscriptionService.dart';
-import 'package:tidistockmobileapp/widgets/ChartOfTheDayCard.dart';
 import 'package:tidistockmobileapp/widgets/MarketPulsePollCard.dart';
 import 'package:tidistockmobileapp/widgets/PortfolioSummaryCard.dart';
 import 'package:tidistockmobileapp/widgets/SebiComplianceFooter.dart';
@@ -286,10 +286,7 @@ class MarketPageState extends State<MarketPage>
         break;
       case 'fundamental_scans':
       case 'scans':
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const FundamentalScansScreen()),
-        );
+        ScansNav.open();
         break;
       case 'workshop':
         Navigator.push(
@@ -338,18 +335,24 @@ class MarketPageState extends State<MarketPage>
                         AppConfigService.instance.fetchLatestBriefing(),
                         AppConfigService.instance.fetchTodayPoll(),
                         AppConfigService.instance.fetchWatchlist(),
-                        AppConfigService.instance.fetchAlerts(),
                         loadSubscriptionStatus(),
                       ]);
                     },
                     child: SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+                      padding: const EdgeInsets.only(bottom: 6),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (remoteConfig.features.showLanguageToggle)
-                            _buildLanguageHeaderRow(lang),
+                          Padding(
+                            // Keyed by language: the home cards are const
+                            // widgets and must rebuild when it changes.
+                            key: ValueKey('home-$lang'),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                          const SizedBox(height: 6),
                           for (final sectionKey in orderedSections)
                             ..._buildSection(
                               sectionKey,
@@ -357,6 +360,9 @@ class MarketPageState extends State<MarketPage>
                               lang,
                               orderedSections,
                             ),
+                              ],
+                            ),
+                          ),
                           const SizedBox(height: 16),
                         ],
                       ),
@@ -416,7 +422,9 @@ class MarketPageState extends State<MarketPage>
           ),
         ];
       case 'banners':
-        return [_autoScrollingBanner(context, config.banners, lang)];
+        // Removed (Pratik, 22 Dec): the Pro offer with Manoj's photo is now
+        // the first slide of the "New in TIDI" card.
+        return const [];
       case 'advisory_teasers':
         if (!config.features.showAdvisoryTeasers) return const [];
         return [_buildAdvisoryTeasersSection(context, lang)];
@@ -433,8 +441,8 @@ class MarketPageState extends State<MarketPage>
         return [
           RepaintBoundary(
             child: Container(
-              margin: const EdgeInsets.only(bottom: 14),
-              child: const MarketDataWidget(),
+              margin: const EdgeInsets.only(bottom: 8),
+              child: const MarketDataWidget(strip: true),
             ),
           ),
         ];
@@ -448,12 +456,12 @@ class MarketPageState extends State<MarketPage>
           if (config.features.showFundamentalScans)
             _buildFundamentalScansEntryCard(context, lang),
           if (!hasExplicitEngagement) _buildPhase3EntryCardsRow(context, lang),
-          if (!hasExplicitChart) const ChartOfTheDayCard(),
         ];
       case 'community_engagement':
         return [_buildPhase3EntryCardsRow(context, lang)];
       case 'chart_of_the_day':
-        return [const ChartOfTheDayCard()];
+        // Removed from Home (Pratik, 22 Dec): Scan of the day lists the scans.
+        return const [];
       case 'quick_tools':
         // Folded into Explore; kept for server layouts without 'explore'.
         if (allOrderedSections.contains('explore')) return const [];
@@ -469,23 +477,14 @@ class MarketPageState extends State<MarketPage>
     }
   }
 
-  Widget _buildLanguageHeaderRow(String lang) {
+  /// Language switch, right-aligned above the index cards.
+  Widget _buildLanguageRow(String lang) {
     final isKn = lang == 'kn';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
       child: Row(
         children: [
-          Expanded(
-            child: Text(
-              isKn ? 'TIDI ವೆಲ್ತ್ ಮಾರುಕಟ್ಟೆ' : 'TIDI Wealth Home',
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-          ),
-          // Compact Kannada / English pill toggle
+          const Spacer(),
           Container(
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
@@ -506,14 +505,16 @@ class MarketPageState extends State<MarketPage>
     );
   }
 
-  Widget _langPill(String label, bool active, VoidCallback onTap) {
+  Widget _langPill(String label, bool active, VoidCallback onTap, {bool onDark = false}) {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF0F172A) : Colors.transparent,
+          color: active
+              ? (onDark ? Colors.white : const Color(0xFF0F172A))
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Text(
@@ -521,7 +522,9 @@ class MarketPageState extends State<MarketPage>
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
-            color: active ? Colors.white : const Color(0xFF475569),
+            color: active
+                ? (onDark ? const Color(0xFF0B3B8C) : Colors.white)
+                : (onDark ? Colors.white : const Color(0xFF475569)),
           ),
         ),
       ),
@@ -1002,10 +1005,7 @@ class MarketPageState extends State<MarketPage>
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
       child: InkWell(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const FundamentalScansScreen()),
-        ),
+        onTap: () => ScansNav.open(),
         borderRadius: BorderRadius.circular(18),
         child: Container(
           padding: const EdgeInsets.all(14),
@@ -1047,7 +1047,7 @@ class MarketPageState extends State<MarketPage>
                     Text(
                       isKn
                           ? '10 ಲೈವ್ ಸ್ಕ್ಯಾನ್ • ಫಿಲ್ಟರ್‌ಗಳು, ಚಾರ್ಟ್ & 3-ಷೇರು ಹೋಲಿಕೆ'
-                          : '10 live scans • Per-scan filters, charts & 3-stock compare',
+                          : '10 live screeners • filters, charts & compare up to 4',
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: Color(0xFF166534),
@@ -1068,7 +1068,7 @@ class MarketPageState extends State<MarketPage>
     );
   }
 
-  /// Phase 3 entry cards: Watchlist & Smart Alerts + Ask Manoj Q&A.
+  /// Phase 3 entry cards: Watchlist + Ask Manoj.
   Widget _buildPhase3EntryCardsRow(BuildContext context, String lang) {
     final isKn = lang == 'kn';
     return Padding(
@@ -1079,9 +1079,9 @@ class MarketPageState extends State<MarketPage>
           return ValueListenableBuilder<List<SmartAlertItem>>(
             valueListenable: AppConfigService.instance.alertsNotifier,
             builder: (context, alerts, _) {
-              final savedBadge = watchlist.isEmpty && alerts.isEmpty
-                  ? (isKn ? 'ಚಾರ್ಟ್ & ಅಲರ್ಟ್' : 'Charts & Alerts')
-                  : '${watchlist.length} ${isKn ? 'ಷೇರು' : 'Saved'} • ${alerts.length} ${isKn ? 'ಅಲರ್ಟ್' : 'Alerts'}';
+              final savedBadge = watchlist.isEmpty
+                  ? (isKn ? 'ಷೇರು ಸೇವ್ ಮಾಡಿ' : 'Save stocks to follow')
+                  : '${watchlist.length} ${isKn ? 'ಷೇರು' : 'saved'}';
 
               return Row(
                 children: [
@@ -1091,7 +1091,7 @@ class MarketPageState extends State<MarketPage>
                       accent: const Color(0xFFD97706),
                       bg: const Color(0xFFFFFBEB),
                       borderColor: const Color(0xFFFDE68A),
-                      title: isKn ? 'ವಾಚ್‌ಲಿಸ್ಟ್ & ಅಲರ್ಟ್' : 'Watchlist & Alerts',
+                      title: isKn ? 'ವಾಚ್‌ಲಿಸ್ಟ್' : 'Watchlist',
                       subtitle: savedBadge,
                       onTap: () => Navigator.push(
                         context,
@@ -1108,8 +1108,9 @@ class MarketPageState extends State<MarketPage>
                       accent: const Color(0xFF2563EB),
                       bg: const Color(0xFFEFF6FF),
                       borderColor: const Color(0xFFBFDBFE),
-                      title: isKn ? 'ಮನೋಜ್‌ಗೆ ಕೇಳಿ Q&A' : 'Ask Manoj Q&A',
-                      subtitle: isKn ? 'ವಾಯ್ಸ್ ಉತ್ತರಗಳು' : 'Voice Replies & Queue',
+                      image: 'assets/images/manoj_face.jpg',
+                      title: isKn ? 'ಮನೋಜ್‌ಗೆ ಕೇಳಿ' : 'Ask Manoj',
+                      subtitle: isKn ? 'ಸಮುದಾಯ ಸೇರಿ, ಪ್ರಶ್ನೆ ಕೇಳಿ' : 'Join the community, ask your question',
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -1135,6 +1136,7 @@ class MarketPageState extends State<MarketPage>
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    String? image,
   }) {
     return InkWell(
       onTap: onTap,
@@ -1148,11 +1150,17 @@ class MarketPageState extends State<MarketPage>
         ),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 17,
-              backgroundColor: accent.withValues(alpha: 0.14),
-              child: Icon(icon, size: 18, color: accent),
-            ),
+            image != null
+                ? CircleAvatar(
+                    radius: 19,
+                    backgroundColor: accent,
+                    child: CircleAvatar(radius: 17.5, backgroundImage: AssetImage(image)),
+                  )
+                : CircleAvatar(
+                    radius: 17,
+                    backgroundColor: accent.withValues(alpha: 0.14),
+                    child: Icon(icon, size: 18, color: accent),
+                  ),
             const SizedBox(width: 9),
             Expanded(
               child: Column(
@@ -1238,13 +1246,13 @@ class MarketPageState extends State<MarketPage>
         () => go(const FinancialCalculatorsPage()),
       ),
       ExploreTile(
-        'IPO Analysis',
+        isKn ? 'IPO ವಿಶ್ಲೇಷಣೆ' : 'IPO Analysis',
         Icons.rocket_launch_outlined,
         const Color(0xFF0284C7),
         () => go(const IpoListingPage()),
       ),
       ExploreTile(
-        'FII / DII',
+        isKn ? 'FII / DII ಹರಿವು' : 'FII / DII',
         Icons.account_balance_outlined,
         const Color(0xFF14B8A6),
         () => go(const FiiDiiDataPage()),
@@ -1372,10 +1380,7 @@ class MarketPageState extends State<MarketPage>
           'title': isKn ? 'ಫಂಡಮೆಂಟಲ್ ಸ್ಕ್ಯಾನ್' : 'Fundamental Scans',
           'icon': Icons.fact_check_outlined,
           'color': const Color(0xFF15803D),
-          'onTap': () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const FundamentalScansScreen()),
-              ),
+          'onTap': () => ScansNav.open(),
         },
       if (features.showInsightShare)
         {

@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -1463,7 +1464,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
 
     // Use the same full flow as _rebalanceActionRow:
     // Step 1: Show preference sheet
-    final prefFlag = await showModalBottomSheet<int>(
+    final prefFlag = await showAppSheet<int>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1617,7 +1618,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                 );
               } else {
                 // Step 1: Show preference sheet (matching prod)
-                final prefFlag = await showModalBottomSheet<int>(
+                final prefFlag = await showAppSheet<int>(
                   context: context,
                   isScrollControlled: true,
                   backgroundColor: Colors.transparent,
@@ -1906,7 +1907,7 @@ class _ModelPortfolioListPageState extends State<ModelPortfolioListPage>
                           ),
                           if (chartTargets.isNotEmpty)
                             IconButton(
-                              tooltip: 'Stock Charts & XBRL Results',
+                              tooltip: 'Stock Charts & Fundamentals',
                               onPressed: () {
                                 StockChartSheet.open(
                                   context,

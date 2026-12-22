@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -878,7 +879,7 @@ class _IpoListingPageState extends State<IpoListingPage>
   void _openIpoDetailsSheet(dynamic ipo) {
     final gmpDisplay = _getGmpDisplay(ipo);
 
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

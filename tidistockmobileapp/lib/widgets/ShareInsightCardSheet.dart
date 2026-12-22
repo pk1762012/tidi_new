@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -119,7 +120,7 @@ class ShareInsightCardSheet extends StatefulWidget {
       }
     }
     if (!context.mounted) return;
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

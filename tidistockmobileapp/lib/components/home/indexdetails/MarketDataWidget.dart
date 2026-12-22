@@ -51,7 +51,10 @@ const _indicesConfig = {
 };
 
 class MarketDataWidget extends StatefulWidget {
-  const MarketDataWidget({super.key});
+  const MarketDataWidget({super.key, this.strip = false});
+
+  /// Render as the see-through card strip inside the blue home header.
+  final bool strip;
 
   @override
   State<MarketDataWidget> createState() => MarketDataWidgetState();
@@ -681,6 +684,7 @@ class MarketDataWidgetState extends State<MarketDataWidget>
       isLoading: _isLoading,
       hasError: false,
       onRetry: retryConnection,
+      strip: widget.strip,
     );
   }
 }

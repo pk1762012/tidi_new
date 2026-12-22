@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -48,7 +49,7 @@ bool get _useSdkBrokerFlow {
 /// level, or use a different rejection path that the rebalance
 /// flow handles transparently.
 Future<bool> showAngelOneCautionaryWarning(BuildContext context) async {
-  final ack = await showModalBottomSheet<bool>(
+  final ack = await showAppSheet<bool>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
@@ -258,7 +259,7 @@ class BrokerSelectionPage extends StatefulWidget {
   /// Opens broker selection as a modal bottom sheet (matching rgx_app style).
   /// Returns a [BrokerConnection] if the user successfully connects, or null.
   static Future<BrokerConnection?> show(BuildContext context, {required String email, ModelPortfolio? portfolio}) {
-    return showModalBottomSheet<BrokerConnection>(
+    return showAppSheet<BrokerConnection>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

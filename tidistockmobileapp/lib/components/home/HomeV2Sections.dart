@@ -19,7 +19,7 @@ import '../../service/AqApiService.dart';
 import 'advisory/StockRecommendationPage.dart';
 import 'market/AskManojQaScreen.dart';
 import 'market/FiiDiiDataPage.dart';
-import 'market/FundamentalScansScreen.dart';
+import 'market/ScansHub.dart' show ScansNav;
 import 'market/IpoListingPage.dart';
 import 'market/StockAnalysisScreen.dart';
 import 'market/WatchlistAlertsScreen.dart';
@@ -68,7 +68,7 @@ Widget _newPill({double size = 9}) => Container(
         color: const Color(0xFFDCFCE7),
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text('NEW',
+      child: Text(_isKn ? 'ಹೊಸ' : 'NEW',
           style: TextStyle(
               fontSize: size, fontWeight: FontWeight.w800, color: const Color(0xFF15803D))),
     );
@@ -101,6 +101,42 @@ BoxDecoration _cardBox({Color color = Colors.white, Color border = _line}) => Bo
 void _push(BuildContext context, Widget page) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => page));
 
+
+/// Kannada for the home cards' fixed text; English stays the source.
+const Map<String, String> _kn = {
+  'Fundamental Scans': 'ಮೂಲಭೂತ ಸ್ಕ್ಯಾನ್‌ಗಳು',
+  '10 ready-made scans on 2,000+ stocks: Consistent Compounders, Debt Reduction, Dividend Quality…': '2,000+ ಷೇರುಗಳ ಮೇಲೆ 10 ಸಿದ್ಧ ಸ್ಕ್ಯಾನ್‌ಗಳು: ಸ್ಥಿರ ಬೆಳವಣಿಗೆ, ಸಾಲ ಕಡಿತ, ಡಿವಿಡೆಂಡ್ ಗುಣಮಟ್ಟ…',
+  'Stock Charts': 'ಷೇರು ಚಾರ್ಟ್‌ಗಳು',
+  'Price charts with results and ratios for any stock': 'ಯಾವುದೇ ಷೇರಿನ ಬೆಲೆ ಚಾರ್ಟ್, ಫಲಿತಾಂಶಗಳು ಮತ್ತು ಅನುಪಾತಗಳು',
+  'Watchlist': 'ವಾಚ್‌ಲಿಸ್ಟ್',
+  'Save stocks and follow their prices in one place': 'ಷೇರುಗಳನ್ನು ಉಳಿಸಿ, ಅವುಗಳ ಬೆಲೆಯನ್ನು ಒಂದೇ ಕಡೆ ಗಮನಿಸಿ',
+  'Ask Manoj': 'ಮನೋಜ್‌ಗೆ ಕೇಳಿ',
+  'Join the TIDI community and ask Manoj your questions': 'TIDI ಸಮುದಾಯ ಸೇರಿ, ನಿಮ್ಮ ಪ್ರಶ್ನೆಗಳನ್ನು ಮನೋಜ್‌ಗೆ ಕೇಳಿ',
+  'IPO Analysis': 'IPO ವಿಶ್ಲೇಷಣೆ',
+  'Upcoming and live IPOs': 'ಮುಂಬರುವ ಮತ್ತು ಲೈವ್ IPOಗಳು',
+  'Institutional flows': 'ಸಾಂಸ್ಥಿಕ ಹೂಡಿಕೆ ಹರಿವು',
+  'Analyst reports on top stocks': 'ಪ್ರಮುಖ ಷೇರುಗಳ ಕುರಿತು ವಿಶ್ಲೇಷಕರ ವರದಿಗಳು',
+  'By Manoj Kumar A, SEBI-registered Research Analyst': 'ಮನೋಜ್ ಕುಮಾರ್ ಎ, SEBI ನೋಂದಾಯಿತ ಸಂಶೋಧನಾ ವಿಶ್ಲೇಷಕರು',
+  'See TIDI Pro →': 'TIDI Pro ನೋಡಿ →',
+  'NEW IN TIDI': 'TIDI ಯಲ್ಲಿ ಹೊಸದು',
+  'Min. investment': 'ಕನಿಷ್ಠ ಹೂಡಿಕೆ',
+  'Invest in Portfolios': 'ಪೋರ್ಟ್‌ಫೋಲಿಯೊಗಳಲ್ಲಿ ಹೂಡಿಕೆ',
+  'Invest': 'ಹೂಡಿಕೆ',
+  'Today\'s stock picks': 'ಇಂದಿನ ಷೇರು ಆಯ್ಕೆಗಳು',
+  'New research calls appear here as soon as they are published.': 'ಹೊಸ ಸಂಶೋಧನಾ ಕರೆಗಳು ಪ್ರಕಟವಾದ ತಕ್ಷಣ ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.',
+  'Unlock with Pro': 'Pro ಮೂಲಕ ತೆರೆಯಿರಿ',
+  'Scan of the day': 'ಇಂದಿನ ಸ್ಕ್ಯಾನ್',
+  'Open scan →': 'ಸ್ಕ್ಯಾನ್ ತೆರೆಯಿರಿ →',
+  'Explore': 'ಅನ್ವೇಷಿಸಿ',
+  'Today': 'ಇಂದು',
+  'What\'s new in TIDI Wealth': 'TIDI Wealth ನಲ್ಲಿ ಹೊಸದೇನು',
+  'Later': 'ನಂತರ',
+  'See all': 'ಎಲ್ಲಾ ನೋಡಿ',
+};
+
+bool get _isKn => AppConfigService.instance.languageNotifier.value == 'kn';
+String _t(String en) => _isKn ? (_kn[en] ?? en) : en;
+
 // ─────────────────────────────────────────────────────────────────────────
 // Feature catalogue (spotlight, explore grid, what's-new sheet)
 // ─────────────────────────────────────────────────────────────────────────
@@ -120,14 +156,14 @@ final List<_Feature> _features = [
   _Feature('scans', 'Fundamental Scans',
       '10 ready-made scans on 2,000+ stocks: Consistent Compounders, Debt Reduction, Dividend Quality…',
       Icons.manage_search_rounded, const Color(0xFF0EA5E9),
-      (c) => _push(c, const FundamentalScansScreen())),
+      (c) => ScansNav.open()),
   _Feature('charts', 'Stock Charts', 'Price charts with results and ratios for any stock',
       Icons.candlestick_chart_rounded, const Color(0xFF6366F1),
       (c) => _push(c, const StockAnalysisScreen(preloadedStocks: []))),
-  _Feature('watchlist', 'Watchlist & Alerts', 'Get notified when your stock hits a price',
-      Icons.notifications_active_outlined, const Color(0xFFF59E0B),
+  _Feature('watchlist', 'Watchlist', 'Save stocks and follow their prices in one place',
+      Icons.bookmark_border_rounded, const Color(0xFFF59E0B),
       (c) => _push(c, const WatchlistAlertsScreen())),
-  _Feature('ask_manoj', 'Ask Manoj', 'Send a question, hear the answer in the Q&A',
+  _Feature('ask_manoj', 'Ask Manoj', 'Join the TIDI community and ask Manoj your questions',
       Icons.record_voice_over_outlined, const Color(0xFFEC4899),
       (c) => _push(c, const AskManojQaScreen())),
   _Feature('ipo', 'IPO Analysis', 'Upcoming and live IPOs', Icons.rocket_launch_outlined,
@@ -182,7 +218,7 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
     if (!widget.compact) {
       _auto = Timer.periodic(const Duration(seconds: 6), (_) {
         if (!_controller.hasClients) return;
-        _controller.animateToPage((_page + 1) % _items.length,
+        _controller.animateToPage((_page + 1) % _count,
             duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
       });
     }
@@ -201,11 +237,81 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
     super.dispose();
   }
 
+  // Same light mint look as the "High Quality Research Ideas" banner.
   static const _gradient = LinearGradient(
-    colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
+    colors: [Color(0xFFEFFAF5), Color(0xFFE6F1FB)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
+  static const _navy = Color(0xFF0F2547);
+  static final _border = Border.all(color: const Color(0xFFCFE3EC));
+
+  int get _count => _items.length + 1;
+
+  Widget _proSlide(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned(
+          right: 0,
+          top: 0,
+          bottom: 0,
+          child: ClipRRect(
+            borderRadius: const BorderRadius.horizontal(right: Radius.circular(20)),
+            child: ShaderMask(
+              // Fade the photo's left edge into the card.
+              shaderCallback: (r) => const LinearGradient(
+                colors: [Colors.transparent, Colors.black],
+                stops: [0, 0.3],
+              ).createShader(r),
+              blendMode: BlendMode.dstIn,
+              child: Image.asset('assets/images/manoj_spotlight.jpg',
+                  fit: BoxFit.cover, height: 172, width: 150),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 150, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(color: const Color(0xFFCFE3EC)),
+                    borderRadius: BorderRadius.circular(999)),
+                child: const Text('TIDI PRO',
+                    style: TextStyle(
+                        fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0F9D7A))),
+              ),
+              const SizedBox(height: 10),
+              Text(_t('Analyst reports on top stocks'),
+                  maxLines: 2,
+                  style: TextStyle(
+                      color: _navy, fontSize: 17, height: 1.15, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 4),
+              Text(_t('By Manoj Kumar A, SEBI-registered Research Analyst'),
+                  maxLines: 2,
+                  style: TextStyle(color: Color(0xFF475569), fontSize: 12, height: 1.3)),
+              const Spacer(),
+              const SizedBox(height: 10), // keep a gap even when the text is long
+              GestureDetector(
+                onTap: () => showSubscriptionBottomCurtain(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration:
+                      BoxDecoration(color: _navy, borderRadius: BorderRadius.circular(999)),
+                  child: Text(_t('See TIDI Pro →'),
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w800, color: Colors.white)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -219,20 +325,20 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration:
-                BoxDecoration(gradient: _gradient, borderRadius: BorderRadius.circular(16)),
+                BoxDecoration(gradient: _gradient, border: _border, borderRadius: BorderRadius.circular(16)),
             child: Row(
               children: [
                 const Text('NEW  ',
                     style: TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                        color: Color(0xFF0F9D7A), fontWeight: FontWeight.w900, fontSize: 12)),
                 Expanded(
-                  child: Text(_items.map((f) => f.title).take(3).join(', '),
+                  child: Text(_items.map((f) => _t(f.title)).take(3).join(', '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                          color: _navy, fontWeight: FontWeight.w700, fontSize: 12.5)),
                 ),
-                const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 18),
+                const Icon(Icons.arrow_forward_rounded, color: _navy, size: 18),
               ],
             ),
           ),
@@ -243,15 +349,17 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
       child: Container(
         height: 172,
-        decoration: BoxDecoration(gradient: _gradient, borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(gradient: _gradient, border: _border, borderRadius: BorderRadius.circular(20)),
         child: Stack(
           children: [
             PageView.builder(
               controller: _controller,
-              itemCount: _items.length,
+              itemCount: _count,
               onPageChanged: (i) => setState(() => _page = i),
               itemBuilder: (context, i) {
-                final f = _items[i];
+                // First slide: TIDI Pro with Manoj (replaces the old banner row).
+                if (i == 0) return _proSlide(context);
+                final f = _items[i - 1];
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                   child: Column(
@@ -260,35 +368,37 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                            color: Colors.white, borderRadius: BorderRadius.circular(999)),
-                        child: const Text('NEW IN TIDI',
+                            color: Colors.white,
+                            border: Border.all(color: const Color(0xFFCFE3EC)),
+                            borderRadius: BorderRadius.circular(999)),
+                        child: Text(_t('NEW IN TIDI'),
                             style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w900,
-                                color: Color(0xFF4338CA))),
+                                color: Color(0xFF0F9D7A))),
                       ),
                       const SizedBox(height: 10),
-                      Text(f.title,
+                      Text(_t(f.title),
                           style: const TextStyle(
-                              color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+                              color: _navy, fontSize: 20, fontWeight: FontWeight.w900)),
                       const SizedBox(height: 4),
-                      Text(f.blurb,
+                      Text(_t(f.blurb),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              color: Color(0xFFE0E7FF), fontSize: 12.5, height: 1.3)),
+                              color: Color(0xFF475569), fontSize: 12.5, height: 1.3)),
                       const Spacer(),
                       GestureDetector(
                         onTap: () => _openFeature(context, f),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                           decoration: BoxDecoration(
-                              color: Colors.white, borderRadius: BorderRadius.circular(999)),
-                          child: Text('Try ${f.title} →',
+                              color: _navy, borderRadius: BorderRadius.circular(999)),
+                          child: Text(_isKn ? '${_t(f.title)} ಪ್ರಯತ್ನಿಸಿ →' : 'Try ${f.title} →',
                               style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF4338CA))),
+                                  color: Colors.white)),
                         ),
                       ),
                     ],
@@ -301,7 +411,7 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
               right: 4,
               child: IconButton(
                 tooltip: 'Hide',
-                icon: const Icon(Icons.close_rounded, color: Color(0xFFE0E7FF), size: 20),
+                icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B), size: 20),
                 onPressed: _dismiss,
               ),
             ),
@@ -310,13 +420,13 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
               bottom: 18,
               child: Row(
                 children: List.generate(
-                  _items.length,
+                  _count,
                   (i) => Container(
                     width: i == _page ? 14 : 6,
                     height: 6,
                     margin: const EdgeInsets.only(left: 4),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: i == _page ? 1 : 0.5),
+                      color: _navy.withValues(alpha: i == _page ? 0.9 : 0.25),
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
@@ -334,8 +444,11 @@ class _WhatsNewSpotlightState extends State<WhatsNewSpotlight> {
 // 2. Model portfolios card
 // ─────────────────────────────────────────────────────────────────────────
 class HomePlansCard extends StatefulWidget {
-  const HomePlansCard({super.key, this.subscriber = false});
+  const HomePlansCard({super.key, this.subscriber = false, this.asTiles = false});
   final bool subscriber;
+
+  /// Plans sheet: one tile per portfolio, styled like the Pro plan tiles.
+  final bool asTiles;
 
   @override
   State<HomePlansCard> createState() => _HomePlansCardState();
@@ -396,18 +509,98 @@ class _HomePlansCardState extends State<HomePlansCard> {
   String _meta(ModelPortfolio p) {
     // No returns here: performance is shown with its disclosures on the
     // detail page (which also withholds CAGR until it is meaningful).
-    final bits = <String>['Min ${_inr(p.minInvestment)}'];
-    final risk = (p.volatilityLabel?.isNotEmpty ?? false) ? p.volatilityLabel : p.riskProfile;
-    if (risk != null && risk.isNotEmpty) bits.add('$risk risk');
-    if (p.frequency != null && p.frequency!.isNotEmpty) {
-      bits.add('${p.frequency![0].toUpperCase()}${p.frequency!.substring(1)} rebalance');
-    }
-    return bits.join(' · ');
+    // One line only (Pratik, 22 Dec): risk and rebalance frequency are on
+    // the detail page.
+    return '${_t('Min. investment')} ${_inr(p.minInvestment)}';
+  }
+
+  Widget _tile(BuildContext context, ModelPortfolio p) => GestureDetector(
+        onTap: () => _push(context, ModelPortfolioDetailPage(portfolio: p)),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.grey.shade300),
+            boxShadow: [
+              BoxShadow(
+                blurRadius: 8,
+                spreadRadius: 1,
+                offset: const Offset(0, 3),
+                color: Colors.black.withValues(alpha: 0.07),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(p.modelName,
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w600, color: Colors.black87)),
+                    const SizedBox(height: 3),
+                    Text('${_t('Min. investment')} ${_inr(p.minInvestment)}',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                    // Other billing periods, when a portfolio has more than one.
+                    for (final f in _fees(p).skip(1))
+                      Text('${_isKn ? 'ಅಥವಾ' : 'or'} ${f.$1} ${f.$2}',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF2563EB))),
+                  ],
+                ),
+              ),
+              if (_fee(p) != null)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(_fee(p)!.$1,
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87)),
+                    Text(_fee(p)!.$2,
+                        style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500)),
+                  ],
+                ),
+              const SizedBox(width: 8),
+              Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey.shade600),
+            ],
+          ),
+        ),
+      );
+
+  /// Lowest subscription fee and its period, e.g. ("₹6,000", "per year").
+  (String, String)? _fee(ModelPortfolio p) {
+    final all = _fees(p);
+    return all.isEmpty ? null : all.first;
+  }
+
+  /// Every billing period, cheapest first.
+  List<(String, String)> _fees(ModelPortfolio p) {
+    final entries = p.pricing.entries.toList()..sort((a, b) => a.value.compareTo(b.value));
+    return [
+      for (final e in entries)
+        (
+          _inr(e.value),
+          switch (e.key.toLowerCase().replaceAll(RegExp(r'[-_\s]'), '')) {
+            'monthly' => _isKn ? 'ಪ್ರತಿ ತಿಂಗಳು' : 'per month',
+            'quarterly' => _isKn ? 'ಪ್ರತಿ 3 ತಿಂಗಳು' : 'per 3 months',
+            'halfyearly' => _isKn ? 'ಪ್ರತಿ 6 ತಿಂಗಳು' : 'per 6 months',
+            'yearly' || 'annual' => _isKn ? 'ಪ್ರತಿ ವರ್ಷ' : 'per year',
+            'onetime' => _isKn ? 'ಒಮ್ಮೆ ಮಾತ್ರ' : 'one-time',
+            _ => e.key,
+          },
+        ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
     if (_plans.isEmpty) return const SizedBox.shrink();
+    if (widget.asTiles) {
+      return Column(children: [for (final p in _plans) _tile(context, p)]);
+    }
     if (widget.subscriber) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
@@ -420,7 +613,7 @@ class _HomePlansCardState extends State<HomePlansCard> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text('Explore TIDI model portfolios (${_plans.length})',
+                  child: Text(_isKn ? 'TIDI ಮಾದರಿ ಪೋರ್ಟ್‌ಫೋಲಿಯೊಗಳು (${_plans.length})' : 'Explore TIDI model portfolios (${_plans.length})',
                       style: const TextStyle(
                           fontSize: 14, fontWeight: FontWeight.w700, color: _ink)),
                 ),
@@ -432,68 +625,72 @@ class _HomePlansCardState extends State<HomePlansCard> {
       );
     }
     final shown = _plans.take(3).toList();
+    // Compact (Pratik, 22 Dec): one tight row per plan, "See all" in the header.
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
         decoration: _cardBox(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Invest with Manoj's model portfolios",
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _ink)),
-            const SizedBox(height: 2),
-            const Text('SEBI RA INH000020068 · rebalance alerts · invest via your broker',
-                style: TextStyle(fontSize: 11.5, color: _muted)),
-            const SizedBox(height: 10),
-            for (final p in shown)
-              Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-                decoration: BoxDecoration(
-                    color: const Color(0xFFF9FAFB), borderRadius: BorderRadius.circular(12)),
-                child: InkWell(
-                  onTap: () => _push(context, ModelPortfolioDetailPage(portfolio: p)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(_t('Invest in Portfolios'),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _ink)),
+                ),
+                if (_plans.length > shown.length)
+                  GestureDetector(
+                    onTap: () => _push(context, const ModelPortfolioListPage()),
+                    child: Text('${_t('See all')} (${_plans.length}) →',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700, color: _link)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            for (int i = 0; i < shown.length; i++) ...[
+              if (i > 0) const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              InkWell(
+                onTap: () => _push(context, ModelPortfolioDetailPage(portfolio: shown[i])),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
                     children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(p.modelName,
+                            Text(shown[i].modelName,
                                 style: const TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.w700, color: _ink)),
-                            const SizedBox(height: 2),
-                            Text(_meta(p),
+                                    fontSize: 13.5, fontWeight: FontWeight.w700, color: _ink)),
+                            Text(_meta(shown[i]),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 11.5, color: _muted)),
                           ],
                         ),
                       ),
                       FilledButton(
                         style: FilledButton.styleFrom(
-                          backgroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          minimumSize: const Size(0, 34),
+                          backgroundColor: const Color(0xFF2563EB),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           shape: const StadiumBorder(),
                         ),
-                        onPressed: () => _push(context, ModelPortfolioDetailPage(portfolio: p)),
-                        child: const Text('Invest',
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        onPressed: () =>
+                            _push(context, ModelPortfolioDetailPage(portfolio: shown[i])),
+                        child: Text(_t('Invest'),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                       ),
                     ],
                   ),
                 ),
               ),
-            if (_plans.length > shown.length)
-              GestureDetector(
-                onTap: () => _push(context, const ModelPortfolioListPage()),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2, left: 2),
-                  child: Text('See all ${_plans.length} portfolios →',
-                      style: const TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w700, color: _link)),
-                ),
-              ),
+            ],
           ],
         ),
       ),
@@ -565,8 +762,8 @@ class _HomePicksCardState extends State<HomePicksCard> {
             children: [
               Row(
                 children: [
-                  const Expanded(
-                    child: Text("Today's stock picks",
+                  Expanded(
+                    child: Text(_t("Today's stock picks"),
                         style: TextStyle(
                             color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
                   ),
@@ -584,7 +781,7 @@ class _HomePicksCardState extends State<HomePicksCard> {
               ),
               const SizedBox(height: 10),
               if (rows.isEmpty)
-                const Text('New research calls appear here as soon as they are published.',
+                Text(_t('New research calls appear here as soon as they are published.'),
                     style: TextStyle(color: Color(0xFF9CA3AF), fontSize: 12)),
               for (final r in rows)
                 Container(
@@ -626,7 +823,7 @@ class _HomePicksCardState extends State<HomePicksCard> {
                     ),
                     onPressed: () => showSubscriptionBottomCurtain(context),
                     icon: const Icon(Icons.lock_open_rounded, size: 16),
-                    label: const Text('Unlock with Pro',
+                    label: Text(_t('Unlock with Pro'),
                         style: TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ),
@@ -651,6 +848,7 @@ class ScanOfTheDayCard extends StatefulWidget {
 
 class _ScanOfTheDayCardState extends State<ScanOfTheDayCard> {
   FundamentalScanItem? _scan;
+  List<FundamentalScanItem> _all = const [];
   int _total = 0;
 
   @override
@@ -665,6 +863,7 @@ class _ScanOfTheDayCardState extends State<ScanOfTheDayCard> {
       if (!mounted || scans.isEmpty) return;
       setState(() {
         _scan = FundamentalScanItem.ofTheDay(scans);
+        _all = scans;
         _total = scans.length;
       });
     } catch (_) {}
@@ -676,27 +875,20 @@ class _ScanOfTheDayCardState extends State<ScanOfTheDayCard> {
     if (s == null) return const SizedBox.shrink();
     final isKn = AppConfigService.instance.languageNotifier.value == 'kn';
     final title = isKn && (s.titleKn?.isNotEmpty ?? false) ? s.titleKn! : s.titleEn;
-    final desc =
-        isKn && (s.descriptionKn?.isNotEmpty ?? false) ? s.descriptionKn! : s.descriptionEn;
-    void open() {
+    // Opens the Scans tab itself, not a separate page (Pratik, 22 Dec).
+    void open([String? id]) {
       NewBadges.markSeen('scans');
-      _push(context, FundamentalScansScreen(initialScanId: s.id));
+      ScansNav.open(id ?? s.id);
     }
 
     return Column(
       children: [
-        _sectionHead('Scan of the day',
-            action: 'All $_total scans →',
-            onAction: () {
-              NewBadges.markSeen('scans');
-              _push(context, const FundamentalScansScreen());
-            }),
+        // Slim (Pratik, 22 Dec): only the screener tags. Today's scan comes
+        // first with its match count; no title, description or "All scans".
+        _sectionHead(_t('Scan of the day')),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: open,
-            child: Container(
+          child: Container(
               width: double.infinity,
               padding: const EdgeInsets.all(14),
               decoration:
@@ -704,45 +896,77 @@ class _ScanOfTheDayCardState extends State<ScanOfTheDayCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(title,
-                            style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF312E81))),
-                      ),
-                      ValueListenableBuilder(
-                        valueListenable: NewBadges.seen,
-                        builder: (_, __, ___) =>
-                            NewBadges.isNew('scans') ? _newPill() : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(desc,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF4338CA))),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (s.matchCount > 0) _chip('${s.matchCount} stocks match'),
-                      if (s.dataAsOf.isNotEmpty) _chip('Data as of ${s.dataAsOf}'),
-                      _chip('Open scan →'),
-                    ],
-                  ),
+                  ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        _tag(
+                          title,
+                          today: true,
+                          locked: !s.isFree,
+                          onTap: () => open(s.id),
+                        ),
+                        for (final o in _all.where((o) => o.id != s.id).take(4))
+                          _tag(
+                            isKn && (o.titleKn?.isNotEmpty ?? false) ? o.titleKn! : o.titleEn,
+                            locked: !o.isFree,
+                            onTap: () => open(o.id),
+                          ),
+                    if (_all.length > 5)
+                          _tag(
+                            _isKn ? 'ಇನ್ನಷ್ಟು (${_all.length - 5}) →' : '+${_all.length - 5} more →',
+                            strong: true,
+                            onTap: () {
+                              NewBadges.markSeen('scans');
+                              ScansNav.open();
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
-          ),
         ),
       ],
     );
   }
+
+  Widget _tag(String t,
+          {bool locked = false, bool strong = false, bool today = false, required VoidCallback onTap}) =>
+      InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: strong ? const Color(0xFF4338CA) : Colors.white,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+                color: today ? const Color(0xFF4338CA) : const Color(0xFFC7D2FE),
+                width: today ? 1.5 : 1),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (today) ...[
+                const Icon(Icons.star_rounded, size: 13, color: Color(0xFFF59E0B)),
+                const SizedBox(width: 4),
+              ],
+              if (locked) ...[
+                const Icon(Icons.lock_outline_rounded, size: 12, color: Color(0xFF6366F1)),
+                const SizedBox(width: 4),
+              ],
+              Text(t,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: strong ? Colors.white : const Color(0xFF312E81))),
+            ],
+          ),
+        ),
+      );
 
   Widget _chip(String t) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -847,7 +1071,7 @@ class ExploreGrid extends StatelessWidget {
 
     return Column(
       children: [
-        _sectionHead('Explore'),
+        _sectionHead(_t('Explore')),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           child: ValueListenableBuilder(
@@ -862,7 +1086,7 @@ class ExploreGrid extends StatelessWidget {
               children: [
                 for (final f in items)
                   tile(
-                    title: f.title,
+                    title: _t(f.title),
                     icon: f.icon,
                     color: f.color,
                     showNew: f.isNew && NewBadges.isNew(f.key),
@@ -891,7 +1115,7 @@ class ExploreGrid extends StatelessWidget {
   }
 }
 
-Widget todayHeader() => _sectionHead('Today');
+Widget todayHeader() => _sectionHead(_t('Today'));
 
 // ─────────────────────────────────────────────────────────────────────────
 // One-time "What's new" sheet
@@ -926,7 +1150,7 @@ Future<bool> showWhatsNewSheet(BuildContext context, {bool force = false}) async
             ),
           ),
           const SizedBox(height: 16),
-          const Text("What's new in TIDI Wealth",
+          Text(_t("What's new in TIDI Wealth"),
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: _ink)),
           const SizedBox(height: 14),
           for (final f in items)
@@ -952,10 +1176,10 @@ Future<bool> showWhatsNewSheet(BuildContext context, {bool force = false}) async
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(f.title,
+                          Text(_t(f.title),
                               style: const TextStyle(
                                   fontSize: 14.5, fontWeight: FontWeight.w700, color: _ink)),
-                          Text(f.blurb, style: const TextStyle(fontSize: 12, color: _muted)),
+                          Text(_t(f.blurb), style: const TextStyle(fontSize: 12, color: _muted)),
                         ],
                       ),
                     ),
@@ -976,14 +1200,14 @@ Future<bool> showWhatsNewSheet(BuildContext context, {bool force = false}) async
                 Navigator.pop(sheet);
                 _openFeature(context, items.first);
               },
-              child: Text('Try ${items.first.title}',
+              child: Text(_isKn ? '${_t(items.first.title)} ಪ್ರಯತ್ನಿಸಿ' : 'Try ${items.first.title}',
                   style: const TextStyle(fontWeight: FontWeight.w800)),
             ),
           ),
           Center(
             child: TextButton(
               onPressed: () => Navigator.pop(sheet),
-              child: const Text('Later', style: TextStyle(color: _muted)),
+              child: Text(_t('Later'), style: TextStyle(color: _muted)),
             ),
           ),
         ],

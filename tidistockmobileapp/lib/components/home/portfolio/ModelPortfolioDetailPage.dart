@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -164,22 +165,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     await _checkSubscriptionStatus();
   }
 
-  Future<void> _loadDisclaimerStatus() async {
-    // Check if user has previously accepted disclaimer for this portfolio
-    final key = 'disclaimer_accepted_${portfolio.id ?? portfolio.modelName}';
-    final accepted = await const FlutterSecureStorage().read(key: key);
-    if (mounted) {
-      setState(() => _disclaimerAccepted = accepted == 'true');
-    }
-  }
+  // Performance consent is asked on every visit (Pratik, 22 Dec): not saved.
+  Future<void> _loadDisclaimerStatus() async {}
 
   Future<void> _acceptDisclaimer() async {
-    // Save that user has accepted disclaimer for this portfolio
-    final key = 'disclaimer_accepted_${portfolio.id ?? portfolio.modelName}';
-    await const FlutterSecureStorage().write(key: key, value: 'true');
-    if (mounted) {
-      setState(() => _disclaimerAccepted = true);
-    }
+    if (mounted) setState(() => _disclaimerAccepted = true);
   }
 
   void _showPerformanceDisclaimer() {
@@ -916,14 +906,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   List<Widget> _unsubscribedViewChildren() {
     return [
-      _header(),
-      if (portfolio.overView != null && portfolio.overView!.isNotEmpty)
-        _overviewSection(),
-      const SizedBox(height: 16),
-      _statsGrid(showStockCount: false),
-      const SizedBox(height: 16),
-      // Hide stock composition from non-subscribers - show subscription prompt instead
-      _subscribeToViewHoldingsPrompt(),
+      // One summary card: name, risk, manager, what it is, key facts.
+      _summaryCard(),
+      const SizedBox(height: 12),
+      // Holdings stay hidden until subscribed; one quiet row, not a second CTA.
+      _holdingsLockedRow(),
       const SizedBox(height: 16),
       _tabBar(),
       const SizedBox(height: 12),
@@ -1050,7 +1037,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
               ),
               if (_portfolioChartTargets().isNotEmpty) ...[
                 IconButton(
-                  tooltip: 'Stock Charts & XBRL Results',
+                  tooltip: 'Stock Charts & Fundamentals',
                   onPressed: () {
                     StockChartSheet.open(
                       context,
@@ -1566,6 +1553,232 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     );
   }
 
+  Widget _performanceGate(Widget content) {
+    if (_isSubscribed || _disclaimerAccepted) return content;
+    return Stack(
+      children: [
+        // Hidden content: blurred and not tappable.
+        // Faded, not blurred: a GPU blur here crashed the Android 36 emulator
+        // (Vulkan) once Razorpay opened on top, and is heavy on cheap phones.
+        IgnorePointer(
+          child: ExcludeSemantics(
+            child: Opacity(opacity: 0.07, child: content),
+          ),
+        ),
+        Positioned.fill(
+          child: Align(
+            alignment: const Alignment(0, -0.6),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.10),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6)),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircleAvatar(
+                    radius: 22,
+                    backgroundColor: Color(0xFFEFF6FF),
+                    child: Icon(Icons.insights_rounded, color: Color(0xFF2563EB)),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('See past performance',
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Past performance is not a guarantee of future returns. '
+                    'Returns shown are historical; investments in the securities '
+                    'market are subject to market risks.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF475569)),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _acceptDisclaimer,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF2563EB),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Text('I understand, show performance',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _showDisclaimerText,
+                    child: const Text('Read the full disclaimer',
+                        style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Full SEBI disclaimer on request (no automatic popup on open).
+  void _showDisclaimerText() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text("Disclaimer", style: TextStyle(fontSize: 18)),
+        content: const Text(
+          "Past performance is not indicative of future results and should not be relied upon as the basis for making an investment decision.\n\n"
+          "Investment in securities market is subject to market risks. "
+          "Returns shown are historical and do not guarantee similar performance in the future. "
+          "Please read all related documents carefully before investing.",
+          style: TextStyle(fontSize: 14, height: 1.5),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Close")),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryCard() {
+    final facts = <(String, String)>[
+      ("Min. investment", "₹${NumberFormat('#,##,###').format(portfolio.minInvestment)}"),
+      if (portfolio.frequency != null &&
+          portfolio.frequency!.isNotEmpty &&
+          portfolio.frequency != "—")
+        ("Rebalance", portfolio.frequency!),
+      if (portfolio.pricingDisplayText.isNotEmpty) ("Fee", portfolio.pricingDisplayText),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(portfolio.modelName,
+                        style: const TextStyle(
+                            fontSize: 21, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (portfolio.riskProfile != null &&
+                            portfolio.riskProfile!.trim().isNotEmpty)
+                          _riskBadge(portfolio.riskProfile!),
+                        // The research analyst who manages TIDI's portfolios.
+                        const Text("Manoj Kumar A · SEBI-registered Research Analyst",
+                            style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Share',
+                onPressed: _sharePortfolio,
+                icon: const Icon(Icons.share_rounded, size: 20),
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  foregroundColor: const Color(0xFF334155),
+                ),
+              ),
+            ],
+          ),
+          if (portfolio.overView != null && portfolio.overView!.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(portfolio.overView!.trim(),
+                style: const TextStyle(fontSize: 14, height: 1.45, color: Color(0xFF334155))),
+          ],
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                for (int i = 0; i < facts.length; i++) ...[
+                  if (i > 0) Container(width: 1, height: 32, color: const Color(0xFFE2E8F0)),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Text(facts[i].$1,
+                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                        const SizedBox(height: 4),
+                        Text(facts[i].$2,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A))),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _holdingsLockedRow() {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: _showPlanSelectionSheet,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEFF6FF),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFBFDBFE)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.lock_outline_rounded, size: 20, color: Color(0xFF2563EB)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                portfolio.stocks.isNotEmpty
+                    ? "Holdings of ${portfolio.stocks.length} stocks and their weights unlock when you subscribe"
+                    : "Stocks and their weights unlock when you subscribe",
+                style: const TextStyle(fontSize: 13, color: Color(0xFF1E3A8A)),
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: Color(0xFF2563EB)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _header() {
     final riskColor = _riskColor(portfolio.riskProfile);
     return Container(
@@ -1681,9 +1894,13 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   void _sharePortfolio() {
-    final encodedName = Uri.encodeComponent(portfolio.modelName);
-    final url = 'https://prod.alphaquark.in/model-portfolio/$encodedName';
-    Share.share('Check out ${portfolio.modelName} on AlphaQuark:\n$url');
+    // TIDI Wealth's own plan page; same slug rule as tidistock-web (api.js slugify).
+    final slug = portfolio.modelName
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final url = 'https://tidiwealth.in/portfolios?selected=$slug';
+    Share.share('Check out the ${portfolio.modelName} model portfolio on TIDI Wealth:\n$url');
   }
 
   Widget _placeholderIcon() {
@@ -2038,7 +2255,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                         if (canChart) ...[
                           const SizedBox(width: 6),
                           IconButton(
-                            tooltip: 'Chart & XBRL Results',
+                            tooltip: 'Chart & Fundamentals',
                             onPressed: () {
                               StockChartSheet.open(
                                 context,
@@ -2127,9 +2344,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                 Tab(text: "Research"),
               ]
             : const [
-                Tab(text: "Distribution"),
-                Tab(text: "Why this Strategy"),
-                Tab(text: "Methodology"),
+                // Order (Pratik, 22 Dec): method, then performance, then strategy.
+                Tab(text: "Method"),
+                Tab(text: "Performance"),
+                Tab(text: "Strategy"),
               ],
       ),
     );
@@ -2150,11 +2368,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
     }
     switch (_selectedTabIndex) {
       case 0:
-        return _distributionTab();
-      case 1:
-        return _whyStrategyTab();
-      case 2:
         return _methodologyTab();
+      case 1:
+        return Column(children: [_distributionTab(), _nextStepCard()]);
+      case 2:
+        return Column(children: [_whyStrategyTab(), _nextStepCard()]);
       default:
         return const SizedBox.shrink();
     }
@@ -2166,64 +2384,24 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
 
   Widget _distributionTab() {
     // Show disclaimer for non-subscribers before revealing performance
-    if (!_isSubscribed && !_disclaimerAccepted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _showPerformanceDisclaimer();
-      });
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Disclaimer warning banner for non-subscribers
-        if (!_isSubscribed && !_disclaimerAccepted)
-          Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: Colors.orange.shade50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.orange.shade200),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  size: 18,
-                  color: Colors.orange.shade700,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    "Past performance is not indicative of future results",
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.orange.shade800,
-                    ),
-                  ),
-                ),
-                GestureDetector(
-                  onTap: _showPerformanceDisclaimer,
-                  child: Text(
-                    "Read more",
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.orange.shade700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        _rebalanceInfoSection(),
         // Performance: show for all users (after disclaimer consent for non-subscribers)
-        if (_isSubscribed || _disclaimerAccepted) ...[
-          if (_performancePoints.isNotEmpty || _loadingPerformance)
-            _performanceChartSection(),
-          if (portfolio.performanceData != null)
-            _performanceMetricsSectionFull(),
-        ],
+        // Performance stays blurred until the visitor accepts that past
+        // returns don't promise future ones (SEBI); remembered per portfolio.
+        if (_performancePoints.isNotEmpty ||
+            _loadingPerformance ||
+            portfolio.performanceData != null)
+          _performanceGate(Column(
+            children: [
+              if (_performancePoints.isNotEmpty || _loadingPerformance)
+                _performanceChartSection(),
+              if (portfolio.performanceData != null)
+                _performanceMetricsSectionFull(),
+            ],
+          )),
+        _rebalanceInfoSection(),
       ],
     );
   }
@@ -2844,7 +3022,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
                   if (!isIndexSymbol(h.symbol)) ...[
                     const SizedBox(width: 4),
                     IconButton(
-                      tooltip: 'Chart & XBRL Results',
+                      tooltip: 'Chart & Fundamentals',
                       onPressed: () {
                         StockChartSheet.open(
                           context,
@@ -3566,20 +3744,10 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (hasWhy)
-          _section(
-            "Why This Strategy",
-            Text(
-              portfolio.whyThisStrategy!,
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey.shade700,
-                height: 1.5,
-              ),
-            ),
-          ),
+          _section("Why this strategy", _richNote(portfolio.whyThisStrategy!)),
         if (hasStrategy)
           _section(
-            "Investment Strategy",
+            "How it invests",
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: portfolio.investmentStrategy
@@ -3639,23 +3807,154 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
       return _emptyTabContent("Methodology details not available yet.");
     }
 
+    // Each part collapsed to its headline so the page stays scannable;
+    // the first part is open.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: validSections
-          .map(
-            (entry) => _section(
-              entry.key,
-              Text(
-                entry.value!,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey.shade700,
-                  height: 1.5,
+      children: [
+        for (int i = 0; i < validSections.length; i++)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                initiallyExpanded: i == 0,
+                shape: const RoundedRectangleBorder(),
+                tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                leading: CircleAvatar(
+                  radius: 13,
+                  backgroundColor: const Color(0xFFEFF6FF),
+                  child: Text('${i + 1}',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
                 ),
+                title: Text(validSections[i].key,
+                    style: const TextStyle(
+                        fontSize: 14.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                children: [_richNote(validSections[i].value!)],
               ),
             ),
-          )
-          .toList(),
+          ),
+        if (!_isSubscribed) _nextStepCard(),
+      ],
+    );
+  }
+
+  /// Renders the advisor's free-text notes (emoji headings, "A." sub-heads,
+  /// one fact per line) as headings and bullet points instead of a wall of text.
+  Widget _richNote(String raw) {
+    final lead = RegExp(r'^[^A-Za-z0-9₹(ಀ-೿]+');
+    final widgets = <Widget>[];
+    for (final line0 in raw.split('\n')) {
+      final line = line0.trim();
+      if (line.isEmpty) continue;
+      final hadEmoji = lead.hasMatch(line) && !line.startsWith('-') && !line.startsWith('•');
+      final text = line.replaceFirst(lead, '').trim();
+      if (text.isEmpty) continue;
+      final numbered = RegExp(r'^\d+[.)]\s').hasMatch(text);
+      final lettered = RegExp(r'^[A-Z][.)]\s').hasMatch(text);
+      if (numbered || (hadEmoji && text.length < 70 && !text.endsWith(':') && widgets.isEmpty)) {
+        widgets.add(Padding(
+          padding: EdgeInsets.only(top: widgets.isEmpty ? 0 : 12, bottom: 6),
+          child: Text(text.replaceFirst(RegExp(r'^\d+[.)]\s'), ''),
+              style: const TextStyle(
+                  fontSize: 14.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+        ));
+      } else if (lettered || (hadEmoji && text.length < 60)) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 4),
+          child: Text(text.replaceFirst(RegExp(r'^[A-Z][.)]\s'), ''),
+              style: const TextStyle(
+                  fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8))),
+        ));
+      } else if (text.endsWith(':') && text.length < 60) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 4),
+          child: Text(text,
+              style: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+        ));
+      } else {
+        final body = text.replaceFirst(RegExp(r'^[-•]\s*'), '');
+        final colon = body.indexOf(':');
+        widgets.add(Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 7, right: 8),
+                child: CircleAvatar(radius: 2.5, backgroundColor: Color(0xFF94A3B8)),
+              ),
+              Expanded(
+                child: colon > 0 && colon < 40
+                    ? Text.rich(TextSpan(children: [
+                        TextSpan(
+                            text: body.substring(0, colon + 1),
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                        TextSpan(text: body.substring(colon + 1)),
+                      ]),
+                        style: const TextStyle(fontSize: 13.5, height: 1.4, color: Color(0xFF334155)))
+                    : Text(body,
+                        style: const TextStyle(
+                            fontSize: 13.5, height: 1.4, color: Color(0xFF334155))),
+              ),
+            ],
+          ),
+        ));
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: widgets);
+  }
+
+  /// End-of-tab nudge for non-subscribers: what they get and the next step.
+  Widget _nextStepCard() {
+    return Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 8),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(colors: [Color(0xFFEFF6FF), Color(0xFFF5F3FF)]),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFC7D2FE)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('What you get when you subscribe',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+          const SizedBox(height: 10),
+          for (final t in const [
+            'The full list of stocks and their weights',
+            'Buy orders placed in your own broker account, in a few taps',
+            'An alert every time the portfolio is rebalanced',
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.check_circle_rounded, size: 17, color: Color(0xFF16A34A)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: Text(t,
+                          style: const TextStyle(fontSize: 13.5, color: Color(0xFF1E293B)))),
+                ],
+              ),
+            ),
+          const SizedBox(height: 4),
+          Text(
+            "Min. investment ₹${NumberFormat('#,##,###').format(portfolio.minInvestment)}"
+            "${portfolio.pricingDisplayText.isNotEmpty ? ' · Fee ${portfolio.pricingDisplayText}' : ''}",
+            style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+          ),
+        ],
+      ),
     );
   }
 
@@ -3686,7 +3985,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   // ---------------------------------------------------------------------------
 
   void _showRebalanceHistory() {
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -3922,7 +4221,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   /// Show preference bottom sheet: full rebalance vs 2% threshold.
   /// Returns 0 (full) or 1 (2% threshold), or null if dismissed.
   Future<int?> _showRebalancePreferenceSheet() {
-    return showModalBottomSheet<int>(
+    return showAppSheet<int>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -4150,7 +4449,7 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   }
 
   void _showPlanSelectionSheet() {
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -4246,9 +4545,11 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
         onPressed = null; // DISABLED — no pending rebalance
       }
     } else {
-      label = "Subscribe & Invest";
+      label = portfolio.pricingDisplayText.isNotEmpty
+          ? "Subscribe · ${portfolio.pricingDisplayText}"
+          : "Subscribe & Invest";
       icon = Icons.arrow_forward_rounded;
-      bgColor = const Color(0xFF2E7D32);
+      bgColor = const Color(0xFF2563EB);
       onPressed = _showPlanSelectionSheet;
     }
 

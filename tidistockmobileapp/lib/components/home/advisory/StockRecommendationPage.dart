@@ -62,7 +62,7 @@ class _StockRecommendationsPageState extends State<StockRecommendationsPage>
   void initState() {
     super.initState();
     loadSubscriptionStatus();
-    ensurePanAvailable(context);
+    // PAN is collected once at payment (MITC sheet), not on every visit.
     fetchRecommendations();
 
     _scrollController.addListener(() {

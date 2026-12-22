@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -34,7 +35,7 @@ Future<bool> showManualPlacementSheet({
   required int plannedQty,
   double? suggestedPrice,
 }) async {
-  final recorded = await showModalBottomSheet<bool>(
+  final recorded = await showAppSheet<bool>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,

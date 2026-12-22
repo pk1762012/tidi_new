@@ -5,6 +5,26 @@ import '../../../service/ApiService.dart';
 import 'FundamentalScansScreen.dart';
 import 'StockScanner.dart';
 
+/// Asks the home shell to show the Scans tab. The value is a fundamental
+/// scan id to open, or '' for the list. HomeScreen listens and switches tabs.
+class ScansNav {
+  static final ValueNotifier<String?> request = ValueNotifier<String?>(null);
+  static String? _pendingScanId;
+
+  static void open([String scanId = '']) {
+    _pendingScanId = scanId.isEmpty ? null : scanId;
+    request.value = null;
+    request.value = scanId;
+  }
+
+  /// Read once by the Scans tab when it builds.
+  static String? takePendingScanId() {
+    final id = _pendingScanId;
+    _pendingScanId = null;
+    return id;
+  }
+}
+
 class ScansHub extends StatefulWidget {
   const ScansHub({super.key});
 
@@ -14,6 +34,7 @@ class ScansHub extends StatefulWidget {
 
 class _ScansHubState extends State<ScansHub> {
   int _tab = 0; // 0 fundamental, 1 technical
+  final String? _initialScanId = ScansNav.takePendingScanId();
   List<dynamic>? _stocks;
   bool _loadingStocks = false;
 
@@ -80,15 +101,15 @@ class _ScansHubState extends State<ScansHub> {
             border: Border.all(color: const Color(0xFFE5E7EB)),
           ),
           child: Row(children: [
-            _seg('Fundamental scans', 0),
-            _seg('Technical scanner', 1),
+            _seg('Fundamental', 0),
+            _seg('Technical', 1),
           ]),
         ),
         Expanded(
           child: IndexedStack(
             index: _tab,
             children: [
-              const FundamentalScansScreen(embedded: true),
+              FundamentalScansScreen(embedded: true, initialScanId: _initialScanId),
               _stocks == null
                   ? const Center(child: CircularProgressIndicator())
                   : StockScanner(

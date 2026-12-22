@@ -31,7 +31,6 @@ class FundamentalScansScreen extends StatefulWidget {
 }
 
 class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
-  final TextEditingController _searchController = TextEditingController();
   List<FundamentalScanItem> _scans = [];
   bool _loading = true;
   bool _isPro = false;
@@ -52,7 +51,6 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
 
   @override
   void dispose() {
-    _searchController.dispose();
     super.dispose();
   }
 
@@ -73,6 +71,14 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
           widget.initialScanId != null &&
           scans.any((s) => s.id == widget.initialScanId)) {
         _expandedScanId = widget.initialScanId;
+        // Bring the requested scan into view once the list is laid out.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final ctx = _cardKeys[widget.initialScanId]?.currentContext;
+          if (ctx != null) {
+            Scrollable.ensureVisible(ctx,
+                duration: const Duration(milliseconds: 350), alignment: 0.05);
+          }
+        });
       }
       if (_expandedScanId == null && scans.isNotEmpty) {
         final firstFree = scans.firstWhere(
@@ -83,6 +89,8 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
       }
     });
   }
+
+  final Map<String, GlobalKey> _cardKeys = {};
 
   List<FundamentalScanItem> get _visibleScans {
     switch (_selectedTierFilter) {
@@ -526,7 +534,7 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                     children: [
-                      // Header: one line of title, one line of help.
+                      // Header: title + language switch.
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -535,21 +543,11 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  isKn ? 'TIDI ಯ ಟಾಪ್ 10 ಸ್ಕ್ಯಾನ್‌ಗಳು' : 'TIDI’s Top 10 Scans',
+                                  isKn ? 'ಟಾಪ್ 10 TIDI ಸ್ಕ್ರೀನರ್‌ಗಳು' : 'Top 10 TIDI Screeners',
                                   style: const TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.w800,
                                     color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  isKn
-                                      ? 'ಸ್ಕ್ಯಾನ್ ತೆರೆಯಿರಿ, ಷೇರು ಟ್ಯಾಪ್ ಮಾಡಿ, 4 ರವರೆಗೆ ಹೋಲಿಸಿ.'
-                                      : 'Open a scan, tap a stock for details, compare up to 4.',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF64748B),
                                   ),
                                 ),
                               ],
@@ -570,60 +568,11 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                         ],
                       ),
 
-                      // Search + Filters Bottom Sheet Trigger Bar
+                      // Filters (no free-text search: the scans are short lists)
+                      const SizedBox(height: 8),
                       Row(
                         children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _searchController,
-                              onChanged: (val) => setState(() {
-                                _filterState = _filterState.copyWith(query: val);
-                              }),
-                              decoration: InputDecoration(
-                                hintText: isKn
-                                    ? 'ಷೇರು, ಕಂಪನಿ ಅಥವಾ ವಲಯ ಹುಡುಕಿ...'
-                                    : 'Search symbol, company, industry...',
-                                hintStyle: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: Color(0xFF94A3B8),
-                                ),
-                                prefixIcon: const Icon(
-                                  Icons.search_rounded,
-                                  size: 20,
-                                  color: Color(0xFF475569),
-                                ),
-                                suffixIcon: _filterState.query.isNotEmpty
-                                    ? IconButton(
-                                        icon: const Icon(Icons.close_rounded, size: 18),
-                                        onPressed: () {
-                                          _searchController.clear();
-                                          setState(() {
-                                            _filterState =
-                                                _filterState.copyWith(query: '');
-                                          });
-                                        },
-                                      )
-                                    : null,
-                                filled: true,
-                                fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  borderSide:
-                                      const BorderSide(color: Color(0xFFE2E8F0)),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                  borderSide:
-                                      const BorderSide(color: Color(0xFFE2E8F0)),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
+                          const Spacer(),
                           InkWell(
                             onTap: () => _openFiltersSheet(lang),
                             borderRadius: BorderRadius.circular(14),
@@ -795,7 +744,10 @@ class _FundamentalScansScreenState extends State<FundamentalScansScreen> {
                           builder: (context, _, __) {
                             return Column(
                               children: _visibleScans
-                                  .map((scan) => _buildScanCard(context, scan, lang))
+                                  .map((scan) => KeyedSubtree(
+                                        key: _cardKeys.putIfAbsent(scan.id, () => GlobalKey()),
+                                        child: _buildScanCard(context, scan, lang),
+                                      ))
                                   .toList(),
                             );
                           },

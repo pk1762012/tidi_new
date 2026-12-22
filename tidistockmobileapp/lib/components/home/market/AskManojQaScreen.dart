@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:tidistockmobileapp/components/home/profile/SubscriptionPlanScreen.dart';
 import 'package:tidistockmobileapp/service/AppConfigService.dart';
@@ -78,7 +79,7 @@ class _AskManojQaScreenState extends State<AskManojQaScreen> {
     String selectedCategory = _categories.first;
     bool submitting = false;
 
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,

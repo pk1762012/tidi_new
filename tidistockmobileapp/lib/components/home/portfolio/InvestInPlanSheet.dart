@@ -13,6 +13,7 @@ import '../../../service/AqApiService.dart';
 import '../../../service/CacheService.dart';
 import '../../../service/RazorPayService.dart';
 import '../../mitc/MitcConsentSheet.dart';
+import '../../../service/UserIdentityService.dart';
 import '../../../service/SubscriptionService.dart';
 
 // ---------------------------------------------------------------------------
@@ -145,7 +146,6 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
 
   // Step 4 — Plan Selection & Payment
   String? _selectedTier;
-  bool _consentChecked = false;
   bool _loading = false;
   bool _isTrialActive = false;
   String? _subscribeError;
@@ -281,7 +281,8 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
   }
 
   Future<void> _loadUserData() async {
-    final email = await _storage.read(key: 'user_email');
+    // The sign-in identity; resolveUserEmail falls back to the phone account.
+    final email = await AqApiService.resolveUserEmail();
     final firstName = await _storage.read(key: 'first_name');
     final lastName = await _storage.read(key: 'last_name');
     final phone = await _storage.read(key: 'phone_number');
@@ -366,8 +367,9 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
   bool _isStepValid(int step) {
     switch (step) {
       case 0:
-        return _nameController.text.trim().isNotEmpty &&
-            _emailController.text.trim().isNotEmpty;
+        // The email is the sign-in identity (read-only); a phone-only
+        // account has the placeholder, which is fine to continue with.
+        return _nameController.text.trim().isNotEmpty;
       case 1:
         return _phoneController.text.trim().isNotEmpty &&
             _phoneValid &&
@@ -375,7 +377,6 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
       case 2:
         return _isStep3Valid();
       case 3:
-        if (!_consentChecked) return false;
         if (_isFree) return true;
         return _selectedTier != null;
       default:
@@ -634,7 +635,15 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
   Future<void> _handlePay() async {
     if (_loading || _selectedTier == null) return;
     // SEBI RA: the client accepts the MITC before paying for research.
-    if (!await ensureMitcSigned(context)) return;
+    // Name, WhatsApp and PAN were collected in the steps above: no second form.
+    if (!await signMitcDirect(
+      context,
+      name: _nameController.text.trim(),
+      phone: _phoneController.text.trim(),
+      pan: _panController.text.trim(),
+    )) {
+      return;
+    }
     if (!mounted) return;
     setState(() => _loading = true);
 
@@ -1260,12 +1269,38 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
             icon: Icons.person_outline,
           ),
           const SizedBox(height: 16),
-          _fieldLabel('Email Address'),
-          _textField(
-            controller: _emailController,
-            hint: 'Enter your email address',
-            icon: Icons.email_outlined,
-            keyboardType: TextInputType.emailAddress,
+          _fieldLabel('Account'),
+          // Read-only: the account the user signed in with. A phone-only
+          // account has an internal placeholder address; never show it.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade300),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                    UserIdentityService.isSyntheticEmail(_emailController.text) ||
+                            _emailController.text.trim().isEmpty
+                        ? Icons.phone_android_rounded
+                        : Icons.email_outlined,
+                    color: Colors.grey.shade400,
+                    size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    UserIdentityService.isSyntheticEmail(_emailController.text) ||
+                            _emailController.text.trim().isEmpty
+                        ? 'Signed in with your phone number'
+                        : _emailController.text.trim(),
+                    style: const TextStyle(fontSize: 14, color: Color(0xFF374151)),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 20),
           _gradientButton(
@@ -2189,18 +2224,10 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
             ],
           ],
           const SizedBox(height: 16),
-          // Consent checkbox
-          CheckboxListTile(
-            value: _consentChecked,
-            onChanged: (v) => setState(() => _consentChecked = v ?? false),
-            title: const Text(
-              'I agree to the disclaimers and terms of service',
-              style: TextStyle(fontSize: 13),
-            ),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            dense: true,
-            activeColor: const Color(0xFF2E7D32),
+          // No separate "I agree" box: the MITC is signed before payment.
+          Text(
+            'Next you will review and sign the MITC (terms of the research service), then pay.',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
           ),
           if (_subscribeError != null) ...[
             const SizedBox(height: 8),
@@ -2248,7 +2275,7 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
                       _isFree
                           ? 'Subscribe for Free'
                           : _selectedTier != null
-                              ? 'Pay \u20B9${formatter.format(_payableAmount)}'
+                              ? 'Sign MITC & pay \u20B9${formatter.format(_payableAmount)}'
                               : 'Select a plan',
                       style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),

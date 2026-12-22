@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -618,7 +619,7 @@ class _RebalanceReviewPageState extends State<RebalanceReviewPage> {
   /// Show preference modal: full rebalance vs 2% threshold
   /// (matching alphab2b RebalanceCard.js showCheckboxModal)
   Future<void> _showRebalancePreferenceModal() async {
-    final result = await showModalBottomSheet<int>(
+    final result = await showAppSheet<int>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

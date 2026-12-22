@@ -17,7 +17,15 @@ class CustomScaffold extends StatelessWidget {
     this.onNotificationsTap,
     this.notificationUnreadCount = 0,
     this.onBack,
+    this.title,
+    this.extraActions,
   });
+
+  /// Optional left-aligned title (home tab: "Hello, name").
+  final Widget? title;
+
+  /// Extra app-bar actions placed before the bell (home tab: language switch).
+  final List<Widget>? extraActions;
 
   /// When set, a back arrow replaces the profile avatar (used by HomeScreen
   /// tabs other than Home to return to Home).
@@ -44,7 +52,9 @@ class CustomScaffold extends StatelessWidget {
       ),
       child: Scaffold(
         appBar: AppBar(
-          centerTitle: true,
+          centerTitle: title == null,
+          title: title,
+          titleSpacing: title != null ? 6 : null,
           backgroundColor: lightColorScheme.secondary.withValues(alpha: .05), // FIXED COLOR
           elevation: 0,
 
@@ -117,8 +127,9 @@ class CustomScaffold extends StatelessWidget {
               : null,
 
           // Right-side menu text if available
-          actions: menu != null || onNotificationsTap != null
+          actions: menu != null || onNotificationsTap != null || extraActions != null
               ? [
+            ...?extraActions,
             if (onNotificationsTap != null)
               IconButton(
                 tooltip: 'Notifications',

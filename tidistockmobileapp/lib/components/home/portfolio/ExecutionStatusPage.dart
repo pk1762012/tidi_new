@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -1458,7 +1459,7 @@ class _ExecutionStatusPageState extends State<ExecutionStatusPage>
   /// Show detailed order error modal
   /// (matching alphab2b UpdateRebalanceModal.js showOrderErrorModal)
   Future<void> _showOrderErrorModal() async {
-    await showModalBottomSheet(
+    await showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,

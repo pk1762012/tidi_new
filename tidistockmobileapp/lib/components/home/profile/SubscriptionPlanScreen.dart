@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../service/ApiService.dart';
 import '../../../service/BriefingAudioController.dart';
 import '../../../service/RazorPayService.dart';
-import '../../mitc/MitcConsentSheet.dart';
+import 'ProCheckoutSheet.dart';
+import '../HomeV2Sections.dart' show HomePlansCard;
 
 void showSubscriptionBottomCurtain(
   BuildContext context, {
@@ -15,6 +15,7 @@ void showSubscriptionBottomCurtain(
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (context) => SubscriptionBottomCurtain(
       prefilledCoupon: prefilledCoupon,
@@ -219,41 +220,326 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
     }
   }
 
+  int _tab = 0; // 0 = TIDI Pro, 1 = Model portfolios
+
+  static int _months(SubscriptionTier t) {
+    switch (t.type) {
+      case 'MONTHLY':
+        return 1;
+      case 'QUARTERLY':
+        return 3;
+      case 'HALF_YEARLY':
+        return 6;
+      case 'YEARLY':
+        return 12;
+    }
+    final m = RegExp(r'\d+').firstMatch(t.label);
+    return m == null ? 1 : int.parse(m.group(0)!);
+  }
+
+  SubscriptionTier? get _selectedTier {
+    if (_tiers.isEmpty) return null;
+    return _tiers.firstWhere((t) => t.type == selectedPlan, orElse: () => _tiers.first);
+  }
+
+  Future<void> _continueToCheckout() async {
+    final tier = _selectedTier;
+    if (tier == null || _loading) return;
+    // Same four-step flow as the model portfolio purchase; it ends with the MITC.
+    final type = await showProCheckout(context, tiers: _tiers, selected: tier.type);
+    if (type == null || !mounted) return;
+    setState(() {
+      selectedPlan = type;
+      _loading = true;
+    });
+    final opened = await razorpayService.openCheckout(type);
+    if (!opened && mounted) setState(() => _loading = false);
+  }
+
+  static const _ink = Color(0xFF0F172A);
+  static const _blue = Color(0xFF2563EB);
+
+  Widget _check(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF16A34A)),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(text,
+                    style: const TextStyle(fontSize: 13.5, height: 1.35, color: Color(0xFF1E293B)))),
+          ],
+        ),
+      );
+
+  Widget _segment(String label, int i) {
+    final on = _tab == i;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _tab = i),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: on ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: on
+                ? [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 6)]
+                : null,
+          ),
+          child: Text(label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: on ? _ink : const Color(0xFF64748B))),
+        ),
+      ),
+    );
+  }
+
+  Widget _durationOption(SubscriptionTier t, bool bestValue) {
+    final on = t.type == (_selectedTier?.type ?? '');
+    final months = _months(t);
+    final perMonth = (t.price / months).round();
+    return GestureDetector(
+      onTap: () => setState(() => selectedPlan = t.type),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: on ? const Color(0xFFEFF6FF) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: on ? _blue : const Color(0xFFE2E8F0), width: on ? 2 : 1),
+        ),
+        child: Row(
+          children: [
+            Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                color: on ? _blue : const Color(0xFF94A3B8), size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(t.label,
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700, color: _ink)),
+                      if (bestValue) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                              color: const Color(0xFF16A34A),
+                              borderRadius: BorderRadius.circular(6)),
+                          child: const Text('BEST VALUE',
+                              style: TextStyle(
+                                  fontSize: 9, fontWeight: FontWeight.w800, color: Colors.white)),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(months > 1 ? '₹$perMonth / month' : 'Billed monthly',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text('₹${_fmt(t.price)}',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _ink)),
+                if (t.mrp > t.price)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('₹${_fmt(t.mrp)}',
+                          style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF94A3B8),
+                              decoration: TextDecoration.lineThrough)),
+                      if (t.discountPercent > 0) ...[
+                        const SizedBox(width: 4),
+                        Text('${t.discountPercent}% off',
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFEA580C))),
+                      ],
+                    ],
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _proTab() {
+    final longest = _tiers.isEmpty
+        ? ''
+        : (_tiers.toList()..sort((a, b) => _months(b).compareTo(_months(a)))).first.type;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text("What's included",
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
+              const SizedBox(height: 2),
+              const Text('Research by Manoj Kumar A · SEBI RA INH000020068',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+              const SizedBox(height: 10),
+              _check("Today's stock picks with entry, target and stop-loss"),
+              _check('All 10 fundamental screeners (8 are Pro-only)'),
+              _check('The full morning market briefing'),
+              Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  dense: true,
+                  leading: const Icon(Icons.storefront_rounded, size: 18, color: Color(0xFF16A34A)),
+                  title: const Text('At TIDI branches too',
+                      style: TextStyle(fontSize: 13.5, color: Color(0xFF1E293B))),
+                  children: [
+                    for (final b in const [
+                      'Free stock market workshops',
+                      'In-person guidance at any branch',
+                      'Mentorship from professional traders',
+                      'Discounts on trading floor charges',
+                      'Offline learning materials',
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(left: 32, bottom: 6),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('• $b',
+                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text('Choose duration',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
+        const SizedBox(height: 10),
+        if (_tiersLoading)
+          const Center(
+              child: Padding(padding: EdgeInsets.all(30), child: CircularProgressIndicator()))
+        else
+          for (final t in _tiers) _durationOption(t, t.type == longest && _tiers.length > 1),
+      ],
+    );
+  }
+
+  Widget _portfoliosTab() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('How model portfolios work',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
+                const SizedBox(height: 2),
+                const Text('Subscribed separately from TIDI Pro',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                const SizedBox(height: 10),
+                _check('Ready-made portfolios managed by Manoj'),
+                _check('You invest through your own broker; your money stays in your account'),
+                _check('Rebalance alerts when the portfolio changes'),
+                _check('Fee, billing period and minimum investment are shown for each portfolio below'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text('Choose a portfolio',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
+          const SizedBox(height: 10),
+          const HomePlansCard(asTiles: true),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 30),
-          color: Colors.white,
-          child: SingleChildScrollView(
+    final tier = _selectedTier;
+    return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Header: title + close
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 8, 4),
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                // Handle Bar
                 Container(
-                  width: 55,
-                  height: 5,
-                  margin: const EdgeInsets.only(bottom: 18),
+                  width: 44,
+                  height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade400,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
+                      color: Colors.grey.shade300, borderRadius: BorderRadius.circular(4)),
                 ),
-
-                // Title
-                Text(
-                  "Choose Your Membership Plan",
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: lightColorScheme.primary,
-                  ),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text('TIDI Plans',
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _ink)),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
                 ),
-
-                const SizedBox(height: 16),
-
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(children: [_segment('TIDI Pro', 0), _segment('Model portfolios', 1)]),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 if (widget.prefilledCoupon != null &&
                     widget.prefilledCoupon!.trim().isNotEmpty) ...[
                   Container(
@@ -329,172 +615,47 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
                   const SizedBox(height: 16),
                 ],
 
-                // Plan Tiles — rendered from the backend tier list
-                if (_tiersLoading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 40),
-                    child: CircularProgressIndicator(),
-                  )
-                else
-                  ..._tiers.map(_planTile),
-
-                const SizedBox(height: 24),
-
-                // Offline Benefits Section
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "Offline Membership Benefits",
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: lightColorScheme.primary,
-                      ),
+                  if (_tab == 0) _proTab() else _portfoliosTab(),
+                ],
+              ),
+            ),
+          ),
+          if (_tab == 0 && tier != null)
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 10,
+                      offset: const Offset(0, -3)),
+                ],
+              ),
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _loading ? null : _continueToCheckout,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _blue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
-                    const SizedBox(height: 12),
-                    _benefitItem("Access to free Stock Market Workshops"),
-                    _benefitItem("Visit any branch and get in-person guidance"),
-                    _benefitItem("Mentorship from professional traders"),
-                    _benefitItem("Discounts on Trading Floor Charges"),
-                    _benefitItem("Exclusive offline learning materials"),
-                  ],
+                    child: _loading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : Text('Continue · ${tier.label} for ₹${_fmt(tier.price)}',
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                  ),
                 ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ------------------------------- PLAN TILE -------------------------------
-  Widget _planTile(SubscriptionTier tier) {
-    final String key = tier.type;
-    final bool isSelected = selectedPlan == key;
-    final bool isLoading = _loading && selectedPlan == key;
-    final colorScheme = Theme.of(context).colorScheme;
-    final bool hasDiscount = tier.mrp > tier.price && tier.discountPercent > 0;
-
-    return GestureDetector(
-      onTap: _loading
-          ? null
-          : () async {
-              // SEBI RA: the client accepts the MITC before paying for research.
-              if (!await ensureMitcSigned(context)) return;
-              if (!mounted) return;
-              setState(() {
-                selectedPlan = key;
-                _loading = true;
-              });
-
-              // tier.type is already the backend enum value (MONTHLY, …).
-              final opened = await razorpayService.openCheckout(tier.type);
-
-              if (!opened) {
-                if (mounted) setState(() => _loading = false);
-              }
-            },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        margin: const EdgeInsets.only(bottom: 16),
-        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 20),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? colorScheme.primary.withOpacity(0.12)
-              : Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected ? colorScheme.primary : Colors.grey.shade300,
-            width: isSelected ? 2 : 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              blurRadius: 8,
-              spreadRadius: 1,
-              offset: const Offset(0, 3),
-              color: Colors.black.withOpacity(0.07),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Text(
-                    tier.label,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: isSelected ? colorScheme.primary : Colors.black87,
-                    ),
-                  ),
-
-                  if (hasDiscount)
-                    Container(
-                      margin: const EdgeInsets.only(left: 8),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.shade100,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        "${tier.discountPercent}% OFF",
-                        style: TextStyle(
-                          color: Colors.orange.shade800,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                ],
               ),
             ),
-
-            if (isLoading)
-              const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else ...[
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (hasDiscount)
-                    Text(
-                      "₹${_fmt(tier.mrp)}",
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey.shade500,
-                        decoration: TextDecoration.lineThrough,
-                      ),
-                    ),
-                  Text(
-                    "₹${_fmt(tier.price)}",
-                    style: TextStyle(
-                      fontSize: 18,
-                      color:
-                          isSelected ? colorScheme.primary : Colors.black87,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.arrow_forward_ios,
-                size: 16,
-                color: isSelected ? colorScheme.primary : Colors.grey.shade600,
-              ),
-            ],
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -502,29 +663,4 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
   // Integer rupees render without a trailing ".0".
   String _fmt(num v) =>
       v == v.roundToDouble() ? v.round().toString() : v.toString();
-
-  // ------------------------------- BENEFIT ITEM -------------------------------
-  Widget _benefitItem(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "• ",
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          Expanded(
-            child: Text(
-              text,
-              style: const TextStyle(
-                fontSize: 14,
-                color: Colors.black87,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

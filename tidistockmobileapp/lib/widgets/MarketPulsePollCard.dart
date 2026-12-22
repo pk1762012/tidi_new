@@ -269,6 +269,16 @@ class _MarketPulsePollCardState extends State<MarketPulsePollCard> {
                   }),
 
                   // Footer row: total votes + freeze status
+                  if (showResults)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        isKn
+                            ? 'ಬೇರೆ ಆಯ್ಕೆಯನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ ನಿಮ್ಮ ಉತ್ತರ ಬದಲಿಸಬಹುದು'
+                            : 'Changed your mind? Tap another answer.',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                      ),
+                    ),
                   Row(
                     children: [
                       Text(
@@ -276,9 +286,13 @@ class _MarketPulsePollCardState extends State<MarketPulsePollCard> {
                             ? (isKn
                                 ? '${poll.totalVotes} ಮತಗಳು • ಸಮುದಾಯದ ಅಭಿಪ್ರಾಯ'
                                 : '${poll.totalVotes} votes • Live community sentiment')
-                            : (isKn
-                                ? 'ಲೈವ್ ಫಲಿತಾಂಶ ನೋಡಲು 1-ಟ್ಯಾಪ್ ಮತ ನೀಡಿ'
-                                : '1-tap vote to see live community split'),
+                            : poll.totalVotes > 0
+                                ? (isKn
+                                    ? '${poll.totalVotes} ಜನ ಉತ್ತರಿಸಿದ್ದಾರೆ • ನಿಮ್ಮ ಉತ್ತರ ನೀಡಿ'
+                                    : '${poll.totalVotes} answered • tap yours to see the split')
+                                : (isKn
+                                    ? 'ಲೈವ್ ಫಲಿತಾಂಶ ನೋಡಲು 1-ಟ್ಯಾಪ್ ಮತ ನೀಡಿ'
+                                    : '1-tap vote to see live community split'),
                         style: const TextStyle(
                           fontSize: 11,
                           color: Color(0xFF64748B),
@@ -298,6 +312,16 @@ class _MarketPulsePollCardState extends State<MarketPulsePollCard> {
                       ),
                     ],
                   ),
+                  // Server note: says the tally includes TIDI AI's starting
+                  // estimate, and that the poll is educational.
+                  if ((isKn ? poll.insightKn : poll.insightEn)?.isNotEmpty ?? false)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        (isKn ? poll.insightKn : poll.insightEn)!,
+                        style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
+                      ),
+                    ),
                 ],
               ),
             );

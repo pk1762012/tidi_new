@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -242,7 +243,7 @@ class ProfilePageState extends State<ProfilePage>
 
     final _formKey = GlobalKey<FormState>();
 
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -715,7 +716,7 @@ class ProfilePageState extends State<ProfilePage>
   }
 
   void showImageSourceSheet() {
-    showModalBottomSheet(
+    showAppSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (_) => Container(

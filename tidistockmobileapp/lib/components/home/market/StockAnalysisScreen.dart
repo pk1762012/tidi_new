@@ -93,7 +93,7 @@ class _StockAnalysisScreenState extends State<StockAnalysisScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                "Discover smarter investments",
+                "Search Stocks",
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,

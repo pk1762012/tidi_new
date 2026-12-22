@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:tidistockmobileapp/components/home/MarketPage.dart';
@@ -42,6 +43,7 @@ class HomeScreenState extends State<HomeScreen> {
   late int currentIndex;
   int _previousIndex = 0;
   String? imageUrl;
+  String _firstName = '';
   String? currentMenu;
   final List<Widget> pages = const [
     MarketPage(),
@@ -78,6 +80,7 @@ class HomeScreenState extends State<HomeScreen> {
     super.initState();
     currentIndex = widget.currentIndex;
     imageUrl = widget.userData?['profilePicture'];
+    _loadFirstName();
     currentMenu = _menuMap[currentIndex];
     _loadRebalanceAlerts();
     _loadTrialStatus();
@@ -85,6 +88,7 @@ class HomeScreenState extends State<HomeScreen> {
     AqApiService.ensureAqRegistration();
     NotificationInboxService.refreshUnreadCount();
     NotificationInboxService.openRequested.addListener(_handleInboxOpenRequest);
+    ScansNav.request.addListener(_openScansTab);
     rebalanceStatusRefreshSignal.addListener(_showHomeTab);
     BriefingAudioController.instance.onPreviewCutoffReached = _handleAudioPreviewCutoff;
     HomeWidgetService.instance.attachDeepLinkListener();
@@ -137,6 +141,14 @@ class HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _openScansTab() {
+    if (!mounted || ScansNav.request.value == null) return;
+    setState(() {
+      currentIndex = _scansTab;
+      currentMenu = _menuMap[_scansTab];
+    });
+  }
+
   void _goHome() {
     if (!mounted) return;
     setState(() {
@@ -181,6 +193,7 @@ class HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     NotificationInboxService.openRequested.removeListener(_handleInboxOpenRequest);
+    ScansNav.request.removeListener(_openScansTab);
     rebalanceStatusRefreshSignal.removeListener(_showHomeTab);
     HomeWidgetService.instance.pendingDeepLinkNotifier.removeListener(_handleWidgetDeepLink);
     AppConfigService.instance.languageNotifier.removeListener(_onLanguageChanged);
@@ -214,6 +227,62 @@ class HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
+  Future<void> _loadFirstName() async {
+    final name = (await const FlutterSecureStorage().read(key: 'first_name'))?.trim() ?? '';
+    // A sign-up placeholder ("User") reads badly in a greeting.
+    final clean = name.toLowerCase() == 'user' ? '' : name.split(' ').first;
+    if (mounted && clean != _firstName) setState(() => _firstName = clean);
+  }
+
+  Widget _homeGreeting() => ValueListenableBuilder<String>(
+        valueListenable: AppConfigService.instance.languageNotifier,
+        builder: (_, lang, __) {
+          final hi = lang == 'kn' ? 'ನಮಸ್ಕಾರ' : 'Hello';
+          return Text(
+            _firstName.isEmpty ? hi : '$hi, $_firstName',
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: lightColorScheme.primary, fontSize: 18, fontWeight: FontWeight.w700),
+          );
+        },
+      );
+
+  Widget _langSwitch() => ValueListenableBuilder<String>(
+        valueListenable: AppConfigService.instance.languageNotifier,
+        builder: (_, lang, __) {
+          Widget pill(String label, String code) {
+            final on = lang == code;
+            return GestureDetector(
+              onTap: () => AppConfigService.instance.setLanguage(code),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: on ? const Color(0xFF0F172A) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: on ? Colors.white : const Color(0xFF475569))),
+              ),
+            );
+          }
+
+          return Center(
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [pill('EN', 'en'), pill('ಕನ್ನಡ', 'kn')]),
+            ),
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<int>(
@@ -229,7 +298,13 @@ class HomeScreenState extends State<HomeScreen> {
       onBack: currentIndex == 0 ? null : _goHome,
       displayActions: true,
       imageUrl: imageUrl,
-      menu: currentMenu,
+      // Home tab: greeting + language switch in the bar, no "Home" label.
+      menu: currentIndex == 0 ? null : currentMenu,
+      title: currentIndex == 0 ? _homeGreeting() : null,
+      extraActions: currentIndex == 0 &&
+              AppConfigService.instance.configNotifier.value.features.showLanguageToggle
+          ? [_langSwitch()]
+          : null,
       notificationUnreadCount: unreadCount,
       onNotificationsTap: () async {
         await Navigator.push(

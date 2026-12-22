@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:tidistockmobileapp/components/home/academy/WorkshopPage.dart';
-import 'package:tidistockmobileapp/components/home/market/FundamentalScansScreen.dart';
+import 'package:tidistockmobileapp/components/home/market/ScansHub.dart' show ScansNav;
 import 'package:tidistockmobileapp/components/home/portfolio/ModelPortfolioListPage.dart';
 import 'package:tidistockmobileapp/components/home/profile/SubscriptionPlanScreen.dart';
 import 'package:tidistockmobileapp/service/AppConfigService.dart';
@@ -130,11 +130,7 @@ class PromoOverlaySheet extends StatelessWidget {
         }
         break;
       case PromoRouteKind.fundamentalScans:
-        if (context.mounted) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const FundamentalScansScreen()),
-          );
-        }
+        if (context.mounted) ScansNav.open();
         break;
       case PromoRouteKind.modelPortfolios:
         if (context.mounted) {

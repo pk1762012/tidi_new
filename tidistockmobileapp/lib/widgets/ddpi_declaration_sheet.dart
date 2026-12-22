@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:tidistockmobileapp/service/AqApiService.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -48,7 +49,7 @@ Future<void> maybeAskDdpiDeclaration(
   } catch (_) {}
   if (!context.mounted) return;
 
-  final answer = await showModalBottomSheet<String>(
+  final answer = await showAppSheet<String>(
     context: context,
     isScrollControlled: true,
     builder: (ctx) => SafeArea(

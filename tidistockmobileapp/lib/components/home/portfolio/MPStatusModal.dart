@@ -1,3 +1,4 @@
+import 'package:tidistockmobileapp/widgets/app_sheet.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -37,7 +38,7 @@ class MPStatusModal extends StatefulWidget {
     List<Map<String, dynamic>>? stockData,
     String mode = 'viewing',
   }) {
-    return showModalBottomSheet<List<Map<String, dynamic>>>(
+    return showAppSheet<List<Map<String, dynamic>>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
