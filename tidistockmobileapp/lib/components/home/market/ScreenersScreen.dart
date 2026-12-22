@@ -43,8 +43,8 @@ class _ScreenersScreenState extends State<ScreenersScreen>
 
     screenerOptions.addAll([
       {
-        'title': 'Fundamental Scans (Manoj’s 6 Core)',
-        'description': '2 Free + 4 Pro Bank/NBFC-aware fundamental screens with risks',
+        'title': 'TIDI’s Top 10 Scans',
+        'description': 'Fundamental scans: see which stocks pass, tap for details, compare up to 4',
         'icon': Icons.fact_check_outlined,
         'color': const Color(0xFF15803D),
         'native_route': 'fundamental_scans',

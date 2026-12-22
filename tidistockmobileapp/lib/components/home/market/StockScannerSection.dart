@@ -6,7 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:tidistockmobileapp/theme/theme.dart';
 import '../../../widgets/SubscriptionPromptDialog.dart';
 import 'StockDetailsScreen.dart';
-
+import 'scans/ScanUi.dart';
 
 class UnifiedScan {
   final String title;
@@ -767,88 +767,25 @@ class _StockScannerSectionState extends State<StockScannerSection>
                     final rsi = stock['RSI_14'];
                     final weekly = stock['Weekly_RSI_14'];
 
-                    final bool bullish =
-                        scanName.toLowerCase().contains('bull') ||
-                            scanName.toLowerCase().contains('above') ||
-                            scanName.toLowerCase().contains('low');
-
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => StockDetailScreen(symbol: symbol),
-                          ),
-                        );
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.grey.shade200),
-                        ),
-                        child: Row(
-                          children: [
-                            // 🔹 Symbol Avatar
-                            CircleAvatar(
-                              radius: 20,
-                              backgroundColor: bullish
-                                  ? Colors.green.shade50
-                                  : Colors.red.shade50,
-                              child: Text(
-                                symbol.substring(0, 1),
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: bullish ? Colors.green : Colors.red,
-                                ),
-                              ),
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ScanStockRow(
+                        symbol: symbol.toString(),
+                        price: (stock['Last_Close'] is num)
+                            ? (stock['Last_Close'] as num).toDouble()
+                            : double.tryParse(price),
+                        facts: [
+                          if (rsi is num) 'Daily RSI ${rsi.toStringAsFixed(1)}',
+                          if (weekly is num) 'Weekly RSI ${weekly.toStringAsFixed(1)}',
+                        ],
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => StockDetailScreen(symbol: symbol),
                             ),
-
-                            const SizedBox(width: 12),
-
-                            // 🔹 Stock Info
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    symbol,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    "Last: $price",
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.grey,
-                                    ),
-                                  ),
-
-                                  const SizedBox(height: 6),
-
-                                  // 🔹 Indicator Chips
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: -6,
-                                    children: [
-                                      if (rsi != null)
-                                        _miniChip("Daily RSI ${rsi.toStringAsFixed(1)}"),
-                                      if (weekly != null)
-                                        _miniChip("Weekly RSI ${weekly.toStringAsFixed(1)}"),
-                                    ],
-                                  )
-                                ],
-                              ),
-                            ),
-
-                            const Icon(Icons.chevron_right, color: Colors.grey),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     );
                   },
@@ -862,19 +799,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
 
   }
 
-  Widget _miniChip(String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500),
-      ),
-    );
-  }
 
 
   Map<String, List<String>> getPatternsBySignal() {
@@ -1092,8 +1016,12 @@ class _StockScannerSectionState extends State<StockScannerSection>
                           (stock['Patterns'] as Map<String, dynamic>)[
                           pattern];
 
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(14),
+                          return ScanStockRow(
+                            symbol: (stock['Symbol'] ?? '—').toString(),
+                            price: (stock['Last_Close'] is num)
+                                ? (stock['Last_Close'] as num).toDouble()
+                                : null,
+                            facts: ['Signal: $signal'],
                             onTap: () {
                               Navigator.push(
                                 context,
@@ -1104,52 +1032,6 @@ class _StockScannerSectionState extends State<StockScannerSection>
                                 ),
                               );
                             },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 12),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: Colors.black12,
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment:
-                                CrossAxisAlignment.start,
-                                children: [
-                                  /// Symbol
-                                  Text(
-                                    stock['Symbol'] ?? '—',
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-
-                                  /// Details
-                                  Row(
-                                    children: [
-                                      Text(
-                                        "Signal: $signal",
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.black54,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        "Last: ${stock['Last_Close'] ?? '-'}",
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.black54,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
                           );
                         },
                       ),
