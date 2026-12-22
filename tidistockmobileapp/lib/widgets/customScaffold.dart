@@ -16,7 +16,12 @@ class CustomScaffold extends StatelessWidget {
     this.onProfileTap,
     this.onNotificationsTap,
     this.notificationUnreadCount = 0,
+    this.onBack,
   });
+
+  /// When set, a back arrow replaces the profile avatar (used by HomeScreen
+  /// tabs other than Home to return to Home).
+  final VoidCallback? onBack;
 
   final Widget? child;
   final bool allowBackNavigation;
@@ -53,7 +58,13 @@ class CustomScaffold extends StatelessWidget {
           automaticallyImplyLeading: allowBackNavigation,
 
           // Profile on left if back button is not shown
-          leading: !allowBackNavigation && displayActions
+          leading: onBack != null
+              ? IconButton(
+                  tooltip: 'Back',
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: onBack,
+                )
+              : !allowBackNavigation && displayActions
               ? Padding(
             padding: const EdgeInsets.only(left: 12),
             child: Tooltip(

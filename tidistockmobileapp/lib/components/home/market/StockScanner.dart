@@ -7,7 +7,10 @@ class StockScanner extends StatefulWidget {
 
   final List<dynamic> preloadedStocks;
 
-  const StockScanner({super.key, required this.preloadedStocks});
+  const StockScanner({super.key, required this.preloadedStocks, this.embedded = false});
+
+  /// True inside the Scans tab (HomeScreen provides the app bar).
+  final bool embedded;
 
   @override
   State<StockScanner> createState() => _StockScannerState();
@@ -591,12 +594,7 @@ class _StockScannerState extends State<StockScanner> {
 
   @override
   Widget build(BuildContext context) {
-    return CustomScaffold(
-      allowBackNavigation: true,
-      displayActions: false,
-      imageUrl: null,
-      menu: null,
-      child: Padding(
+    final content = Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -669,7 +667,14 @@ class _StockScannerState extends State<StockScanner> {
             ),
           ],
         ),
-      ),
+      );
+    if (widget.embedded) return content;
+    return CustomScaffold(
+      allowBackNavigation: true,
+      displayActions: false,
+      imageUrl: null,
+      menu: null,
+      child: content,
     );
   }
   // ---------------- TREND FILTER UI ----------------

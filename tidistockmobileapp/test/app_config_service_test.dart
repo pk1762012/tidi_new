@@ -19,8 +19,8 @@ void main() {
       expect(cfg.features.showIpo, isTrue);
       expect(cfg.features.showStrategyBuilder, isFalse);
       // Home v2: what's new, plans and picks lead; footer stays last.
-      expect(cfg.orderedVisibleSectionKeys().take(4).toList(),
-          ['whats_new', 'plans', 'picks', 'banners']);
+      expect(cfg.orderedVisibleSectionKeys().take(5).toList(),
+          ['market_pulse', 'whats_new', 'plans', 'picks', 'banners']);
       expect(cfg.orderedVisibleSectionKeys(), contains('morning_briefing'));
       expect(cfg.orderedVisibleSectionKeys(), contains('scan_of_day'));
       expect(cfg.orderedVisibleSectionKeys(), contains('explore'));

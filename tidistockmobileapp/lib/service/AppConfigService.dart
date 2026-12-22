@@ -739,6 +739,7 @@ class AppRemoteConfig {
   // Home v2 order (Figma "TIDI Wealth app — home redesign", Option A).
   // MarketPage moves portfolio_summary and picks to the top for subscribers.
   static const List<HomeSectionConfig> defaultSections = [
+    HomeSectionConfig(key: 'market_pulse', visible: true, order: 0),
     HomeSectionConfig(key: 'whats_new', visible: true, order: 1),
     HomeSectionConfig(key: 'plans', visible: true, order: 2),
     HomeSectionConfig(key: 'picks', visible: true, order: 3),
@@ -747,7 +748,6 @@ class AppRemoteConfig {
     HomeSectionConfig(key: 'scan_of_day', visible: true, order: 6),
     HomeSectionConfig(key: 'explore', visible: true, order: 7),
     HomeSectionConfig(key: 'chart_of_the_day', visible: true, order: 8),
-    HomeSectionConfig(key: 'market_pulse', visible: true, order: 9),
     HomeSectionConfig(key: 'portfolio_summary', visible: true, order: 10),
     HomeSectionConfig(key: 'quick_tools', visible: true, order: 11),
     HomeSectionConfig(key: 'sebi_footer', visible: true, order: 12),

@@ -10,10 +10,20 @@ import 'package:tidistockmobileapp/widgets/StockChartSheet.dart';
 class ChartOfTheDayCard extends StatelessWidget {
   const ChartOfTheDayCard({super.key});
 
-  static const String _fallbackChartVideo =
-      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4';
-  static const String _fallbackCourseVideo =
-      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+  // No stand-in videos: a button only appears when a real TIDI video is
+  // configured. The cdn.tidiwealth.* hosts were placeholders that never
+  // resolved (Dec 2026), and sample clips are not TIDI content.
+  static String? _realVideo(String? url) {
+    final u = url?.trim();
+    if (u == null || u.isEmpty) return null;
+    final uri = Uri.tryParse(u);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+    const placeholders = {'cdn.tidiwealth.in', 'cdn.tidiwealth.com'};
+    if (placeholders.contains(uri.host)) return null;
+    if (uri.host == 'commondatastorage.googleapis.com' ||
+        uri.host == 'interactive-examples.mdn.mozilla.net') return null;
+    return u;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,12 +35,10 @@ class ChartOfTheDayCard extends StatelessWidget {
           valueListenable: AppConfigService.instance.configNotifier,
           builder: (context, remote, _) {
             final chart = remote.chartOfTheDay;
-            final videoUrl = chart.videoUrl ??
-                remote.chartOfTheDayVideoUrl ??
-                _fallbackChartVideo;
-            final courseUrl = chart.courseVideoUrl ??
-                remote.featuredCourseVideoUrl ??
-                _fallbackCourseVideo;
+            final videoUrl = _realVideo(chart.videoUrl) ??
+                _realVideo(remote.chartOfTheDayVideoUrl);
+            final courseUrl = _realVideo(chart.courseVideoUrl) ??
+                _realVideo(remote.featuredCourseVideoUrl);
             final symbol = chart.symbol?.trim();
             final hasSymbol = symbol != null &&
                 symbol.isNotEmpty &&
@@ -158,10 +166,10 @@ class ChartOfTheDayCard extends StatelessWidget {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  Row(
+                  if (videoUrl != null || courseUrl != null) const SizedBox(height: 12),
+                  if (videoUrl != null || courseUrl != null) Row(
                     children: [
-                      Expanded(
+                      if (videoUrl != null) Expanded(
                         child: ElevatedButton.icon(
                           onPressed: () {
                             Navigator.push(
@@ -199,8 +207,8 @@ class ChartOfTheDayCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
+                      if (videoUrl != null && courseUrl != null) const SizedBox(width: 8),
+                      if (courseUrl != null) Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () {
                             Navigator.push(

@@ -375,13 +375,13 @@ class MarketPageState extends State<MarketPage>
   /// card drops below (as "Explore TIDI model portfolios").
   List<String> _orderForMember(List<String> keys) {
     if (!isPaidMember) return keys;
-    const top = ['portfolio_summary', 'picks', 'whats_new'];
+    const top = ['market_pulse', 'portfolio_summary', 'picks', 'whats_new'];
     final out = <String>[
       for (final k in top) if (keys.contains(k)) k,
       for (final k in keys) if (!top.contains(k) && k != 'plans') k,
     ];
     if (keys.contains('plans')) {
-      final at = out.indexOf('market_pulse');
+      final at = out.indexOf('quick_tools');
       out.insert(at >= 0 ? at : out.length, 'plans');
     }
     return out;

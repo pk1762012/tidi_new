@@ -8,7 +8,7 @@ import 'package:tidistockmobileapp/widgets/customScaffold.dart';
 
 import '../components/home/AcademyPage.dart';
 import '../components/home/HomeV2Sections.dart';
-import '../components/home/market/FundamentalScansScreen.dart';
+import '../components/home/market/ScansHub.dart';
 import '../components/home/advisory/StockRecommendationScreen.dart';
 import '../components/home/portfolio/ModelPortfolioListPage.dart';
 import '../config/app_config.dart';
@@ -46,7 +46,7 @@ class HomeScreenState extends State<HomeScreen> {
   final List<Widget> pages = const [
     MarketPage(),
     StockRecommendationScreen(),
-    FundamentalScansScreen(embedded: true),
+    ScansHub(),
     AcademyPage(),
     ProfilePage(),
   ];
@@ -137,6 +137,14 @@ class HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _goHome() {
+    if (!mounted) return;
+    setState(() {
+      currentIndex = 0;
+      currentMenu = _menuMap[0];
+    });
+  }
+
   void _handleWidgetDeepLink() {
     final uri = HomeWidgetService.instance.pendingDeepLinkNotifier.value;
     if (uri == null || uri.isEmpty) return;
@@ -210,8 +218,15 @@ class HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<int>(
       valueListenable: NotificationInboxService.unreadCount,
-      builder: (context, unreadCount, _) => CustomScaffold(
+      builder: (context, unreadCount, _) => PopScope(
+      // Back on any other tab returns to Home instead of leaving the app.
+      canPop: currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goHome();
+      },
+      child: CustomScaffold(
       allowBackNavigation: false,
+      onBack: currentIndex == 0 ? null : _goHome,
       displayActions: true,
       imageUrl: imageUrl,
       menu: currentMenu,
@@ -269,6 +284,7 @@ class HomeScreenState extends State<HomeScreen> {
             _buildBottomBar(),
           ],
         ),
+      ),
       ),
       ),
     );
