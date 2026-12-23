@@ -165,6 +165,7 @@
             <th>Registered Date</th>
             <th>Branch</th>
             <th>Status</th>
+            <th>Fee</th>
             <th>Actions</th>
         </tr>
         </thead>
@@ -328,6 +329,13 @@ notify modal
                 },
                 {
                     data: null,
+                    className: "text-center text-nowrap",
+                    orderable: false,
+                    searchable: false,
+                    render: row => feeCell(row)
+                },
+                {
+                    data: null,
                     className: "text-center",
                     orderable: false,
                     searchable: false,
@@ -446,6 +454,46 @@ notify modal
                 });
             }
         });
+
+        bindFeeToggle('#courseTable', 'course');
+
+        // ---- Offline fee: courses/workshops are not paid in the app; the
+        // branch team collects the fee and marks it here (undo allowed).
+        function feeCell(row) {
+            const amt = row.amount != null ? ' ₹' + Number(row.amount).toLocaleString('en-IN') : '';
+            if (row.paymentStatus === 'paid') return '<span class="badge bg-success">Paid in app' + amt + '</span>';
+            if (row.paymentStatus === 'collected_offline') {
+                return '<span class="badge bg-success">Collected' + amt + '</span> ' +
+                    '<button class="btn btn-link btn-sm p-0 ms-1 fee-toggle" data-id="' + row.id + '" data-collected="false">Undo</button>';
+            }
+            return '<span class="badge bg-warning text-dark">Pending' + amt + '</span> ' +
+                '<button class="btn btn-success btn-sm ms-1 fee-toggle" data-id="' + row.id + '" data-collected="true">Mark collected</button>';
+        }
+        function bindFeeToggle(tableSel, kind) {
+            $(tableSel).on('click', '.fee-toggle', function () {
+                const id = $(this).data('id');
+                const collected = String($(this).data('collected')) === 'true';
+                const ask = collected
+                    ? 'Mark this fee as collected by the branch?'
+                    : 'Undo: mark this fee as NOT collected?';
+                if (!window.confirm(ask)) return;
+                $.ajax({
+                    url: localStorage.getItem("url").replace(/\/$/, "") + "/api/admin/academy/fee_collected",
+                    method: "POST",
+                    contentType: "application/json",
+                    headers: getAuthHeaders(),
+                    data: JSON.stringify({ kind: kind, id: id, collected: collected }),
+                    success: function () {
+                        toastr.success(collected ? 'Fee marked as collected' : 'Fee marked as not collected');
+                        $(tableSel).DataTable().ajax.reload(null, false);
+                    },
+                    error: function (xhr) {
+                        if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; return; }
+                        toastr.error((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update the fee');
+                    }
+                });
+            });
+        }
 
         $('#courseTable').on('click', '.update-status', function () {
             selectedCourseId = $(this).data('id');
