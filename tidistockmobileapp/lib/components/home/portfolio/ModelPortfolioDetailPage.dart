@@ -36,6 +36,7 @@ import 'InvestmentModal.dart';
 import 'PendingOrdersPage.dart';
 import 'PortfolioHoldingsPage.dart';
 import 'repair_resume_plan.dart';
+import 'package:tidistockmobileapp/service/AppAnalytics.dart';
 
 class ModelPortfolioDetailPage extends StatefulWidget {
   final ModelPortfolio portfolio;
@@ -95,6 +96,8 @@ class _ModelPortfolioDetailPageState extends State<ModelPortfolioDetailPage>
   void initState() {
     super.initState();
     portfolio = widget.portfolio;
+    AppAnalytics.planViewed(
+        product: 'model_portfolio', planId: portfolio.id, planName: portfolio.modelName);
     _updateSortedStocks();
     _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(() {

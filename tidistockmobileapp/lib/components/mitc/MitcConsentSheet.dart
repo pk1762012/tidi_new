@@ -27,6 +27,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../service/ApiService.dart';
 import '../../service/AqApiService.dart';
 import '../../service/CacheService.dart';
+import 'package:tidistockmobileapp/service/AppAnalytics.dart';
 
 const _kRequestIdKey = 'mitc_tidi_request_id';
 const _kEmailKey = 'mitc_tidi_email';
@@ -101,6 +102,7 @@ Future<bool> signMitcDirect(
   // A dialog, not a snackbar: callers are bottom sheets, which hide snackbars.
   void fail(String m) {
     debugPrint('[MITC] start failed: $m');
+    AppAnalytics.mitcFailed(reason: m);
     if (!context.mounted) return;
     showDialog<void>(
       context: context,
@@ -131,6 +133,7 @@ Future<bool> signMitcDirect(
     await _storage.write(key: _kEmailKey, value: email);
     await _storage.write(key: _kRequestIdKey, value: id);
     if (url == null || url.scheme != 'https' || !context.mounted) return false;
+    AppAnalytics.mitcOpened();
     final signed = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => _MitcSignPage(
         url: url.replace(queryParameters: {...url.queryParameters, 'embed': '1'}),
@@ -140,7 +143,9 @@ Future<bool> signMitcDirect(
         pan: pan.trim().toUpperCase(),
       ),
     ));
-    return signed == true || await _isSigned(email, id);
+    final ok = signed == true || await _isSigned(email, id);
+    if (ok) AppAnalytics.mitcSigned();
+    return ok;
   } catch (e) {
     debugPrint('[MITC] start error: $e');
     fail('Network error. Please check your connection and try again.');

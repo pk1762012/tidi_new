@@ -8,6 +8,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../components/login/PaymentSuccess.dart';
 import '../main.dart';
 import 'ApiService.dart';
+import 'AppAnalytics.dart';
 import 'AqApiService.dart';
 import 'CacheService.dart';
 
@@ -19,6 +20,25 @@ class RazorpayService {
   bool _isProcessing = false;
   String? _currentCheckoutType;
   Map<String, String> _pendingMetadata = {};
+
+  // Analytics context for the open Razorpay order (no personal data).
+  String _aProduct = 'unknown';
+  String? _aPlanId;
+  String? _aTier;
+  num? _aAmount;
+  String? _aOrderId;
+
+  void _trackOpen(String product, dynamic amountPaise, String? orderId,
+      {String? planId, String? tier}) {
+    _aProduct = product;
+    _aPlanId = planId;
+    _aTier = tier;
+    final paise = num.tryParse('${amountPaise ?? ''}');
+    _aAmount = paise == null ? null : paise / 100;
+    _aOrderId = orderId?.toString();
+    AppAnalytics.paymentOpened(
+        product: product, planId: planId, tier: tier, amount: _aAmount);
+  }
 
   bool get isProcessing => _isProcessing;
 
@@ -69,6 +89,8 @@ class RazorpayService {
             'prefill': {'contact': phone ?? ''}
           };
 
+          _trackOpen('tidi_pro', jsonData['data']['amount'], orderId?.toString(),
+              planId: duration, tier: duration);
           _razorpay.open(options);
           return true;
         } catch (e) {
@@ -119,6 +141,8 @@ class RazorpayService {
             'prefill': {'contact': phone ?? ''}
           };
 
+          _trackOpen('course', jsonData['data']['amount'], orderId?.toString(),
+              planId: courseId);
           _razorpay.open(options);
           return true;
         } catch (e) {
@@ -189,6 +213,8 @@ class RazorpayService {
             'prefill': {'contact': phone ?? ''}
           };
 
+          _trackOpen('workshop', jsonData['data']['amount'], orderId?.toString(),
+              planId: date);
           _razorpay.open(options);
           return true;
         } catch (e) {
@@ -274,6 +300,8 @@ class RazorpayService {
           };
 
           debugPrint('[RazorpayService] openModelPortfolioCheckout - opening Razorpay with options: $options');
+          _trackOpen('model_portfolio', amountInPaise, orderId?.toString(),
+              planId: planId, tier: pricingTier);
           _razorpay.open(options);
           return true;
         } catch (e) {
@@ -302,6 +330,12 @@ class RazorpayService {
 
   void _handleSuccess(PaymentSuccessResponse response) async {
     _isProcessing = false;
+    AppAnalytics.purchase(
+        product: _aProduct,
+        planId: _aPlanId,
+        tier: _aTier,
+        amount: _aAmount,
+        orderId: response.orderId ?? _aOrderId);
 
     if (_currentCheckoutType == 'model_portfolio') {
       try {
@@ -364,6 +398,11 @@ class RazorpayService {
 
   void _handleError(PaymentFailureResponse response) {
     _isProcessing = false;
+    AppAnalytics.paymentFailed(
+        product: _aProduct,
+        planId: _aPlanId,
+        amount: _aAmount,
+        cancelled: response.code == 2);
     if (response.code == 2) {
       _showError('Payment cancelled.');
     } else {

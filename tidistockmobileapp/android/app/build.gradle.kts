@@ -16,6 +16,27 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// Meta (Facebook) App Events for the "Tidi" Meta app. The app id is public;
+// the client token is kept out of git in android/meta.properties
+// (metaClientToken=...) or the META_CLIENT_TOKEN env var (CI). It is still
+// shipped inside the app, as Meta intends; it is only kept out of the repo.
+val metaAppId = "1737044341053072"
+val metaProperties = Properties()
+rootProject.file("meta.properties").takeIf { it.exists() }?.let {
+    metaProperties.load(FileInputStream(it))
+}
+val metaClientToken: String =
+    (metaProperties["metaClientToken"] as String?)?.trim()
+        ?: System.getenv("META_CLIENT_TOKEN")?.trim()
+        ?: ""
+gradle.taskGraph.whenReady {
+    val releasing = allTasks.any { it.name.contains("Release") && it.project == project }
+    if (releasing && !Regex("^[0-9a-f]{32}$").matches(metaClientToken)) {
+        throw GradleException(
+            "Meta client token missing: put metaClientToken=<token> in android/meta.properties")
+    }
+}
+
 android {
     namespace = "com.tidi.tidistockmobileapp"
     // Pin the Play-required Android 16 toolchain level instead of inheriting
@@ -48,6 +69,8 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resValue("string", "facebook_app_id", metaAppId)
+        resValue("string", "facebook_client_token", metaClientToken)
     }
 
     buildTypes {

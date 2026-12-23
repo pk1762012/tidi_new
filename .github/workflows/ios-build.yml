@@ -228,8 +228,11 @@ jobs:
         working-directory: tidistockmobileapp
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Meta App Events client token (Tidi Meta app); Info.plist reads $(META_CLIENT_TOKEN).
+          META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
         run: |
           set -euo pipefail
+          [[ "${META_CLIENT_TOKEN:-}" =~ ^[0-9a-f]{32}$ ]] || { echo "::error::META_CLIENT_TOKEN secret missing"; exit 1; }
           # Manual signing goes on the Runner target ONLY. Passing
           # PROVISIONING_PROFILE_SPECIFIER on the xcodebuild command line
           # applies it to every Pods target too, and Xcode refuses
@@ -255,6 +258,7 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            META_CLIENT_TOKEN="$META_CLIENT_TOKEN" \
             archive
 
       # Crashlytics needs each build's dSYMs to read native iOS crashes. They

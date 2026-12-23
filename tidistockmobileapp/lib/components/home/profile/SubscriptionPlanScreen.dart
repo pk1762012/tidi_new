@@ -7,6 +7,7 @@ import '../../../service/BriefingAudioController.dart';
 import '../../../service/RazorPayService.dart';
 import 'ProCheckoutSheet.dart';
 import '../HomeV2Sections.dart' show HomePlansCard;
+import 'package:tidistockmobileapp/service/AppAnalytics.dart';
 
 void showSubscriptionBottomCurtain(
   BuildContext context, {
@@ -102,6 +103,7 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
   @override
   void initState() {
     super.initState();
+    AppAnalytics.planViewed(product: 'tidi_pro');
     _couponController = TextEditingController(
       text: widget.prefilledCoupon?.trim() ?? '',
     );
@@ -245,6 +247,8 @@ class _SubscriptionBottomCurtainState extends State<SubscriptionBottomCurtain> {
   Future<void> _continueToCheckout() async {
     final tier = _selectedTier;
     if (tier == null || _loading) return;
+    AppAnalytics.beginCheckout(
+        product: 'tidi_pro', planId: tier.type, tier: tier.type, amount: tier.price);
     // Same four-step flow as the model portfolio purchase; it ends with the MITC.
     final type = await showProCheckout(context, tiers: _tiers, selected: tier.type);
     if (type == null || !mounted) return;

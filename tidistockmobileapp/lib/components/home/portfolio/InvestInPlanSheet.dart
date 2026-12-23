@@ -15,6 +15,7 @@ import '../../../service/RazorPayService.dart';
 import '../../mitc/MitcConsentSheet.dart';
 import '../../../service/UserIdentityService.dart';
 import '../../../service/SubscriptionService.dart';
+import 'package:tidistockmobileapp/service/AppAnalytics.dart';
 
 // ---------------------------------------------------------------------------
 // Country code data
@@ -634,6 +635,13 @@ class _InvestInPlanSheetState extends State<InvestInPlanSheet>
 
   Future<void> _handlePay() async {
     if (_loading || _selectedTier == null) return;
+    AppAnalytics.beginCheckout(
+      product: 'model_portfolio',
+      planId: widget.portfolio.id,
+      planName: widget.portfolio.modelName,
+      tier: _selectedTier,
+      amount: _payableAmount,
+    );
     // SEBI RA: the client accepts the MITC before paying for research.
     // Name, WhatsApp and PAN were collected in the steps above: no second form.
     if (!await signMitcDirect(
