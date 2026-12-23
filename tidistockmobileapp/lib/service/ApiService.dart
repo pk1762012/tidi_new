@@ -284,6 +284,43 @@ class ApiService {
     );
   }
 
+  /// Records a course enrolment as an unpaid lead (no in-app payment).
+  Future<http.Response> registerCourseOffline(String courseId, String branchId) async {
+    String? token = await _getToken();
+    return http.post(
+        Uri.parse(apiUrl + 'api/user/register_course_offline/$courseId/$branchId'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        }
+    );
+  }
+
+  /// Records a workshop registration as an unpaid lead (no in-app payment).
+  Future<http.Response> registerWorkshopOffline(
+    String date,
+    String branchId, {
+    String? participantName,
+    String? participantPhone,
+    bool? hasStockExperience,
+    bool? hasDematAccount,
+  }) async {
+    String? token = await _getToken();
+    final body = <String, dynamic>{"date": date, "branchId": branchId};
+    if (participantName != null) body["participantName"] = participantName;
+    if (participantPhone != null) body["participantPhone"] = participantPhone;
+    if (hasStockExperience != null) body["hasStockExperience"] = hasStockExperience;
+    if (hasDematAccount != null) body["hasDematAccount"] = hasDematAccount;
+    return http.post(
+      Uri.parse(apiUrl + 'api/workshop/register_offline'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode(body),
+    );
+  }
+
   Future<http.Response> getCourseTransactions(int? limit, int? offset) async {
     return CacheService.instance.cachedGet(
       key: 'api/user/get_course_transactions:$limit:$offset',

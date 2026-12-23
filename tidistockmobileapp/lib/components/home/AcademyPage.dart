@@ -730,7 +730,7 @@ class _AcademyPageState extends State<AcademyPage>
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      "Fee: ₹10 Only",
+                      "Fee: ₹10, paid at the branch",
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -828,7 +828,7 @@ class _AcademyPageState extends State<AcademyPage>
 
                     const SizedBox(height: 24),
 
-                    // Confirm & Pay button
+                    // Confirm registration button
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton(
@@ -838,13 +838,15 @@ class _AcademyPageState extends State<AcademyPage>
                                 setDialog(() => isRegistering = true);
                                 final date =
                                     tempDate.toIso8601String().substring(0, 10);
-                                final opened =
+                                final registered =
                                     await razorpayService.openWorkshopCheckout(
                                         date, selectedBranchId!);
-                                // Always reset — Razorpay handles payment
-                                // asynchronously. On success, navigateToSuccess
-                                // removes all routes including this dialog.
                                 setDialog(() => isRegistering = false);
+                                // Registered as an offline lead: close the
+                                // dialog (the confirmation is a snackbar).
+                                if (registered && ctx.mounted) {
+                                  Navigator.of(ctx).pop();
+                                }
                               },
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
@@ -861,7 +863,7 @@ class _AcademyPageState extends State<AcademyPage>
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2, color: Colors.white),
                               )
-                            : const Text("Confirm & Pay ₹10"),
+                            : const Text("Confirm Registration"),
                       ),
                     ),
 
@@ -869,10 +871,10 @@ class _AcademyPageState extends State<AcademyPage>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.lock_outline, size: 14,
+                        Icon(Icons.phone_in_talk_outlined, size: 14,
                             color: Colors.grey.shade500),
                         const SizedBox(width: 4),
-                        Text('Secured by Razorpay',
+                        Text('Our team will call you to confirm',
                             style: TextStyle(
                                 fontSize: 12, color: Colors.grey.shade500)),
                       ],
@@ -1103,16 +1105,16 @@ class _BranchSelectionBottomSheetState
                                   _selectedBranchId = b['id'];
                                 });
 
-                                final opened = await widget.onSelected(b['id']);
+                                final registered = await widget.onSelected(b['id']);
 
-                                // Always reset — Razorpay handles payment
-                                // asynchronously. On success, navigateToSuccess
-                                // removes all routes including this sheet.
                                 if (mounted) {
                                   setState(() {
                                     _loading = false;
                                     _selectedBranchId = null;
                                   });
+                                  // Enrolment recorded as an offline lead:
+                                  // close the sheet (confirmation is a snackbar).
+                                  if (registered) Navigator.of(context).pop();
                                 }
                               },
                         child: Container(

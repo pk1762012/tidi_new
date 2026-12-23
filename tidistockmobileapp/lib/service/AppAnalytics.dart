@@ -144,4 +144,13 @@ class AppAnalytics {
         'currency': currency,
         'cancelled': cancelled ? 1 : 0,
       });
+
+  /// Course/workshop sign-up recorded as an offline lead (fee collected at the branch).
+  static Future<void> academyRegistered({required String product, String? planId}) async {
+    await _log('academy_registration', {'product': product, 'plan_id': planId});
+    await _safe('meta lead', () => _meta.logEvent(
+          name: 'Lead',
+          parameters: _params({'content_type': product, 'content_id': planId}),
+        ));
+  }
 }

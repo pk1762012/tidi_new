@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
@@ -112,58 +113,24 @@ class RazorpayService {
     }
   }
 
+  // Courses and workshops are NOT paid in the app (fees must not settle into
+  // the SEBI-registered Razorpay account). The backend records an unpaid lead
+  // and the branch team calls the customer to collect the fee offline. The old
+  // create_course_order / workshop/register routes reject with 409 on purpose,
+  // so these must call the *_offline routes (backend 851b05e, Jun 2026).
   Future<bool> openCourseCheckout(String courseId, String branchId) async {
     if (_isProcessing) return false;
     _isProcessing = true;
-
     try {
-      final apiService = ApiService();
-      final response = await apiService.createCourseOrder(courseId, branchId);
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        try {
-          String? phone = await secureStorage.read(key: 'phone_number');
-          final jsonData = json.decode(response.body);
-
-          final razorpayKey = dotenv.env['RAZORPAY_KEY'] ?? '';
-          final orderId = jsonData['data']['orderId'];
-
-          debugPrint('[RazorpayService] openCourseCheckout - key: ${razorpayKey.substring(0, razorpayKey.length.clamp(0, 12))}..., orderId: $orderId');
-
-          var options = {
-            'key': razorpayKey,
-            'amount': jsonData['data']['amount'],
-            'currency': 'INR',
-            'name': 'TIDI Wealth',
-            'order_id': orderId,
-            'description': 'Course Booking',
-            'timeout': 60,
-            'prefill': {'contact': phone ?? ''}
-          };
-
-          _trackOpen('course', jsonData['data']['amount'], orderId?.toString(),
-              planId: courseId);
-          _razorpay.open(options);
-          return true;
-        } catch (e) {
-          _isProcessing = false;
-          debugPrint('[RazorpayService] openCourseCheckout error: $e');
-          _showError('Unable to open payment screen. Please try again.');
-          return false;
-        }
-      } else {
-        _isProcessing = false;
-        _showError(
-            'Unable to create order (${response.statusCode}). Please try again later.');
-        return false;
-      }
+      final response =
+          await ApiService().registerCourseOffline(courseId, branchId);
+      return _finishOfflineRegistration(response, 'course', planId: courseId);
     } catch (e) {
       _isProcessing = false;
       _showError('Network error. Please check your connection and try again.');
       return false;
     }
   }
-
 
   Future<bool> openWorkshopCheckout(
     String date,
@@ -173,15 +140,10 @@ class RazorpayService {
     bool? hasStockExperience,
     bool? hasDematAccount,
   }) async {
-    debugPrint('[RazorpayService] openWorkshopCheckout called - date: $date, branchId: $branchId');
-    if (_isProcessing) {
-      debugPrint('[RazorpayService] openWorkshopCheckout - already processing');
-      return false;
-    }
+    if (_isProcessing) return false;
     _isProcessing = true;
-
     try {
-      final response = await ApiService().registerToWorkshop(
+      final response = await ApiService().registerWorkshopOffline(
         date,
         branchId,
         participantName: participantName,
@@ -189,53 +151,53 @@ class RazorpayService {
         hasStockExperience: hasStockExperience,
         hasDematAccount: hasDematAccount,
       );
-      debugPrint('[RazorpayService] openWorkshopCheckout - API status: ${response.statusCode}');
-      debugPrint('[RazorpayService] openWorkshopCheckout - API body: ${response.body}');
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        try {
-          String? phone = await secureStorage.read(key: 'phone_number');
-          final jsonData = json.decode(response.body);
-
-          final razorpayKey = dotenv.env['RAZORPAY_KEY'] ?? '';
-          final orderId = jsonData['data']['orderId'];
-
-          debugPrint('[RazorpayService] openWorkshopCheckout - key: ${razorpayKey.substring(0, razorpayKey.length.clamp(0, 12))}..., orderId: $orderId');
-
-          var options = {
-            'key': razorpayKey,
-            'amount': jsonData['data']['amount'],
-            'currency': 'INR',
-            'name': 'TIDI Wealth',
-            'order_id': orderId,
-            'description': 'Workshop Registration',
-            'timeout': 60,
-            'prefill': {'contact': phone ?? ''}
-          };
-
-          _trackOpen('workshop', jsonData['data']['amount'], orderId?.toString(),
-              planId: date);
-          _razorpay.open(options);
-          return true;
-        } catch (e) {
-          _isProcessing = false;
-          debugPrint('[RazorpayService] openWorkshopCheckout error: $e');
-          _showError('Unable to open payment screen. Please try again.');
-          return false;
-        }
-      } else {
-        _isProcessing = false;
-        debugPrint('[RazorpayService] openWorkshopCheckout FAILED: ${response.statusCode} - ${response.body}');
-        _showError(
-            'Unable to create order (${response.statusCode}). Please try again later.');
-        return false;
-      }
+      return _finishOfflineRegistration(response, 'workshop', planId: date);
     } catch (e) {
       _isProcessing = false;
-      debugPrint('[RazorpayService] openWorkshopCheckout network error: $e');
       _showError('Network error. Please check your connection and try again.');
       return false;
     }
+  }
+
+  bool _finishOfflineRegistration(http.Response response, String product,
+      {String? planId}) {
+    _isProcessing = false;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      String msg = 'Could not register right now. Please try again.';
+      try {
+        final m = json.decode(response.body)['message'];
+        if (m is String && m.isNotEmpty) msg = m;
+      } catch (_) {}
+      _showError(msg);
+      return false;
+    }
+    bool already = false;
+    try {
+      already = json.decode(response.body)['data']?['alreadyRegistered'] == true;
+    } catch (_) {}
+    CacheService.instance
+        .invalidateByPrefix('api/user/get_course_transactions');
+    CacheService.instance.invalidateByPrefix('api/workshop/register');
+    AppAnalytics.academyRegistered(product: product, planId: planId);
+    _showInfo(already
+        ? "You're already registered. Our team will call you shortly."
+        : "You're registered! Our team will call you to confirm your seat "
+            "and collect the fee at the branch.");
+    _onResultCallback?.call(true);
+    return true;
+  }
+
+  void _showInfo(String message) {
+    final context = navigatorKey.currentContext;
+    if (context == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.green.shade700,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ),
+    );
   }
 
   Future<bool> openModelPortfolioCheckout({

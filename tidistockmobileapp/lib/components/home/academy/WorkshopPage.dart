@@ -827,7 +827,7 @@ class _WorkshopPageState extends State<WorkshopPage>
                               setDialog(() => isRegistering = true);
                               selectedDate = tempDate;
 
-                              final opened = await _register(
+                              final registered = await _register(
                                 selectedBranchId!,
                                 participantName: nameController.text.trim(),
                                 participantPhone: phoneController.text.trim(),
@@ -835,10 +835,12 @@ class _WorkshopPageState extends State<WorkshopPage>
                                 hasDematAccount: hasDematAccount,
                               );
 
-                              // Always reset — Razorpay handles payment
-                              // asynchronously. On success, navigateToSuccess
-                              // removes all routes including this dialog.
                               setDialog(() => isRegistering = false);
+                              // Registered as an offline lead: close the
+                              // dialog (the confirmation is a snackbar).
+                              if (registered && ctx.mounted) {
+                                Navigator.of(ctx).pop();
+                              }
                             },
                             style: ElevatedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),
