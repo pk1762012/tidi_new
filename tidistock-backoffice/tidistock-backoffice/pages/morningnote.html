@@ -11,9 +11,13 @@
     <div class="d-flex justify-content-between align-items-start mb-2">
         <div>
             <div class="fw-bold">AI draft for <span id="mnDraftDate"></span></div>
-            <div class="mn-meta">Written at 7:45 AM from market data. Check every number and line before recording; edit freely. Nothing is published until you press Publish.</div>
+            <div class="mn-meta">Written at 7:45 AM from market data and news. Check every number and line. Unless you publish first or press Hold, it goes out at 8:30 AM.</div>
         </div>
         <button type="button" class="btn btn-sm btn-primary" id="mnUseDraft">Use title &amp; summary</button>
+    </div>
+    <div id="mnAuto" class="alert alert-info py-2 px-3 d-flex justify-content-between align-items-center mb-2" style="display:none!important">
+        <div id="mnAutoText" class="small"></div>
+        <button type="button" class="btn btn-sm btn-outline-danger ms-2 text-nowrap" id="mnHold">Hold</button>
     </div>
     <div class="fw-semibold" id="mnDraftTitle"></div>
     <ul id="mnDraftPoints" class="mb-2"></ul>
@@ -113,6 +117,7 @@
                 if (draft.aiAudioEn) $("#mnAiEn").attr("src", draft.aiAudioEn);
                 if (draft.aiAudioKn) $("#mnAiKn").attr("src", draft.aiAudioKn);
                 $("#mnAi").toggle(!!(draft.aiAudioEn || draft.aiAudioKn));
+                showAuto();
                 $("#mnDraft").show();
             },
             error: function (xhr) { if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; } $("#mnDraft").hide(); }
@@ -126,6 +131,31 @@
         $("#mnSummaryKn").val(draft.summaryKn || "");
     });
     $("#mnDate").on("change", function () { clearAi(); loadDraft(); });
+
+    // 08:30 auto-publish (Kannada AI voice + notification) unless published earlier or held.
+    function showAuto() {
+        var $a = $("#mnAuto");
+        if (!draft || draft.date !== ist()) { $a.attr("style", "display:none!important"); return; }
+        var t;
+        if (draft.autoPublishedAt) t = "Published automatically at " + new Date(draft.autoPublishedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) + " with Manoj's Kannada AI voice.";
+        else if (draft.hold) t = "On hold: this draft will NOT go out at 8:30 AM. Publish it yourself below, or resume.";
+        else t = "Goes out automatically at 8:30 AM with Manoj's Kannada AI voice and a notification to all users" + (draft.aiAudioKn ? "" : " (once the Kannada voice is ready)") + ". Publishing below before then replaces it. Press Hold to stop it.";
+        $("#mnAutoText").text(t);
+        $("#mnHold").toggle(!draft.autoPublishedAt).text(draft.hold ? "Resume 8:30 publish" : "Hold")
+            .toggleClass("btn-outline-danger", !draft.hold).toggleClass("btn-outline-success", !!draft.hold);
+        $a.attr("style", "");
+    }
+    $("#mnHold").on("click", function () {
+        if (!draft) return;
+        var hold = !draft.hold;
+        if (hold && !window.confirm("Stop this draft from going out automatically at 8:30 AM?")) return;
+        $.ajax({
+            url: base + "/draft/hold", method: "POST", contentType: "application/json", headers: getAuthHeaders(),
+            data: JSON.stringify({ date: draft.date, hold: hold }),
+            success: function () { draft.hold = hold; showAuto(); },
+            error: function (xhr) { if (!onAuthError(xhr)) $("#mnAutoText").text("Could not update the hold. Try again."); }
+        });
+    });
 
     // AI voice chosen with "Use AI voice": sent as the audio unless a file is picked.
     var aiUse = { en: null, kn: null };
