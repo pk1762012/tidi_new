@@ -28,28 +28,19 @@
         </div>
     </div>
     <div class="mn-meta mt-2" id="mnDraftData"></div>
-</div>
-<div id="mnDraft" class="container-fluid shadow-sm p-3 rounded mb-4" style="display:none;background:#f5f3ff;border:1px solid #ddd6fe">
-    <div class="d-flex justify-content-between align-items-start mb-2">
-        <div>
-            <div class="fw-bold">AI draft for <span id="mnDraftDate"></span></div>
-            <div class="mn-meta">Written at 7:45 AM from market data. Check every number and line before recording; edit freely. Nothing is published until you press Publish.</div>
+    <div id="mnAi" class="mt-3 pt-3 border-top" style="display:none">
+        <div class="d-flex justify-content-between align-items-start mb-2">
+            <div>
+                <div class="fw-bold">Manoj's AI voice</div>
+                <div class="mn-meta">Read from the scripts above in Manoj's cloned voice (with his consent). Listen to the whole note before using it: check every number and name.</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-success" id="mnUseAi">Use AI voice</button>
         </div>
-        <button type="button" class="btn btn-sm btn-primary" id="mnUseDraft">Use title &amp; summary</button>
-    </div>
-    <div class="fw-semibold" id="mnDraftTitle"></div>
-    <ul id="mnDraftPoints" class="mb-2"></ul>
-    <div class="row g-3">
-        <div class="col-md-6">
-            <label class="form-label fw-semibold mb-1">English script (read aloud)</label>
-            <textarea id="mnDraftEn" class="form-control" rows="9"></textarea>
-        </div>
-        <div class="col-md-6">
-            <label class="form-label fw-semibold mb-1">Kannada script</label>
-            <textarea id="mnDraftKn" class="form-control" rows="9"></textarea>
+        <div class="row g-3">
+            <div class="col-md-6" id="mnAiEnBox"><label class="form-label fw-semibold mb-1">English</label><audio id="mnAiEn" controls preload="none" class="w-100"></audio></div>
+            <div class="col-md-6" id="mnAiKnBox"><label class="form-label fw-semibold mb-1">Kannada</label><audio id="mnAiKn" controls preload="none" class="w-100"></audio></div>
         </div>
     </div>
-    <div class="mn-meta mt-2" id="mnDraftData"></div>
 </div>
 <div class="container-fluid shadow-sm p-3 rounded bg-white mb-4">
     <form id="mnForm">
@@ -74,10 +65,12 @@
             <div class="col-md-6">
                 <label class="form-label fw-semibold">Voice note (English)</label>
                 <input type="file" id="mnAudioEn" class="form-control" accept="audio/*">
+                <div class="mn-meta mt-1 text-success" id="mnAiEnNote" style="display:none">Using Manoj's AI voice. Choose a file to replace it.</div>
             </div>
             <div class="col-md-6">
                 <label class="form-label fw-semibold">Voice note (Kannada, optional)</label>
                 <input type="file" id="mnAudioKn" class="form-control" accept="audio/*">
+                <div class="mn-meta mt-1 text-success" id="mnAiKnNote" style="display:none">Using Manoj's AI voice. Choose a file to replace it.</div>
             </div>
             <div class="col-12 form-check ms-2">
                 <input class="form-check-input" type="checkbox" id="mnPush" checked>
@@ -116,6 +109,10 @@
                 $("#mnDraftEn").val(draft.scriptEn || "");
                 $("#mnDraftKn").val(draft.scriptKn || "");
                 $("#mnDraftData").text(draft.dataNote ? "Data used: " + draft.dataNote : "");
+                $("#mnAiEnBox").toggle(!!draft.aiAudioEn); $("#mnAiKnBox").toggle(!!draft.aiAudioKn);
+                if (draft.aiAudioEn) $("#mnAiEn").attr("src", draft.aiAudioEn);
+                if (draft.aiAudioKn) $("#mnAiKn").attr("src", draft.aiAudioKn);
+                $("#mnAi").toggle(!!(draft.aiAudioEn || draft.aiAudioKn));
                 $("#mnDraft").show();
             },
             error: function (xhr) { if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; } $("#mnDraft").hide(); }
@@ -128,7 +125,25 @@
         $("#mnTitleKn").val(draft.titleKn || "");
         $("#mnSummaryKn").val(draft.summaryKn || "");
     });
-    $("#mnDate").on("change", loadDraft);
+    $("#mnDate").on("change", function () { clearAi(); loadDraft(); });
+
+    // AI voice chosen with "Use AI voice": sent as the audio unless a file is picked.
+    var aiUse = { en: null, kn: null };
+    function clearAi() { aiUse = { en: null, kn: null }; $("#mnAiEnNote, #mnAiKnNote").hide(); }
+    $("#mnUseAi").on("click", function () {
+        if (!draft) return;
+        aiUse = { en: draft.aiAudioEn || null, kn: draft.aiAudioKn || null };
+        $("#mnAiEnNote").toggle(!!aiUse.en && !$("#mnAudioEn")[0].files[0]);
+        $("#mnAiKnNote").toggle(!!aiUse.kn && !$("#mnAudioKn")[0].files[0]);
+        if (!$("#mnTitle").val()) $("#mnUseDraft").click();
+    });
+    $("#mnAudioEn").on("change", function () { if (this.files[0]) { aiUse.en = null; $("#mnAiEnNote").hide(); } });
+    $("#mnAudioKn").on("change", function () { if (this.files[0]) { aiUse.kn = null; $("#mnAiKnNote").hide(); } });
+    async function aiFile(url, lang) {
+        var r = await fetch(url, { cache: "no-store" });
+        if (!r.ok) throw new Error("Could not load the AI voice (" + lang + ").");
+        return new File([await r.blob()], "manoj-ai-" + lang + ".mp3", { type: "audio/mpeg" });
+    }
 
     function onAuthError(xhr) {
         if (xhr.status === 401) { localStorage.clear(); window.location.href = "login.html"; return true; }
@@ -180,6 +195,10 @@
         e.preventDefault();
         $("#mnError, #mnOk").hide();
         var en = $("#mnAudioEn")[0].files[0], kn = $("#mnAudioKn")[0].files[0];
+        try {
+            if (!en && aiUse.en) en = await aiFile(aiUse.en, "en");
+            if (!kn && aiUse.kn) kn = await aiFile(aiUse.kn, "kn");
+        } catch (err) { $("#mnError").text(err.message).show(); return; }
         if (!en && !kn) { $("#mnError").text("Attach the voice note first.").show(); return; }
         var duration = await durationOf(en || kn);
         var fd = new FormData();
@@ -199,7 +218,7 @@
                 var p = res.data && res.data.pushed;
                 var note = p && p.status === false ? " (notification could not be sent)" : (p ? " and notification sent" : "");
                 $("#mnOk").text("Published" + note + ".").show();
-                $("#mnForm")[0].reset(); $("#mnDate").val(ist()); $("#mnPush").prop("checked", true);
+                $("#mnForm")[0].reset(); $("#mnDate").val(ist()); $("#mnPush").prop("checked", true); clearAi();
                 load();
             },
             error: function (xhr) {
