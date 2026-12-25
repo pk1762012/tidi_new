@@ -284,10 +284,10 @@ class BriefingAudioController {
     final audioUrl = briefing.audioUrlFor(lang);
 
     final hasPaid = await SubscriptionService.hasPaidAccess();
-    final firstSeen = await AppConfigService.instance.getOrInitBriefingFirstSeenAt();
-    final decision = AppConfigService.instance.evaluateBriefingAccess(
+    final decision = await AppConfigService.instance.claimBriefingAccess(
       hasPaidSubscription: hasPaid,
-      firstSeenAt: firstSeen,
+      briefingId: briefing.id,
+      durationSec: briefing.durationSec,
     );
 
     // If same briefing is already loaded and playable, just toggle/resume.
@@ -342,7 +342,15 @@ class BriefingAudioController {
       final dur = await _player!.setUrl(audioUrl);
       await _player!.setSpeed(state.speed);
       if (dur != null) {
-        stateNotifier.value = state.copyWith(duration: dur, clearError: true);
+        // The preview is a share of the real length, so set it from the file.
+        final cutoff = state.isPreviewLimited && dur.inSeconds > 0
+            ? AppConfigService.instance.previewCutoffFor(dur.inSeconds)
+            : null;
+        stateNotifier.value = state.copyWith(
+          duration: dur,
+          previewCutoffSec: cutoff,
+          clearError: true,
+        );
       }
       await _player!.play();
     } catch (e) {

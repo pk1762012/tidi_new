@@ -327,4 +327,46 @@ void main() {
       expect(capturedBody?['referralCode'], 'MANOJ10');
     });
   });
+
+  group('free notes then 60% preview', () {
+    test('first 2 notes full, then 60% of each note', () {
+      final svc = AppConfigService.forTesting(
+        store: MemoryAppConfigStore(),
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      final a = svc.evaluateNoteAccess(
+          hasPaidSubscription: false, briefingId: 'n1', freeNoteIds: const [], durationSec: 100);
+      expect(a.fullAccess, isTrue);
+      expect(a.trialDaysRemaining, 1);
+      final again = svc.evaluateNoteAccess(
+          hasPaidSubscription: false, briefingId: 'n2', freeNoteIds: const ['n1', 'n2'], durationSec: 100);
+      expect(again.fullAccess, isTrue);
+      final third = svc.evaluateNoteAccess(
+          hasPaidSubscription: false, briefingId: 'n3', freeNoteIds: const ['n1', 'n2'], durationSec: 100);
+      expect(third.fullAccess, isFalse);
+      expect(third.cutoffSec, 60);
+      final paid = svc.evaluateNoteAccess(
+          hasPaidSubscription: true, briefingId: 'n3', freeNoteIds: const ['n1', 'n2'], durationSec: 100);
+      expect(paid.cutoffSec, isNull);
+    });
+
+    test('claimBriefingAccess remembers the free notes', () async {
+      final svc = AppConfigService.forTesting(
+        store: MemoryAppConfigStore(),
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      );
+      for (final id in ['n1', 'n2']) {
+        expect((await svc.claimBriefingAccess(
+                hasPaidSubscription: false, briefingId: id, durationSec: 90))
+            .fullAccess, isTrue);
+      }
+      expect((await svc.claimBriefingAccess(
+              hasPaidSubscription: false, briefingId: 'n1', durationSec: 90))
+          .fullAccess, isTrue);
+      final n3 = await svc.claimBriefingAccess(
+          hasPaidSubscription: false, briefingId: 'n3', durationSec: 90);
+      expect(n3.fullAccess, isFalse);
+      expect(n3.cutoffSec, 54);
+    });
+  });
 }

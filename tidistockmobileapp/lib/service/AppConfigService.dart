@@ -341,12 +341,19 @@ class HomeFeatureFlags {
 class BriefingEntitlementConfig {
   final int freeTrialDays;
   final int previewCutoffSec;
+  /// A new listener's first [freeNotes] notes play in full (0 = use the old
+  /// free-days rule).
+  final int freeNotes;
+  /// After that, everyone hears this share of each note before the paywall.
+  final int previewPercent;
   final String upgradeHeadlineEn;
   final String upgradeHeadlineKn;
 
   const BriefingEntitlementConfig({
     this.freeTrialDays = 3,
     this.previewCutoffSec = 30,
+    this.freeNotes = 2,
+    this.previewPercent = 60,
     this.upgradeHeadlineEn = 'Your 3-day free briefing preview has ended. Unlock full daily voice notes with TIDI Pro.',
     this.upgradeHeadlineKn = 'ನಿಮ್ಮ 3-ದಿನದ ಉಚಿತ ಬ್ರೀಫಿಂಗ್ ಪೂರ್ವವೀಕ್ಷಣೆ ಮುಗಿದಿದೆ. ಪೂರ್ಣ ದೈನಂದಿನ ವಾಯ್ಸ್ ನೋಟ್‌ಗಳಿಗಾಗಿ TIDI Pro ಅನ್‌ಲಾಕ್ ಮಾಡಿ.',
   });
@@ -364,6 +371,8 @@ class BriefingEntitlementConfig {
         json['previewCutoffSec'] ?? json['preview_cutoff_sec'] ?? json['cutoffSec'],
         30,
       ),
+      freeNotes: _intVal(json['freeNotes'] ?? json['free_notes'], 2),
+      previewPercent: _intVal(json['previewPercent'] ?? json['preview_percent'], 60),
       upgradeHeadlineEn: _str(
         json['upgradeHeadlineEn'] ?? json['upgrade_headline_en'],
         'Your 3-day free briefing preview has ended. Unlock full daily voice notes with TIDI Pro.',
@@ -378,6 +387,8 @@ class BriefingEntitlementConfig {
   Map<String, dynamic> toJson() => {
         'freeTrialDays': freeTrialDays,
         'previewCutoffSec': previewCutoffSec,
+        'freeNotes': freeNotes,
+        'previewPercent': previewPercent,
         'upgradeHeadlineEn': upgradeHeadlineEn,
         'upgradeHeadlineKn': upgradeHeadlineKn,
       };
@@ -3090,6 +3101,7 @@ class AppConfigService {
   static const String _kAlertsCacheKey = 'smart_alerts_json';
   static const String _kLanguageKey = 'preferred_language';
   static const String _kBriefingFirstSeenKey = 'briefing_first_seen_at';
+  static const String _kBriefingFreeNotesKey = 'briefing_free_note_ids';
   static const String _kPromoStatePrefix = 'promo_overlay_state_';
 
   static AppConfigService _instance = AppConfigService._internal();
@@ -3581,6 +3593,89 @@ class AppConfigService {
       trialDaysRemaining: 0,
       cutoffSec: cfg.previewCutoffSec > 0 ? cfg.previewCutoffSec : 30,
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Free notes, then a percentage preview (Pratik, 25 Dec 2026)
+  // ---------------------------------------------------------------------------
+
+  /// Pure rule: paid listeners hear everything; a listener's first
+  /// `freeNotes` notes play in full; any other note stops at
+  /// `previewPercent` of its length and shows the paywall.
+  BriefingAccessDecision evaluateNoteAccess({
+    required bool hasPaidSubscription,
+    required String briefingId,
+    required List<String> freeNoteIds,
+    required int durationSec,
+    BriefingEntitlementConfig? entitlement,
+  }) {
+    final cfg = entitlement ?? configNotifier.value.briefingEntitlement;
+    if (hasPaidSubscription) {
+      return const BriefingAccessDecision(
+        fullAccess: true,
+        isFreeTrialWindow: false,
+        trialDaysRemaining: 0,
+        cutoffSec: null,
+      );
+    }
+    if (freeNoteIds.contains(briefingId) || freeNoteIds.length < cfg.freeNotes) {
+      final used = freeNoteIds.contains(briefingId) ? freeNoteIds.length : freeNoteIds.length + 1;
+      return BriefingAccessDecision(
+        fullAccess: true,
+        isFreeTrialWindow: true,
+        trialDaysRemaining: (cfg.freeNotes - used).clamp(0, cfg.freeNotes),
+        cutoffSec: null,
+      );
+    }
+    return BriefingAccessDecision(
+      fullAccess: false,
+      isFreeTrialWindow: false,
+      trialDaysRemaining: 0,
+      cutoffSec: previewCutoffFor(durationSec, cfg),
+    );
+  }
+
+  /// Seconds a non-subscriber hears of a note this long.
+  int previewCutoffFor(int durationSec, [BriefingEntitlementConfig? entitlement]) {
+    final cfg = entitlement ?? configNotifier.value.briefingEntitlement;
+    final pct = cfg.previewPercent.clamp(1, 100);
+    if (durationSec <= 0) return cfg.previewCutoffSec > 0 ? cfg.previewCutoffSec : 30;
+    return ((durationSec * pct) / 100).round().clamp(10, durationSec);
+  }
+
+  /// Decides access for [briefingId] and, when it is one of the listener's
+  /// free notes, records it so the free count holds across launches.
+  Future<BriefingAccessDecision> claimBriefingAccess({
+    required bool hasPaidSubscription,
+    required String briefingId,
+    required int durationSec,
+  }) async {
+    await init();
+    final cfg = configNotifier.value.briefingEntitlement;
+    if (cfg.freeNotes <= 0) {
+      return evaluateBriefingAccess(
+        hasPaidSubscription: hasPaidSubscription,
+        firstSeenAt: await getOrInitBriefingFirstSeenAt(),
+      );
+    }
+    List<String> ids = [];
+    try {
+      final raw = _store.getString(_kBriefingFreeNotesKey);
+      if (raw != null && raw.isNotEmpty) {
+        ids = List<String>.from((jsonDecode(raw) as List).map((e) => e.toString()));
+      }
+    } catch (_) {}
+    final decision = evaluateNoteAccess(
+      hasPaidSubscription: hasPaidSubscription,
+      briefingId: briefingId,
+      freeNoteIds: ids,
+      durationSec: durationSec,
+    );
+    if (!hasPaidSubscription && decision.fullAccess && !ids.contains(briefingId)) {
+      ids.add(briefingId);
+      await _store.putString(_kBriefingFreeNotesKey, jsonEncode(ids));
+    }
+    return decision;
   }
 
   // ---------------------------------------------------------------------------

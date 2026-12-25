@@ -133,8 +133,8 @@ class FloatingAudioMiniPlayer extends StatelessWidget {
                                       if (state.isPreviewLimited && state.previewCutoffSec != null)
                                         Text(
                                           lang == 'kn'
-                                              ? '${state.previewCutoffSec}s ಪೂರ್ವವೀಕ್ಷಣೆ'
-                                              : '${state.previewCutoffSec}s preview',
+                                              ? 'ಉಚಿತ ಭಾಗ ${formatDuration(state.position)} / ${formatDuration(Duration(seconds: state.previewCutoffSec!))}'
+                                              : 'Free part ${formatDuration(state.position)} / ${formatDuration(Duration(seconds: state.previewCutoffSec!))}',
                                           style: const TextStyle(
                                             color: Color(0xFFFBBF24),
                                             fontSize: 10,
