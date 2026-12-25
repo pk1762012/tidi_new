@@ -3665,6 +3665,22 @@ class AppConfigService {
         ids = List<String>.from((jsonDecode(raw) as List).map((e) => e.toString()));
       }
     } catch (_) {}
+    if (!hasPaidSubscription) {
+      final server = await _claimFreeListenOnServer(briefingId);
+      if (server != null) {
+        final full = server['fullAccess'] == true;
+        if (full && !ids.contains(briefingId)) {
+          ids.add(briefingId);
+          await _store.putString(_kBriefingFreeNotesKey, jsonEncode(ids));
+        }
+        return BriefingAccessDecision(
+          fullAccess: full,
+          isFreeTrialWindow: full,
+          trialDaysRemaining: _intVal(server['freeNotesLeft'], 0),
+          cutoffSec: full ? null : previewCutoffFor(durationSec, cfg),
+        );
+      }
+    }
     final decision = evaluateNoteAccess(
       hasPaidSubscription: hasPaidSubscription,
       briefingId: briefingId,
@@ -3676,6 +3692,26 @@ class AppConfigService {
       await _store.putString(_kBriefingFreeNotesKey, jsonEncode(ids));
     }
     return decision;
+  }
+
+  /// Signed-in listeners: the server keeps the free-note count on the account,
+  /// so reinstalling does not reset it. Null for guests or when offline.
+  Future<Map<String, dynamic>?> _claimFreeListenOnServer(String briefingId) async {
+    final uri = _buildUri('/api/briefing/free-listen');
+    if (uri == null) return null;
+    try {
+      final headers = await _buildHeaders();
+      if (!headers.containsKey('Authorization')) return null;
+      final resp = await _httpClient
+          .post(uri, headers: headers, body: jsonEncode({'briefingId': briefingId}))
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+      final map = _unwrapMap(jsonDecode(utf8.decode(resp.bodyBytes)));
+      return map.containsKey('fullAccess') ? map : null;
+    } catch (e) {
+      debugPrint('[AppConfigService] /api/briefing/free-listen fallback: $e');
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -369,4 +369,22 @@ void main() {
       expect(n3.cutoffSec, 54);
     });
   });
+
+  test('signed-in listeners: the server decides the free notes', () async {
+    final svc = AppConfigService.forTesting(
+      store: MemoryAppConfigStore(),
+      httpClient: MockClient((req) async {
+        if (req.url.path == '/api/briefing/free-listen') {
+          return http.Response(
+              '{"status":true,"data":{"fullAccess":false,"freeNotesLeft":0,"previewPercent":60}}', 200);
+        }
+        return http.Response('{}', 200);
+      }),
+      tokenProvider: () async => 'token',
+    );
+    final d = await svc.claimBriefingAccess(
+        hasPaidSubscription: false, briefingId: 'n1', durationSec: 100);
+    expect(d.fullAccess, isFalse);
+    expect(d.cutoffSec, 60);
+  });
 }
